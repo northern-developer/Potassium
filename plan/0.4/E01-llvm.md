@@ -42,3 +42,36 @@ architecture is to be checked first.
 What clang needs to know a target by: its predefined macros
 (`__or1k__`), its default model and features, and the target triple's
 spelling, from the machine file.
+
+### A5: Register classes and tied operands
+
+**Status:** Assigned -- moved from 0.2:E1.A6, where its writer is
+
+The rest of A2's scope. **Register classes**: named sets of registers a
+form takes (x86's `GR8`/`GR32`, RISC-V C's `x8`-`x15`), beyond a word's
+width and the named registers A2 built. **Tied operands**: a
+two-address form whose destination is also a source (x86's `add %ebx,
+%eax`, `eax += ebx`), which LLVM's writer needs as `$dst = $src1`
+(worked out from the semantics' roles where it can be). Neither changes
+what ptasm assembles today; both are for the writers (0.3, 0.4).
+
+### A6: The ABI's compiler detail
+
+**Status:** Assigned -- moved from 0.2:E5.A4, where its writer is
+
+What a compiler's calling convention needs beyond E5.T1's `abi`
+block, each checked against GCC's output: C types' sizes and alignments
+(the LLVM data layout, and `rustc`'s target specification), 64-bit
+argument pairs (consecutive or even-aligned, split or wholly on the
+stack), variadic arguments, aggregates (in registers up to a size, or
+by reference), struct return, the stack's argument slots, the frame
+layout, the exception-handling data registers and `va_list`. Machine
+file content for 0.4's `ptllvm`.
+
+### A7: RV32I and OR1K as TableGen
+
+**Status:** Assigned -- moved from 0.2:E5.A1, where its writer is
+
+From 0.2:E5.A1, whose machine-file half 0.2.2 did: both targets, every
+instruction, generated as LLVM TableGen from their machine files and
+checked against the hand-written backend (A1) and LLVM's own.

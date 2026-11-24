@@ -11,7 +11,7 @@ start:
 	l.ori	r3, r3, lo(elsewhere)
 	l.bf	elsewhere
 	l.nop
-	l.mul	r3, r4, r5       ; error: a Class II instruction, not in machines/OR1K.json
+	l.div	r3, r4, r5       ; error: a Class II instruction, not in machines/OR1K.json
 	l.movhi	r3, lo(start)    ; error: l.movhi takes hi or ha, not lo
 	l.jr	r9
 	l.nop

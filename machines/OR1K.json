@@ -13,9 +13,13 @@
     "eMachine": 92,
     "elfClass": 32,
     "relocations": {
-      "addr32": 1
-    }
+      "addr32": 1,
+      "pcrel32": 9
+    },
+    "padSections": true,
+    "defaultSections": true
   },
+  "syntaxes": { "gas": { "word": 32 } },
   "registers": {
     "r0": { "number": 0, "const": 0 },
     "SR": { "space": "spr", "index": 17, "bits": 32, "role": "flags", "flags": { "F": 9, "CY": 10, "OV": 11 } },
@@ -38,6 +42,7 @@
     "returns": { "registers": ["R11", "R12"], "sret": { "pointer": "R3", "returned": "R11" } },
     "calleeSaved": ["R1", "R2", "R9", "R10", "R14", "R16", "R18", "R20", "R22", "R24", "R26", "R28", "R30"],
     "eh": { "dataRegs": ["R25", "R27", "R29", "R31"] },
+    "unwind": { "codeAlign": 4 },
     "vaList": "pointer",
     "types": {
       "char": { "size": 1, "signed": true }, "short": { "size": 2 }, "int": { "size": 4 }, "long": { "size": 4 },
@@ -644,6 +649,14 @@
       "set": {
         "opcode": "0x38",
         "alu_op": 0
+      }
+    },
+    "l.mul": {
+      "sem": "set(rD, mul(rA, rB)); set(OV, smulo(rA, rB))",
+      "modeSet": "alu",
+      "set": {
+        "opcode": "0x38",
+        "alu_op": "0x306"
       }
     },
     "l.addc": {

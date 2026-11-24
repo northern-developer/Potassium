@@ -14,7 +14,7 @@
 ptasm_program:
     PUSH R3
     MOV R3, R7
-    INC [RIP + ptasm_calls]      ; ptasm: "qword ptr" removed
+    INC qword ptr [RIP + ptasm_calls]
     LEA R6, [RIP + str3]         ; ptasm: .L.str.3 renamed
     MOV R2, 14                   ; ptasm: clang's "mov edx, 14" made 64-bit
     MOV R7, 1                    ; ptasm: clang's "mov edi, 1" made 64-bit

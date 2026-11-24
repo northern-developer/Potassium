@@ -7,6 +7,10 @@
     "byteOrder": "little",
     "regBits": 16
   },
+  "abi": {
+    "stack": { "register": "R7", "grows": "down", "align": 2 },
+    "unwind": { "cfa": "R7", "cfaOffset": 2, "returnColumn": "R6", "returnAt": 2, "codeAlign": 1, "dataAlign": -2 }
+  },
   "elf": {
     "elfClass": 32,
     "relocations": {}

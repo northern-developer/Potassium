@@ -29,8 +29,18 @@ it like any register. 32-bit addresses, little-endian, 32-bit instructions.
 instruction itself. Offsets are in half-words: the low bit isn't stored,
 and an odd distance is an error.
 
-ptasm writes register numbers, not ABI names. `R1` is `ra`, `R2` `sp`,
-`R8` `s0`, `R10`-`R17` `a0`-`a7`.
+The register list names them as GNU as does (plan 0.2:E2.T2): `x0`-`x31`,
+and the ABI names as aliases -- `zero` `ra` `sp` `gp` `tp` `t0`-`t2`
+`s0`/`fp` `s1` `a0`-`a7` `s2`-`s11` `t3`-`t6` -- so none of them can be a
+label. `R<n>` is register n as on every CPU. GNU as's syntax is read in
+Intel syntax: `sw ra, 12(sp)`, `lw a0, %lo(x)(a1)`, `(a1)` as `0(a1)`.
+
+GNU as's RISC-V directives (`syntaxes.gas`): `.word` is 4 bytes, `.align
+n` 2 to the power n. `.attribute` writes `.riscv.attributes` as GNU as
+does (`elf.attributes` gives its tags: `stack_align` 4, `arch` 5,
+`unaligned_access` 6, `priv_spec` 8, `priv_spec_minor` 10,
+`priv_spec_revision` 12, the ones this GNU as knows); `.option nopic` is
+accepted.
 
 ELF: `ELFCLASS32`, `e_machine` 243 (`EM_RISCV`), `e_flags` 0 (the ilp32
 soft-float ABI, as GCC writes for `-mabi=ilp32`), RELA. Each relocated
@@ -40,13 +50,23 @@ covers the whole instruction:
 | Field | Type |
 |---|---|
 | `u_hi` (`LUI`'s `%hi`) | `R_RISCV_HI20` (26) |
-| `i_imm` (I format, `%lo`) | `R_RISCV_LO12_I` (27) |
-| `s_imm` (S format, `%lo`) | `R_RISCV_LO12_S` (28) |
+| `u_pcrel_hi` (`AUIPC`'s `%pcrel_hi`) | `R_RISCV_PCREL_HI20` (23) |
+| `u_hi` with `%tprel_hi`; `i_imm`, `s_imm` with `%tprel_lo` | `R_RISCV_TPREL_HI20` (29); `TPREL_LO12_I` (30), `TPREL_LO12_S` (31) |
+| `tprel_add` (`ADD`'s fourth operand, a `marker`) | `R_RISCV_TPREL_ADD` (32) |
+| `i_imm` (I format, `%lo`; `%pcrel_lo`) | `R_RISCV_LO12_I` (27); `R_RISCV_PCREL_LO12_I` (24) |
+| `s_imm` (S format, `%lo`; `%pcrel_lo`) | `R_RISCV_LO12_S` (28); `R_RISCV_PCREL_LO12_S` (25) |
 | `b_off` (branches) | `R_RISCV_BRANCH` (16) |
 | `j_off` (`JAL`, `J`) | `R_RISCV_JAL` (17) |
 | a `.LONG` slot | `R_RISCV_32` (1), from `"addr32"` |
 
 ptasm never asks for linker relaxation (`R_RISCV_RELAX`).
+
+Unwind information (`.cfi_*`, plan 0.2:E4.T3): the CIE follows from
+`abi` -- the CFA `R2` at offset 0, the return address in `R1`'s column
+(1), code alignment 1 and data alignment -4, as llvm-mc writes them --
+and DWARF numbers are register numbers. `.eh_frame`'s pointer to the
+code is `R_RISCV_32_PCREL` (57, `"pcrel32"`). The frame bytes are
+llvm-mc's (`-mattr=-relax`) for the same function (`test_frames.cpp`).
 
 ## 3. Instructions
 
@@ -55,17 +75,24 @@ Every RV32I instruction, in mode sets by format:
 | Format | ptasm forms | Instructions |
 |---|---|---|
 | R | `reg, reg, reg` | `ADD SUB SLL SLT SLTU XOR SRL SRA OR AND` |
-| I | `reg, reg, imm`, `reg, reg, %lo(...)` | `ADDI SLTI SLTIU XORI ORI ANDI`; `JALR` |
+| I | `reg, reg, imm`, `reg, reg, %lo(...)`, `reg, reg, %pcrel_lo(label)` | `ADDI SLTI SLTIU XORI ORI ANDI`; `JALR` |
 | I (shift) | `reg, reg, imm` (0-31) | `SLLI SRLI SRAI` |
-| I (load) | `reg, [reg + imm]`, `reg, [reg + %lo(...)]` | `LB LH LW LBU LHU`; `JALR` also takes `reg, [reg + imm]` |
-| S | `reg, [reg + imm]`, `reg, [reg + %lo(...)]` | `SB SH SW` |
+| I (load) | `reg, [reg + imm]`, `reg, [reg + %lo(...)]`, `reg, [reg + %pcrel_lo(label)]` | `LB LH LW LBU LHU`; `JALR` also takes `reg, [reg + imm]` |
+| S | `reg, [reg + imm]`, `reg, [reg + %lo(...)]`, `reg, [reg + %pcrel_lo(label)]` | `SB SH SW` |
 | B | `reg, reg, label` | `BEQ BNE BLT BGE BLTU BGEU` |
-| U | `reg, imm` (the upper 20 bits), and `LUI reg, %hi(...)` | `LUI AUIPC` |
+| U | `reg, imm` (the upper 20 bits), `LUI reg, %hi(...)` and `AUIPC reg, %pcrel_hi(...)` | `LUI AUIPC` |
 | J | `reg, label` | `JAL` |
 | fixed | (no operands); `FENCE` also `imm, imm` | `FENCE ECALL EBREAK` |
 
 `%hi(x)` is `(x + 0x800) >> 12`, rounded because `%lo(x)` is
 sign-extended. `%lo(...)` takes `imm`, `local` or `reloc`.
+`%pcrel_hi(x)` is the same of `x`'s distance from the `AUIPC`, and
+`%pcrel_lo(1b)` names the label of that `AUIPC` (`"parts"`,
+`"pairedWith"`, SPEC §6.3), as GNU as writes them: `1: auipc a0,
+%pcrel_hi(msg)`, `addi a0, a0, %pcrel_lo(1b)`. To a label in the same
+section, not global, the pair is resolved, as llvm-mc resolves it;
+otherwise both are relocated, the `%pcrel_lo` against the label itself
+(`.Ltmp<n>`), as GNU ld requires.
 `FENCE pred, succ` takes the two 4-bit sets as numbers (i = 8, o = 4,
 r = 2, w = 1): GAS's `fence rw, io` is `FENCE 3, 12`. A bare `FENCE` is
 `fence iorw, iorw`.
@@ -81,6 +108,14 @@ to (`becomes`, SPEC §6.11):
 | `J label` | `JAL R0, label` |
 | `JR rs` | `JALR R0, rs, 0` |
 | `RET` | `JALR R0, R1, 0` |
+| `JALR rs` | `JALR R1, [rs + 0]` (a form of `JALR` written as another) |
+| `CALL label` | `AUIPC R1, 0; JALR R1, [R1 + 0]` under one `R_RISCV_CALL_PLT` (19, `"sequence:call"`) |
+| `TAIL label` | `AUIPC R6, 0; JALR R0, [R6 + 0]`, the same |
+| `ADD rd, rs, tp, %tprel_add(sym)` | `ADD rd, rs, tp`, the marker relocated against `sym` (local-exec TLS, plan 0.2:E3.A11); `maxOperands` is 4 for it |
+| `LLA rd, label`, `LA` | `1: AUIPC rd, %pcrel_hi(label); ADDI rd, rd, %pcrel_lo(1b)`; `la` as GNU as writes it without PIC (`.option nopic`). Of a constant known in pass 1, `LI`'s instructions (`when: constant(sym)`), as GNU as and llvm-mc write it |
+| `LW rd, label`, `LB LH LBU LHU` | `1: AUIPC rd, %pcrel_hi(label); LW rd, [rd + %pcrel_lo(1b)]` |
+| `SW rs, label, rt`, `SB SH` | `1: AUIPC rt, %pcrel_hi(label); SW rs, [rt + %pcrel_lo(1b)]` |
+| `BGT rs, rt, label`, `BLE`, `BGTU`, `BLEU` | `BLT rt, rs, label`, `BGE`, `BLTU`, `BGEU`: the operands swapped, as GNU as |
 
 **Semantics** (SPEC §6.9): every instruction has them, mostly as mode
 set templates filled by `semArgs`; `LUI` has one per form. `ECALL` and
@@ -105,13 +140,44 @@ examples write `JAL R1, label` instead, which reaches +/-1 MiB.
 
 ## 5. Known gaps
 
-- No `call`/`tail` (two instructions under one relocation), and no
-  `la`.
-- No ABI register names, and no `%pcrel_hi`/`%pcrel_lo`, so no
-  position-independent code.
+- `la` is never the GOT's (`.option pic`, `%got_pcrel_hi`).
+- GNU as rejects `la`, `lw rd, label` and `sw rs, label, rt` with `x0`
+  for the address register; llvm-mc and ptasm accept them.
+- A label difference in data (`.word .L4-.L3`, GCC's `-mcmodel=medany`
+  jump tables) is one `R_RISCV_32_PCREL` where GNU as and llvm-mc
+  write an `R_RISCV_ADD32`/`SUB32` pair; it links the same (plan
+  0.2:E3.A12).
+- A known deviation from GNU as (SPEC §8.4): its RISC-V port relocates
+  against local labels themselves, ptasm against the section symbol.
+  Otherwise GCC's output for the survey matches GNU as's object
+  (`-mno-relax`), checked by `gcc-survey-rv32i-*`: the mapping symbol
+  `$xrv32i2p1` (`elf.mappingSymbols`), the empty `.data` and `.bss`
+  (`elf.defaultSections`). GNU as writes `.riscv.attributes` and the
+  mapping symbol's arch from `-march` even without `.attribute`; ptasm
+  has no `-march`, and only `.attribute arch` (which GCC writes) gives
+  them.
 - `FENCE` takes numbers, not GAS's letters.
 
 ## 6. How it's tested
+
+- `ctest`'s `gcc-survey-rv32i-*` and `gcc-unwind-rv32i`
+  (`tests/cmake/gcc_reference.cmake`): GCC's output for the survey's C
+  files, assembled unmodified by ptasm and by GNU as (`-mno-relax`), the
+  objects compared (`compare_elf.py --local-as-section`); with
+  `-fasynchronous-unwind-tables`, `.eh_frame` left out and the frames
+  checked by `llvm-dwarfdump --verify`.
+- `ctest`'s `gcc-tls-rv32i` (plan 0.2:E3.A11): `tests/compiler/tls.c`'s
+  thread-local variables, GCC's local-exec code (`lui %tprel_hi`, `add
+  %tprel_add`, `lw %tprel_lo`) and `.tbss`/`.tdata`, at -O0 and -O2:
+  ptasm's object is GNU as's, strictly (no `--local-as-section`).
+- `ctest`'s `gcc-medany-rv32i-*` (plan 0.2:E3.T1): the same files for
+  `-mcmodel=medany`, whose `lla`, `lw rd, sym` and jump tables are
+  `%pcrel_hi`/`%pcrel_lo` pairs and label differences. Both objects are
+  linked by GNU ld, and the executables must match.
+- `ctest`'s `debug-lldb-backtrace-qemu` (`tests/debug/calls.asm`): LLDB,
+  stopped in a leaf function under QEMU, backtraces through its caller
+  to `_start` by ptasm's `.eh_frame`. LLDB unwinds only an object with
+  `.riscv.attributes` (`.attribute arch`, which GCC writes).
 
 - `ctest`'s `isa-rv32i` (`tests/cmake/isa_reference.cmake`):
   `tests/fixtures/RV32I-all.asm` is assembled by ptasm, and by

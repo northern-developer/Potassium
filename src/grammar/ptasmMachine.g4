@@ -42,10 +42,12 @@ patternOperand
     : (NAME ':')? patternMode
     ;
 
+// A memory operand's width after its brackets: [reg + imm]:32 (plan
+// 0.2:E1.T2); a word's in its name: reg32, imm8.
 patternMode
     : patternWord                          // reg, imm|local|reloc, mem
-    | '[' patternAddress ']'               // [reg + imm]
-    | '[' '[' patternAddress ']' ']'       // [[pc + imm]]
+    | '[' patternAddress ']' (':' NUMBER)? // [reg + imm]
+    | '[' '[' patternAddress ']' ']' (':' NUMBER)? // [[pc + imm]]
     ;
 
 // reg + reg * imm + imm: base, index times scale, displacement.
@@ -59,12 +61,19 @@ patternWord
     ;
 
 alternatives
-    : NAME ('|' NAME)*
+    : valueName ('|' valueName)*
+    ;
+
+// A word, or one that takes a single constant: imm=1 (plan 0.2:E1.T2).
+valueName
+    : NAME ('=' '-'? NUMBER)?
     ;
 
 // %hi(local); OR1K's lo(imm).
+// %hi(local); OR1K's lo(imm); a part the source writes after the
+// symbol, @plt(reloc) for sym@PLT (plan 0.2:E2.T1, decision 6).
 addressPart
-    : '%'? NAME '(' alternatives ')'
+    : ('%' | '@')? NAME '(' alternatives ')'
     ;
 
 // ---- Semantics and conditions: every operation a call
@@ -103,8 +112,10 @@ dottedName
 
 // ---- Becomes text
 
+// A step may carry a numbered label, as GNU as writes it (plan 0.2:E3.T1):
+// "1: AUIPC rd, %pcrel_hi(sym); ADDI rd, rd, %pcrel_lo(1b)".
 asmInstruction
-    : mnemonic (asmOperand (',' asmOperand)*)?
+    : (NUMBER ':')? mnemonic (asmOperand (',' asmOperand)*)?
     ;
 
 // ADDI, C.LI, l.add, FENCE.I.
@@ -126,12 +137,18 @@ asmValue
     : '%'? NAME '(' asmValue ')'           // %hi(imm)
     | '-'? NUMBER
     | NAME                                 // rd, x0, imm
+    | LABEL_REF                            // 1b, 1f: a step's numbered label
     ;
 
 // ---- The one lexer
 
 NAME
     : [A-Za-z_] [A-Za-z0-9_]*
+    ;
+
+// 1b, 1f; 0b1 stays a number, the longer match.
+LABEL_REF
+    : [0-9]+ [bf]
     ;
 
 NUMBER

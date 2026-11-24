@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -22,6 +23,8 @@ enum class Category : std::uint8_t {
 
 // --diagnostics-format: GCC-style text; JSON, one object per line; or
 // one SARIF 2.1.0 log, written when the run ends.
+struct SourceMap;
+
 enum class DiagnosticsFormat : std::uint8_t { text, json, sarif };
 
 struct Diagnostic {
@@ -29,8 +32,9 @@ struct Diagnostic {
     size_t line = 0;   // 1-based; 0 for none (cpu.json and system messages)
     size_t column = 0; // 1-based; 0 for none
     std::string message;
-    // A machine-file message about an included file: that file's path, in
-    // place of the -m file's name. Empty for the -m file itself.
+    // A message about an included file: that file's path, in place of the
+    // -m file's name, or of the source's (`.include`, set when printing).
+    // Empty for the -m file or the source itself.
     std::string file;
 };
 
@@ -54,6 +58,9 @@ public:
 
     void setFormat(DiagnosticsFormat value) { format = value; }
     void setSourceName(std::string name) { sourceName = std::move(name); }
+    // .include (plan 0.2:E2.A7): a source line's file and line there, for
+    // each message about one; numbered as assembled until then.
+    void setSourceMap(std::shared_ptr<const SourceMap> map) { sourceMap = std::move(map); }
     // How text names the cpu.json ("-m SAP-1 (path)"), and its path, for
     // JSON and SARIF.
     void setConfigName(std::string name, std::string path = "") {
@@ -111,6 +118,7 @@ private:
 
     std::ostream* out;
     std::string sourceName = "<source>";
+    std::shared_ptr<const SourceMap> sourceMap;
     std::string configName = "<cpu.json>";
     std::string configPath;
     DiagnosticsFormat format = DiagnosticsFormat::text;

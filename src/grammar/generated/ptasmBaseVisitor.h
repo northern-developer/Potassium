@@ -55,6 +55,22 @@ public:
     return visitChildren(ctx);
   }
 
+  virtual std::any visitSectionWord(ptasmParser::SectionWordContext *ctx) override {
+    return visitChildren(ctx);
+  }
+
+  virtual std::any visitDottedDirective(ptasmParser::DottedDirectiveContext *ctx) override {
+    return visitChildren(ctx);
+  }
+
+  virtual std::any visitDirectiveArgs(ptasmParser::DirectiveArgsContext *ctx) override {
+    return visitChildren(ctx);
+  }
+
+  virtual std::any visitDirectiveArg(ptasmParser::DirectiveArgContext *ctx) override {
+    return visitChildren(ctx);
+  }
+
   virtual std::any visitLabel(ptasmParser::LabelContext *ctx) override {
     return visitChildren(ctx);
   }
@@ -64,6 +80,10 @@ public:
   }
 
   virtual std::any visitOperand(ptasmParser::OperandContext *ctx) override {
+    return visitChildren(ctx);
+  }
+
+  virtual std::any visitBaseMemory(ptasmParser::BaseMemoryContext *ctx) override {
     return visitChildren(ctx);
   }
 
@@ -83,7 +103,23 @@ public:
     return visitChildren(ctx);
   }
 
+  virtual std::any visitAddressFormula(ptasmParser::AddressFormulaContext *ctx) override {
+    return visitChildren(ctx);
+  }
+
+  virtual std::any visitNameSuffix(ptasmParser::NameSuffixContext *ctx) override {
+    return visitChildren(ctx);
+  }
+
+  virtual std::any visitScaledTerm(ptasmParser::ScaledTermContext *ctx) override {
+    return visitChildren(ctx);
+  }
+
   virtual std::any visitValue(ptasmParser::ValueContext *ctx) override {
+    return visitChildren(ctx);
+  }
+
+  virtual std::any visitSuffixPart(ptasmParser::SuffixPartContext *ctx) override {
     return visitChildren(ctx);
   }
 
@@ -156,10 +192,6 @@ public:
   }
 
   virtual std::any visitDataDirective(ptasmParser::DataDirectiveContext *ctx) override {
-    return visitChildren(ctx);
-  }
-
-  virtual std::any visitByteList(ptasmParser::ByteListContext *ctx) override {
     return visitChildren(ctx);
   }
 

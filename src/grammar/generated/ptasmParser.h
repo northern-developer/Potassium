@@ -13,25 +13,32 @@ class  ptasmParser : public antlr4::Parser {
 public:
   enum {
     T__0 = 1, T__1 = 2, T__2 = 3, T__3 = 4, T__4 = 5, T__5 = 6, T__6 = 7, 
-    T__7 = 8, T__8 = 9, T__9 = 10, T__10 = 11, ORG = 12, EQU = 13, SET = 14, 
-    GLOBAL = 15, ALIGN = 16, EXTERN = 17, SECTION = 18, TEXT = 19, DATA = 20, 
-    BSS = 21, SPACE = 22, PC = 23, DATA_BYTE = 24, DATA_STRING = 25, DATA_STRINGZ = 26, 
-    DATA_WORD = 27, DATA_LONG = 28, DATA_QUAD = 29, DATA_ADDR = 30, SECTION_NAME = 31, 
-    REG = 32, NAME = 33, NUMBER = 34, BYTE = 35, HEX = 36, COMMENT = 37, 
-    STRING = 38, EOL = 39, WS = 40
+    T__7 = 8, T__8 = 9, T__9 = 10, T__10 = 11, T__11 = 12, T__12 = 13, T__13 = 14, 
+    T__14 = 15, T__15 = 16, T__16 = 17, T__17 = 18, T__18 = 19, T__19 = 20, 
+    T__20 = 21, T__21 = 22, T__22 = 23, T__23 = 24, T__24 = 25, T__25 = 26, 
+    T__26 = 27, T__27 = 28, T__28 = 29, T__29 = 30, ORG = 31, EQU = 32, 
+    SET = 33, GLOBAL = 34, ALIGN = 35, EXTERN = 36, SECTION = 37, TEXT = 38, 
+    DATA = 39, BSS = 40, SPACE = 41, PTR = 42, PC = 43, DATA_BYTE = 44, 
+    DATA_STRING = 45, DATA_STRINGZ = 46, DATA_WORD = 47, DATA_SHORT = 48, 
+    DATA_LONG = 49, DATA_QUAD = 50, DATA_ADDR = 51, SECTION_NAME = 52, REG = 53, 
+    NAME = 54, LABEL_REF = 55, NUMBER = 56, BYTE = 57, HEX = 58, COMMENT = 59, 
+    STRING = 60, EOL = 61, WS = 62
   };
 
   enum {
     RuleIntelProg = 0, RuleAttProg = 1, RuleIntelLine = 2, RuleAttLine = 3, 
     RuleIntelLastLine = 4, RuleAttLastLine = 5, RuleInstruction = 6, RuleAttInstruction = 7, 
-    RuleDirective = 8, RuleSectionName = 9, RuleLabel = 10, RuleOperandList = 11, 
-    RuleOperand = 12, RuleMemory = 13, RuleMemoryIndirect = 14, RuleAddress = 15, 
-    RuleAddressTerm = 16, RuleValue = 17, RuleAddressPart = 18, RuleRegisterTerm = 19, 
-    RuleExpression = 20, RuleAttOperandList = 21, RuleAttOperand = 22, RuleAttDisplacement = 23, 
-    RuleAttReg = 24, RuleAttRegister = 25, RuleAttRegisterIndirect = 26, 
-    RuleAttImmediate = 27, RuleAttIndexed = 28, RuleAttScaledIndex = 29, 
-    RuleAttIndirectTarget = 30, RuleString_ = 31, RuleName = 32, RuleNumber = 33, 
-    RuleMnemonic = 34, RuleDataDirective = 35, RuleByteList = 36, RuleExpressionList = 37
+    RuleDirective = 8, RuleSectionName = 9, RuleSectionWord = 10, RuleDottedDirective = 11, 
+    RuleDirectiveArgs = 12, RuleDirectiveArg = 13, RuleLabel = 14, RuleOperandList = 15, 
+    RuleOperand = 16, RuleBaseMemory = 17, RuleMemory = 18, RuleMemoryIndirect = 19, 
+    RuleAddress = 20, RuleAddressTerm = 21, RuleAddressFormula = 22, RuleNameSuffix = 23, 
+    RuleScaledTerm = 24, RuleValue = 25, RuleSuffixPart = 26, RuleAddressPart = 27, 
+    RuleRegisterTerm = 28, RuleExpression = 29, RuleAttOperandList = 30, 
+    RuleAttOperand = 31, RuleAttDisplacement = 32, RuleAttReg = 33, RuleAttRegister = 34, 
+    RuleAttRegisterIndirect = 35, RuleAttImmediate = 36, RuleAttIndexed = 37, 
+    RuleAttScaledIndex = 38, RuleAttIndirectTarget = 39, RuleString_ = 40, 
+    RuleName = 41, RuleNumber = 42, RuleMnemonic = 43, RuleDataDirective = 44, 
+    RuleExpressionList = 45
   };
 
   explicit ptasmParser(antlr4::TokenStream *input);
@@ -61,14 +68,23 @@ public:
   class AttInstructionContext;
   class DirectiveContext;
   class SectionNameContext;
+  class SectionWordContext;
+  class DottedDirectiveContext;
+  class DirectiveArgsContext;
+  class DirectiveArgContext;
   class LabelContext;
   class OperandListContext;
   class OperandContext;
+  class BaseMemoryContext;
   class MemoryContext;
   class MemoryIndirectContext;
   class AddressContext;
   class AddressTermContext;
+  class AddressFormulaContext;
+  class NameSuffixContext;
+  class ScaledTermContext;
   class ValueContext;
+  class SuffixPartContext;
   class AddressPartContext;
   class RegisterTermContext;
   class ExpressionContext;
@@ -87,7 +103,6 @@ public:
   class NumberContext;
   class MnemonicContext;
   class DataDirectiveContext;
-  class ByteListContext;
   class ExpressionListContext; 
 
   class  IntelProgContext : public antlr4::ParserRuleContext {
@@ -250,9 +265,11 @@ public:
     antlr4::tree::TerminalNode *EXTERN();
     antlr4::tree::TerminalNode *SECTION();
     SectionNameContext *sectionName();
+    DirectiveArgsContext *directiveArgs();
     antlr4::tree::TerminalNode *TEXT();
     antlr4::tree::TerminalNode *DATA();
     antlr4::tree::TerminalNode *BSS();
+    DottedDirectiveContext *dottedDirective();
 
 
     virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
@@ -265,8 +282,9 @@ public:
   public:
     SectionNameContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
-    NameContext *name();
-    antlr4::tree::TerminalNode *SECTION_NAME();
+    std::vector<SectionWordContext *> sectionWord();
+    SectionWordContext* sectionWord(size_t i);
+    antlr4::tree::TerminalNode *STRING();
 
 
     virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
@@ -275,11 +293,76 @@ public:
 
   SectionNameContext* sectionName();
 
+  class  SectionWordContext : public antlr4::ParserRuleContext {
+  public:
+    SectionWordContext(antlr4::ParserRuleContext *parent, size_t invokingState);
+    virtual size_t getRuleIndex() const override;
+    NameContext *name();
+    antlr4::tree::TerminalNode *TEXT();
+    antlr4::tree::TerminalNode *DATA();
+    antlr4::tree::TerminalNode *BSS();
+    antlr4::tree::TerminalNode *NUMBER();
+
+
+    virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
+   
+  };
+
+  SectionWordContext* sectionWord();
+
+  class  DottedDirectiveContext : public antlr4::ParserRuleContext {
+  public:
+    DottedDirectiveContext(antlr4::ParserRuleContext *parent, size_t invokingState);
+    virtual size_t getRuleIndex() const override;
+    antlr4::tree::TerminalNode *SECTION_NAME();
+    antlr4::tree::TerminalNode *WS();
+    DirectiveArgsContext *directiveArgs();
+
+
+    virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
+   
+  };
+
+  DottedDirectiveContext* dottedDirective();
+
+  class  DirectiveArgsContext : public antlr4::ParserRuleContext {
+  public:
+    DirectiveArgsContext(antlr4::ParserRuleContext *parent, size_t invokingState);
+    virtual size_t getRuleIndex() const override;
+    std::vector<DirectiveArgContext *> directiveArg();
+    DirectiveArgContext* directiveArg(size_t i);
+    std::vector<antlr4::tree::TerminalNode *> WS();
+    antlr4::tree::TerminalNode* WS(size_t i);
+
+
+    virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
+   
+  };
+
+  DirectiveArgsContext* directiveArgs();
+
+  class  DirectiveArgContext : public antlr4::ParserRuleContext {
+  public:
+    DirectiveArgContext(antlr4::ParserRuleContext *parent, size_t invokingState);
+    virtual size_t getRuleIndex() const override;
+    antlr4::tree::TerminalNode *STRING();
+    NameContext *name();
+    AttRegContext *attReg();
+    ExpressionContext *expression();
+
+
+    virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
+   
+  };
+
+  DirectiveArgContext* directiveArg();
+
   class  LabelContext : public antlr4::ParserRuleContext {
   public:
     LabelContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
     NameContext *name();
+    antlr4::tree::TerminalNode *NUMBER();
 
 
     virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
@@ -308,6 +391,7 @@ public:
   public:
     OperandContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
+    BaseMemoryContext *baseMemory();
     ValueContext *value();
     MemoryContext *memory();
     MemoryIndirectContext *memoryIndirect();
@@ -319,13 +403,32 @@ public:
 
   OperandContext* operand();
 
+  class  BaseMemoryContext : public antlr4::ParserRuleContext {
+  public:
+    BaseMemoryContext(antlr4::ParserRuleContext *parent, size_t invokingState);
+    virtual size_t getRuleIndex() const override;
+    RegisterTermContext *registerTerm();
+    NameContext *name();
+    ValueContext *value();
+    std::vector<antlr4::tree::TerminalNode *> WS();
+    antlr4::tree::TerminalNode* WS(size_t i);
+
+
+    virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
+   
+  };
+
+  BaseMemoryContext* baseMemory();
+
   class  MemoryContext : public antlr4::ParserRuleContext {
   public:
     MemoryContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
     AddressContext *address();
+    NameContext *name();
     std::vector<antlr4::tree::TerminalNode *> WS();
     antlr4::tree::TerminalNode* WS(size_t i);
+    antlr4::tree::TerminalNode *PTR();
 
 
     virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
@@ -370,9 +473,10 @@ public:
     AddressTermContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
     AddressPartContext *addressPart();
+    NameSuffixContext *nameSuffix();
+    ScaledTermContext *scaledTerm();
     RegisterTermContext *registerTerm();
-    NameContext *name();
-    NumberContext *number();
+    AddressFormulaContext *addressFormula();
     antlr4::tree::TerminalNode *WS();
 
 
@@ -382,11 +486,64 @@ public:
 
   AddressTermContext* addressTerm();
 
+  class  AddressFormulaContext : public antlr4::ParserRuleContext {
+  public:
+    AddressFormulaContext(antlr4::ParserRuleContext *parent, size_t invokingState);
+    virtual size_t getRuleIndex() const override;
+    ExpressionContext *expression();
+    std::vector<antlr4::tree::TerminalNode *> WS();
+    antlr4::tree::TerminalNode* WS(size_t i);
+    std::vector<AddressFormulaContext *> addressFormula();
+    AddressFormulaContext* addressFormula(size_t i);
+    NameContext *name();
+    NumberContext *number();
+
+
+    virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
+   
+  };
+
+  AddressFormulaContext* addressFormula();
+  AddressFormulaContext* addressFormula(int precedence);
+  class  NameSuffixContext : public antlr4::ParserRuleContext {
+  public:
+    NameSuffixContext(antlr4::ParserRuleContext *parent, size_t invokingState);
+    virtual size_t getRuleIndex() const override;
+    std::vector<NameContext *> name();
+    NameContext* name(size_t i);
+    std::vector<antlr4::tree::TerminalNode *> WS();
+    antlr4::tree::TerminalNode* WS(size_t i);
+
+
+    virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
+   
+  };
+
+  NameSuffixContext* nameSuffix();
+
+  class  ScaledTermContext : public antlr4::ParserRuleContext {
+  public:
+    ScaledTermContext(antlr4::ParserRuleContext *parent, size_t invokingState);
+    virtual size_t getRuleIndex() const override;
+    NumberContext *number();
+    RegisterTermContext *registerTerm();
+    NameContext *name();
+    std::vector<antlr4::tree::TerminalNode *> WS();
+    antlr4::tree::TerminalNode* WS(size_t i);
+
+
+    virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
+   
+  };
+
+  ScaledTermContext* scaledTerm();
+
   class  ValueContext : public antlr4::ParserRuleContext {
   public:
     ValueContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
     AddressPartContext *addressPart();
+    SuffixPartContext *suffixPart();
     ExpressionContext *expression();
 
 
@@ -395,6 +552,22 @@ public:
   };
 
   ValueContext* value();
+
+  class  SuffixPartContext : public antlr4::ParserRuleContext {
+  public:
+    SuffixPartContext(antlr4::ParserRuleContext *parent, size_t invokingState);
+    virtual size_t getRuleIndex() const override;
+    ExpressionContext *expression();
+    NameContext *name();
+    std::vector<antlr4::tree::TerminalNode *> WS();
+    antlr4::tree::TerminalNode* WS(size_t i);
+
+
+    virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
+   
+  };
+
+  SuffixPartContext* suffixPart();
 
   class  AddressPartContext : public antlr4::ParserRuleContext {
   public:
@@ -430,12 +603,14 @@ public:
   public:
     ExpressionContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
+    std::vector<ExpressionContext *> expression();
+    ExpressionContext* expression(size_t i);
+    std::vector<antlr4::tree::TerminalNode *> WS();
+    antlr4::tree::TerminalNode* WS(size_t i);
     NameContext *name();
     NumberContext *number();
     RegisterTermContext *registerTerm();
-    std::vector<antlr4::tree::TerminalNode *> WS();
-    antlr4::tree::TerminalNode* WS(size_t i);
-    ExpressionContext *expression();
+    antlr4::tree::TerminalNode *LABEL_REF();
 
 
     virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
@@ -568,12 +743,12 @@ public:
   public:
     AttScaledIndexContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
-    AttDisplacementContext *attDisplacement();
     std::vector<AttRegContext *> attReg();
     AttRegContext* attReg(size_t i);
-    NumberContext *number();
+    AttDisplacementContext *attDisplacement();
     std::vector<antlr4::tree::TerminalNode *> WS();
     antlr4::tree::TerminalNode* WS(size_t i);
+    NumberContext *number();
 
 
     virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
@@ -586,6 +761,9 @@ public:
   public:
     AttIndirectTargetContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
+    AttScaledIndexContext *attScaledIndex();
+    AttIndexedContext *attIndexed();
+    AttRegisterIndirectContext *attRegisterIndirect();
     AttRegContext *attReg();
     antlr4::tree::TerminalNode *WS();
 
@@ -614,6 +792,7 @@ public:
     NameContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
     antlr4::tree::TerminalNode *NAME();
+    antlr4::tree::TerminalNode *SECTION_NAME();
 
 
     virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
@@ -655,18 +834,20 @@ public:
     DataDirectiveContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
     antlr4::tree::TerminalNode *DATA_BYTE();
-    antlr4::tree::TerminalNode *WS();
-    ByteListContext *byteList();
+    std::vector<antlr4::tree::TerminalNode *> WS();
+    antlr4::tree::TerminalNode* WS(size_t i);
+    ExpressionListContext *expressionList();
     antlr4::tree::TerminalNode *DATA_STRING();
     antlr4::tree::TerminalNode *STRING();
     antlr4::tree::TerminalNode *DATA_STRINGZ();
     antlr4::tree::TerminalNode *DATA_WORD();
-    ExpressionListContext *expressionList();
+    antlr4::tree::TerminalNode *DATA_SHORT();
     antlr4::tree::TerminalNode *DATA_LONG();
     antlr4::tree::TerminalNode *DATA_QUAD();
     antlr4::tree::TerminalNode *DATA_ADDR();
     antlr4::tree::TerminalNode *SPACE();
-    ExpressionContext *expression();
+    std::vector<ExpressionContext *> expression();
+    ExpressionContext* expression(size_t i);
 
 
     virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
@@ -674,22 +855,6 @@ public:
   };
 
   DataDirectiveContext* dataDirective();
-
-  class  ByteListContext : public antlr4::ParserRuleContext {
-  public:
-    ByteListContext(antlr4::ParserRuleContext *parent, size_t invokingState);
-    virtual size_t getRuleIndex() const override;
-    std::vector<antlr4::tree::TerminalNode *> BYTE();
-    antlr4::tree::TerminalNode* BYTE(size_t i);
-    std::vector<antlr4::tree::TerminalNode *> WS();
-    antlr4::tree::TerminalNode* WS(size_t i);
-
-
-    virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
-   
-  };
-
-  ByteListContext* byteList();
 
   class  ExpressionListContext : public antlr4::ParserRuleContext {
   public:
@@ -710,6 +875,7 @@ public:
 
   bool sempred(antlr4::RuleContext *_localctx, size_t ruleIndex, size_t predicateIndex) override;
 
+  bool addressFormulaSempred(AddressFormulaContext *_localctx, size_t predicateIndex);
   bool expressionSempred(ExpressionContext *_localctx, size_t predicateIndex);
 
   // By default the static state used to implement the parser is lazily initialized during the first

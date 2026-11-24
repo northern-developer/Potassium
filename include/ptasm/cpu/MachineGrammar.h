@@ -26,6 +26,7 @@ struct PatternOperand {
 	std::string name;
 	int depth = 0;
 	std::vector<PatternWord> words;
+	int width = 0; // a memory operand's, after its brackets: [reg + imm]:32
 };
 
 using PatternSyntax = std::vector<PatternOperand>;
@@ -41,6 +42,38 @@ std::string patternText(const PatternSyntax& pattern);
 
 // parsePattern, then patternText.
 std::optional<std::string> canonicalPattern(std::string_view text, std::string& error);
+
+// One value in an expansion's operand: a name (an operand's or a
+// register's) or a number, maybe inside an address part ("%hi" in
+// "%hi(value)"); in brackets, `negated` when it follows a "-", `scale`
+// when it follows a "*".
+struct ExpansionValue {
+	std::string name;
+	std::optional<int64_t> number;
+	std::string part;
+	bool negated = false;
+	bool scale = false;
+	std::string labelRef; // "1b", "1f": a step's numbered label, in place of name and number
+};
+
+// One operand of an expansion's instruction: its values inside `depth`
+// brackets (0, 1 or 2); at depth 0, one value.
+struct ExpansionOperand {
+	int depth = 0;
+	std::vector<ExpansionValue> values;
+};
+
+// One instruction of a becomes expansion, as written.
+struct ExpansionLine {
+	std::string label; // "1" for "1: AUIPC ...": a numbered label on this step
+	std::string mnemonic;
+	std::vector<ExpansionOperand> operands;
+	std::string text; // the instruction's own text, for messages and displays
+};
+
+// A becomes expansion's parse; nothing, with `error` saying where and
+// why, if it doesn't parse.
+std::optional<std::vector<ExpansionLine>> parseExpansion(std::string_view text, std::string& error);
 
 // Whether `text` is a valid utterance of `language`; if not, `error`
 // says where and why.

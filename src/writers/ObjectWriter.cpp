@@ -62,7 +62,10 @@ void ObjectWriter::reportExternReferences(const Bom& bom, Diagnostics& diagnosti
     for (const Section& block : bom.sections) {
         for (const Statement& line : block.lines) {
             for (const std::string& name : line.externReferences) {
-                diagnostics.error(line.lineNumber, "'" + name + "' is .EXTERN; only -f elf can leave it for a linker");
+                diagnostics.error(line.lineNumber, bom.symbols.isImplicitExtern(name)
+                                                       ? "undefined symbol '" + name +
+                                                             "'; only -f elf can leave it for a linker"
+                                                       : "'" + name + "' is .EXTERN; only -f elf can leave it for a linker");
             }
         }
     }

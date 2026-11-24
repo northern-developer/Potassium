@@ -36,6 +36,7 @@ struct Options {
 	bool debug = false; // -g
 	// --defsym NAME=value, in the order given.
 	std::vector<std::pair<std::string, int64_t>> defsyms;
+	std::vector<std::string> includeDirs; // --include-dir, in order
 	bool listMachines = false;
 	// -MD: the make rule's file (-MF, or the output's path with ".d").
 	std::optional<std::string> dependencyPath;

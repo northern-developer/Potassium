@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ptasm/assembler/Bom.h"
@@ -43,18 +44,30 @@ TEST_CASE("ELFCLASS32 -f elf: absolute labels relocate as addr16 (5), PC-relativ
     CHECK(relocs[1].addend == 0);
 }
 
-TEST_CASE("A difference of two labels is a constant within a section, an -f elf error across sections") {
+TEST_CASE("A difference of two labels: a constant within a section, a jump table's PC-relative entry, else an error") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
     const Bom bom = assembleText(".TEXT\nstart: RET\nend: RET\nMOV R0, end - start + 3\n",
                                  base + "/machines/AMD64.json", diagnosticsText, {.format = "elf"});
     CHECK(diagnosticsText.empty());
     CHECK(sectionRelocations(bom.sections.front()).empty());
-    CHECK(bom.sections.front().lines.back().bytes == std::vector<std::uint8_t>{0x48, 0xb8, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
-    assembleText(".TEXT\na: RET\n.DATA\nb: .LONG a - b\n", base + "/machines/AMD64.json", diagnosticsText,
-                 {.format = "elf"});
-    CHECK(diagnosticsText ==
-          "test.asm:4: error: 'a - b' can't be one relocation: -f elf allows one label plus or minus constants\n");
+    // Known after layout, the constant takes the 32-bit form, as llvm-mc's movq $(end-start+3) does.
+    CHECK(bom.sections.front().lines.back().bytes == std::vector<std::uint8_t>{0x48, 0xc7, 0xc0, 0x04, 0x00, 0x00, 0x00});
+    // A - B with B in the item's own section: PC-relative against A, the
+    // slot's distance from B the addend (R_X86_64_PC32 .text + 4, as llvm-mc).
+    Bom const table = assembleText(".TEXT\nRET\na: RET\n.DATA\n.LONG 0\nb: .LONG a - b\n",
+                                   base + "/machines/AMD64.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    std::vector<Relocation> const entries = sectionRelocations(table.sections.back());
+    REQUIRE(entries.size() == 1);
+    CHECK(entries.front().type == 2); // R_X86_64_PC32
+    CHECK(entries.front().offset == 4);
+    CHECK(entries.front().symbol == "a");
+    CHECK(entries.front().addend == 0); // the slot is b itself; the writer then names .text + 1
+    // Two labels added: no one relocation holds them.
+    assembleText(".TEXT\na: RET\nc: RET\n.DATA\nb: .LONG a + c\n", base + "/machines/AMD64.json",
+                 diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.find("can't be one relocation") != std::string::npos);
 }
 
 TEST_CASE("A label plus or minus constants becomes one relocation with the constants as its addend") {
@@ -245,12 +258,12 @@ TEST_CASE("A relocation the cpu.json has no type for is reported") {
 TEST_CASE("The PIE warning: ELF64 absolute relocations a PIE can't load, never ELF32 or other formats") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
-    const std::string source = ".TEXT\nADD R6, msg\nMOV R6, msg\nLEA R6, [RIP + msg]\n.DATA\nmsg: .ADDR msg\n";
+    const std::string source = ".TEXT\nADD R6, msg\nMOVABS R6, msg\nLEA R6, [RIP + msg]\n.DATA\nmsg: .ADDR msg\n";
     const std::string warning = "test.asm:2: warning: 'msg' is a 32-bit absolute address; a PIE can't load it here "
                                 "(link with -no-pie, or use a PC-relative form)\n"
                                 "test.asm:3: warning: 'msg' is an absolute address in code ('.text'); a PIE can't load "
                                 "it here (link with -no-pie, or use a PC-relative form)\n";
-    // ADD's imm32 is narrower than an address, MOV's imm64 is address-wide but in code; LEA is PC-relative;
+    // ADD's imm32 is narrower than an address, MOVABS's imm64 is address-wide but in code; LEA is PC-relative;
     // a full-width .ADDR in .data is fine.
     assembleText(source, base + "/machines/AMD64.json", diagnosticsText, {.format = "elf"});
     CHECK(diagnosticsText == warning);
@@ -265,7 +278,7 @@ TEST_CASE("The PIE warning: ELF64 absolute relocations a PIE can't load, never E
 TEST_CASE("The PIE warning names an .ORG block by its final name, and a data-only one isn't code") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
-    assembleText(".ORG 0x1000\nMOV R6, msg\n.ORG 0x2000\nmsg: .QUAD msg\n", base + "/machines/AMD64.json",
+    assembleText(".ORG 0x1000\nMOVABS R6, msg\n.ORG 0x2000\nmsg: .QUAD msg\n", base + "/machines/AMD64.json",
                  diagnosticsText, {.format = "elf"});
     CHECK(diagnosticsText == "test.asm:2: warning: 'msg' is an absolute address in code ('.text'); a PIE can't "
                              "load it here (link with -no-pie, or use a PC-relative form)\n");
@@ -283,7 +296,7 @@ TEST_CASE("AMD64's sign-extended imm32 (REX.W ADD/AND/TEST): R_X86_64_32S, and a
     }
     // The CPU would read 0x80000000 as -0x80000000; GAS refuses it too.
     assembleText(".TEXT\nADD R0, 0x80000000\n", base + "/machines/AMD64.json", diagnosticsText, {.format = "bin"});
-    CHECK(diagnosticsText.find("2147483648 doesn't fit field 'imm32_at16' of 'ADD'") != std::string::npos);
+    CHECK(diagnosticsText.find("2147483648 doesn't fit field 'imm32_16s' of 'ADD'") != std::string::npos);
     // No "addr32:signed" type: an error, never the zero-extending "addr32".
     std::ifstream file(base + "/machines/AMD64.json");
     nlohmann::json cpu;
@@ -597,4 +610,118 @@ TEST_CASE("dwarfAddressSize: the address bits rounded up to 2, 4 or 8 bytes") {
     CHECK(dwarfAddressSize(24) == 4);
     CHECK(dwarfAddressSize(32) == 4);
     CHECK(dwarfAddressSize(64) == 8);
+}
+
+TEST_CASE("RV32I's %pcrel_hi/%pcrel_lo pairs and numbered labels (plan 0.2:E3.T1): llvm-mc's bytes") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    const Bom bom = assembleText(".text\n"
+                                 "f:  lla a0, msg\n"
+                                 "    la a1, ext\n"
+                                 "1:  auipc a2, %pcrel_hi(msg+4)\n"
+                                 "    lw a3, %pcrel_lo(1b)(a2)\n"
+                                 "    sw a3, %pcrel_lo(1b)(a2)\n"
+                                 "    lla a4, 2f\n"
+                                 "2:  j 1b\n"
+                                 "    lw a5, msg\n"
+                                 "    sw a5, msg, t1\n"
+                                 ".data\n"
+                                 "    .word 0\n"
+                                 "msg: .word 1, 2\n",
+                                 base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    std::vector<std::uint8_t> text;
+    for (const Statement& line : bom.sections.front().lines) {
+        text.insert(text.end(), line.bytes.begin(), line.bytes.end());
+    }
+    // llvm-mc -triple=riscv32 -mattr=-relax: lla to 2f, in this section, is resolved (addi a4, a4, 8).
+    CHECK(text == std::vector<std::uint8_t>{0x17, 0x05, 0x00, 0x00, 0x13, 0x05, 0x05, 0x00, 0x97, 0x05, 0x00, 0x00,
+                                            0x93, 0x85, 0x05, 0x00, 0x17, 0x06, 0x00, 0x00, 0x83, 0x26, 0x06, 0x00,
+                                            0x23, 0x20, 0xd6, 0x00, 0x17, 0x07, 0x00, 0x00, 0x13, 0x07, 0x87, 0x00,
+                                            0x6f, 0xf0, 0xdf, 0xfe, 0x97, 0x07, 0x00, 0x00, 0x83, 0xa7, 0x07, 0x00,
+                                            0x17, 0x03, 0x00, 0x00, 0x23, 0x20, 0xf3, 0x00});
+    std::vector<Relocation> const relocations = sectionRelocations(bom.sections.front());
+    REQUIRE(relocations.size() == 11);
+    std::vector<std::pair<size_t, int>> placed;
+    for (const Relocation& reloc : relocations) {
+        placed.emplace_back(reloc.offset, reloc.type.value_or(-1));
+        // Each %pcrel_lo names its %pcrel_hi's label itself, at its own address.
+        CHECK(reloc.namesSymbol == (reloc.type == 24 || reloc.type == 25));
+    }
+    // R_RISCV_PCREL_HI20 (23), PCREL_LO12_I (24), PCREL_LO12_S (25).
+    CHECK(placed == std::vector<std::pair<size_t, int>>{{0, 23}, {4, 24}, {8, 23}, {12, 24}, {16, 23}, {20, 24},
+                                                        {24, 25}, {40, 23}, {44, 24}, {48, 23}, {52, 25}});
+    CHECK(relocations[0].symbol == "msg");
+    CHECK(relocations[2].symbol == "ext");
+    CHECK(relocations[4].addend == 4);
+    CHECK(relocations[5].symbol == relocations[6].symbol);
+    CHECK(bom.symbols.values().at(bom.symbols.key(relocations[5].symbol)) == 16);
+    // In .symtab as llvm-mc names its own labels; no name ptasm made up internally.
+    std::ostringstream object;
+    ElfWriter().write(bom, object);
+    CHECK(object.str().find(std::string(".Ltmp4\0", 7)) != std::string::npos);
+    CHECK(object.str().find(".Lstep@") == std::string::npos);
+    CHECK(object.str().find(".L1@") == std::string::npos);
+}
+
+TEST_CASE("Numbered labels and %pcrel_lo: what isn't one") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    auto const errorsOf = [&](const std::string& source) {
+        assembleText(".text\n" + source, base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+        return diagnosticsText;
+    };
+    CHECK(errorsOf("j 1b\n") == "test.asm:2: error: '1b': no label 1 before it\n");
+    CHECK(errorsOf("j 3f\n") == "test.asm:2: error: '3f': no label 3 after it\n");
+    std::string const unpaired =
+        "error: %pcrel_lo(...) must name the label of an instruction in its section that takes %pcrel_hi(...)\n";
+    CHECK(errorsOf("1: nop\naddi a0, a0, %pcrel_lo(1b)\n") == "test.asm:3: " + unpaired);
+    CHECK(errorsOf("addi a0, a0, %pcrel_lo(1f)\n1: nop\n") == "test.asm:2: " + unpaired);
+    // Before its %pcrel_hi, as GNU as and llvm-mc take it: against the label, as llvm-mc writes it.
+    Bom const before = assembleText(".text\naddi a0, a0, %pcrel_lo(1f)\n1: auipc a0, %pcrel_hi(y)\n",
+                                    base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    std::vector<Relocation> const relocations = sectionRelocations(before.sections.front());
+    REQUIRE(relocations.size() == 2);
+    CHECK(relocations[0].type == 24);
+    CHECK(relocations[0].namesSymbol);
+    CHECK(relocations[1].type == 23);
+    CHECK(relocations[1].symbol == "y");
+    // A numbered label may be defined again, and 07 is 7.
+    CHECK(errorsOf("07: nop\n7: j 7b\nj 7f\n7: nop\n").empty());
+}
+
+TEST_CASE("RV32I's lla of a constant (plan 0.2:E3.A13): li's instructions, as GNU as and llvm-mc write them") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    const Bom bom = assembleText(".text\n.equ abs, 0x1234\nlla a0, 5\nlla a1, 0x1000\nlla a2, abs\nla a3, -3\n"
+                                 "lla a5, later\n.equ later, 0x800\n",
+                                 base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    // A constant defined later is the auipc pair, as both write it.
+    CHECK(allBytes(bom) == std::vector<std::uint8_t>{0x13, 0x05, 0x50, 0x00, 0xb7, 0x15, 0x00, 0x00, 0x37, 0x16,
+                                                     0x00, 0x00, 0x13, 0x06, 0x46, 0x23, 0x93, 0x06, 0xd0, 0xff,
+                                                     0x97, 0x07, 0x00, 0x00, 0x93, 0x87, 0x07, 0x00});
+}
+
+TEST_CASE("RV32I's TLS markers (plan 0.2:E3.A11): %tprel_add relocates and fills no bits, against the symbol") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    const Bom bom = assembleText(".text\nlui a5, %tprel_hi(x)\nadd a5, a5, tp, %tprel_add(x)\nlw a0, %tprel_lo(x)(a5)\n"
+                                 ".section .tbss, \"awT\", @nobits\nx: .zero 4\n",
+                                 base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    std::vector<Relocation> const relocations = sectionRelocations(bom.sections.front());
+    REQUIRE(relocations.size() == 3);
+    // R_RISCV_TPREL_HI20, TPREL_ADD, TPREL_LO12_I, as GNU as writes them; the add is add a5, a5, tp.
+    CHECK(relocations[0].type == 29);
+    CHECK(relocations[1].type == 32);
+    CHECK(relocations[1].offset == 4);
+    CHECK(relocations[2].type == 30);
+    CHECK(std::vector<std::uint8_t>(bom.sections.front().lines[1].bytes.begin(),
+                                    bom.sections.front().lines[1].bytes.end()) ==
+          std::vector<std::uint8_t>{0xb3, 0x87, 0x47, 0x00});
+    CHECK(relocations[1].symbol == "x");
+    // That a local thread-local variable keeps its own symbol, STT_TLS, in .symtab is
+    // gcc-tls-rv32i's (GCC's static __thread buffer, against GNU as's object).
 }

@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -20,7 +21,7 @@ namespace {
 using Json = nlohmann::json;
 
 // What a key of the block holds.
-enum class Kind : std::uint8_t { reg, regList, choice, count, power, flag, text, mnemonic, object, types };
+enum class Kind : std::uint8_t { reg, regList, choice, count, power, flag, text, mnemonic, object, types, nonzero };
 
 // NOLINTNEXTLINE(misc-no-recursion): an object's keys are Keys, copied once when the shape is built.
 struct Key {
@@ -71,6 +72,14 @@ const Key& abiShape() {
 	                        {"sret", object({{"pointer", reg()}, {"returned", reg()}, {"above", count()}}, {"pointer"})}})},
 	    {"calleeSaved", regs()},
 	    {"eh", object({{"dataRegs", regs()}})},
+	    // The frame description's own facts (plan 0.2:E4.T3), each worked
+	    // out from the rest when left out (see unwindRules).
+	    {"unwind", object({{"cfa", reg()},
+	                       {"cfaOffset", count()},
+	                       {"returnColumn", reg()},
+	                       {"returnAt", count()},
+	                       {"codeAlign", power()},
+	                       {"dataAlign", {.kind = Kind::nonzero}}})},
 	    {"vaList", choice({"pointer", "struct"})},
 	    {"types", {.kind = Kind::types}},
 	    {"breakpoint", {.kind = Kind::mnemonic}},
@@ -180,6 +189,11 @@ private:
 			case Kind::flag:
 				if (!value.is_boolean()) {
 					report(path, "must be true or false");
+				}
+				return;
+			case Kind::nonzero:
+				if (!value.is_number_integer() || value.get<int64_t>() == 0) {
+					report(path, "must be a whole number other than 0");
 				}
 				return;
 			default:
@@ -313,6 +327,98 @@ void readAbi(const nlohmann::json& json, Machine& machine, const InstructionSet&
 	ProblemsAt const scope(problems, "/abi");
 	Checker(machine, instructions, problems).check(json.at("abi"), abiShape(), "");
 	machine.abi = json.at("abi");
+}
+
+std::optional<int> dwarfNumber(const Machine& machine, const std::string& name) {
+	std::string const upper = upperCase(name);
+	bool const numbered = upper.size() > 1 && upper[0] == 'R' &&
+	                      std::ranges::all_of(upper.substr(1), [](unsigned char digit) { return std::isdigit(digit) != 0; });
+	if (numbered) {
+		// R<n> is general register n: the whole register's entry, if listed, else n.
+		int const number = std::stoi(upper.substr(1));
+		for (const Register& entry : machine.registers) {
+			bool const whole = entry.bits == 0 || entry.bits == machine.description.regBits;
+			if (entry.number == number && entry.space.empty() && entry.parent.empty() && whole) {
+				return entry.dwarf;
+			}
+		}
+		return number;
+	}
+	for (const Register& entry : machine.registers) {
+		if (upperCase(entry.name) == upper) {
+			return entry.dwarf;
+		}
+	}
+	return std::nullopt;
+}
+
+namespace {
+
+// The bytes of an address: addressBits rounded up to 2, 4 or 8, as DWARF writes one.
+int64_t addressBytes(const Machine& machine) {
+	constexpr int kTwoByte = 16;
+	constexpr int kFourByte = 32;
+	constexpr int64_t kEightBytes = 8;
+	if (machine.description.addressBits <= kTwoByte) {
+		return 2;
+	}
+	return machine.description.addressBits <= kFourByte ? 4 : kEightBytes;
+}
+
+std::string text(const Json& block, const char* key) {
+	return block.is_object() && block.contains(key) && block.at(key).is_string() ? block.at(key).get<std::string>()
+	                                                                             : std::string();
+}
+
+// A register the block names, by its DWARF number.
+std::optional<int> unwindRegister(const Machine& machine, const std::string& name, const char* what,
+                                  std::string& problem) {
+	std::optional<int> const number = dwarfNumber(machine, name);
+	if (!number) {
+		problem = what + std::string(" '") + name + "' has no DWARF number (the register's \"dwarf\")";
+	}
+	return number;
+}
+
+} // namespace
+
+std::optional<UnwindRules> unwindRules(const Machine& machine, std::string& problem) {
+	const Json& abi = machine.abi;
+	const Json unwind = abi.is_object() && abi.contains("unwind") ? abi.at("unwind") : Json::object();
+	auto const number = [&](const char* key) -> std::optional<int64_t> {
+		return unwind.contains(key) ? std::optional<int64_t>(unwind.at(key).get<int64_t>()) : std::nullopt;
+	};
+	std::string const stack = abi.is_object() && abi.contains("stack") ? text(abi.at("stack"), "register") : "";
+	std::string const cfa = unwind.contains("cfa") ? unwind.at("cfa").get<std::string>() : stack;
+	if (cfa.empty()) {
+		problem = "the machine file's abi names no stack register (abi.stack, or abi.unwind.cfa)";
+		return std::nullopt;
+	}
+	std::string const link = text(abi, "link");
+	std::string returns = unwind.contains("returnColumn") ? unwind.at("returnColumn").get<std::string>() : link;
+	if (returns.empty()) {
+		auto const pc = std::ranges::find_if(machine.registers, [](const Register& entry) { return entry.role == "pc"; });
+		if (pc == machine.registers.end()) {
+			problem = "the machine file names no link register (abi.link) and lists no pc, for the return address";
+			return std::nullopt;
+		}
+		returns = pc->name;
+	}
+	int64_t const bytes = addressBytes(machine);
+	bool const grows = !(abi.contains("stack") && text(abi.at("stack"), "grows") == "up");
+	std::optional<int64_t> const pushed = link.empty() ? std::optional<int64_t>(bytes) : std::nullopt;
+	UnwindRules rules{.cfaOffset = number("cfaOffset").value_or(link.empty() ? bytes : 0),
+	                  .returnAt = unwind.contains("returnAt") ? number("returnAt") : pushed,
+	                  .codeAlign = number("codeAlign").value_or(1),
+	                  .dataAlign = number("dataAlign").value_or(grows ? -bytes : bytes)};
+	std::optional<int> const cfaNumber = unwindRegister(machine, cfa, "the CFA register", problem);
+	std::optional<int> const returnNumber = unwindRegister(machine, returns, "the return-address register", problem);
+	if (!cfaNumber || !returnNumber) {
+		return std::nullopt;
+	}
+	rules.cfa = *cfaNumber;
+	rules.returnColumn = *returnNumber;
+	return rules;
 }
 
 } // namespace ptasm

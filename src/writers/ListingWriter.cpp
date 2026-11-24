@@ -18,6 +18,10 @@
 // Segments and Symbols tables.
 namespace {
 
+// A label ptasm placed, no source's: `.`'s, a numbered label's, a
+// "becomes" step's. Its source line shows it as written, if at all.
+bool isHiddenLabel(const std::string& name) { return name.starts_with(".L") && name.find('@') != std::string::npos; }
+
 constexpr int kBitsPerHexDigit = 4;
 constexpr int kDefaultByteColumns = 4;
 constexpr size_t kPageWidth = 80;
@@ -207,7 +211,8 @@ std::pair<const Statement*, size_t> Writer::assembledAt(size_t number) {
 
 void Writer::symbolRows(const std::vector<const ListingNote*>& notes) {
     for (const ListingNote* note : notes) {
-        if (note->kind == ListingNote::Kind::label && note->section < bom->sections.size()) {
+        if (note->kind == ListingNote::Kind::label && note->section < bom->sections.size() &&
+            !isHiddenLabel(note->name)) {
             labelRow(*note);
         }
     }
@@ -315,7 +320,7 @@ std::string labelAttr(const Bom& bom, size_t block, const std::string& displayNa
                                        : "";
         std::istringstream words(source);
         for (std::string word; !isCode && words >> word;) {
-            if (word.size() > 1 && word.front() == '.') {
+            if (word.size() > 1 && word.front() == '.' && word.back() != ':') { // not a dotted label itself
                 std::string directive = word.substr(1);
                 std::ranges::transform(directive, directive.begin(), [](unsigned char letter) { return std::toupper(letter); });
                 return directive;
@@ -347,6 +352,9 @@ void Writer::writeTables() {
     for (const auto& [key, value] : bom->symbols.values()) {
         auto const display = bom->symbols.displayNames().find(key);
         std::string const name = display != bom->symbols.displayNames().end() ? display->second : key;
+        if (isHiddenLabel(name)) {
+            continue;
+        }
         auto const block = bom->symbols.sectionIndex().find(key);
         bool const isLabel = block != bom->symbols.sectionIndex().end() && block->second < bom->sections.size();
         rows[name] = padded(isLabel ? "ADDR" : "NUMBER", kTableColumn) +

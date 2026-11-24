@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <cstdint>
 #include <ios>
 #include <map>
@@ -23,13 +24,51 @@ void Layout::place(Statement line) {
     sectionList[currentSection].lines.push_back(std::move(line));
 }
 
-void Layout::noteLabel(size_t line) {
+void Layout::noteLabel(size_t line, const std::string& name) {
     if (!occupied(currentSection)) {
         sectionList[currentSection].address = locationCounter;
     }
     states[currentSection].labelled = true;
-    states[currentSection].labels.push_back(
-        {.line = line, .address = locationCounter, .before = sectionList[currentSection].lines.size()});
+    states[currentSection].labels.push_back({.line = line,
+                                             .address = locationCounter,
+                                             .before = sectionList[currentSection].lines.size(),
+                                             .name = name});
+}
+
+void Layout::notePadding(const PaddingRule& rule) {
+    states[currentSection].paddings[sectionList[currentSection].lines.size()] = rule;
+}
+
+void Layout::reflow(SymbolTable& symbols, const std::function<void(const PaddingRule&, Statement&)>& repad) {
+    states[currentSection].locationCounter = locationCounter;
+    for (size_t i = 0; i < sectionList.size(); ++i) {
+        if (!occupied(i)) {
+            continue;
+        }
+        std::vector<Statement>& lines = sectionList[i].lines;
+        std::vector<SectionState::Label>& labels = states[i].labels;
+        int64_t address = sectionList[i].address;
+        size_t next = 0; // labels are in placement order, so by `before`
+        auto const placeLabels = [&](size_t before) {
+            for (; next < labels.size() && labels[next].before == before; ++next) {
+                labels[next].address = address;
+                if (!labels[next].name.empty()) {
+                    symbols.moveLabel(labels[next].name, address);
+                }
+            }
+        };
+        for (size_t index = 0; index < lines.size(); ++index) {
+            placeLabels(index);
+            lines[index].address = address;
+            if (auto const rule = states[i].paddings.find(index); rule != states[i].paddings.end()) {
+                repad(rule->second, lines[index]);
+            }
+            address += static_cast<int64_t>(lines[index].size);
+        }
+        placeLabels(lines.size());
+        states[i].locationCounter = address;
+    }
+    locationCounter = states[currentSection].locationCounter;
 }
 
 void Layout::openSection(const std::string& name) {

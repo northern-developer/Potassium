@@ -21,3 +21,4 @@ docs/index.html
 /prototype
 # The fuzzing corpus: rebuilt and refreshed by scripts/fuzz.sh, never committed.
 /tests/fuzz/corpus/
+__pycache__/

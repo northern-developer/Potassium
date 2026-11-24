@@ -1,0 +1,5 @@
+gdb-remote PORT
+breakpoint set --name inner
+continue
+thread backtrace
+kill

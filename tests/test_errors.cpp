@@ -11,7 +11,13 @@
 #include "ptasm/assembler/Bom.h"
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/assembler/Syntax.h"
+#include "ptasm/assembler/SymbolTable.h"
 #include "ptasm/cpu/Cpu.h"
+#include "ptasm/writers/BinWriter.h"
+#include "ptasm/writers/ElfWriter.h"
+#include "ptasm/writers/IntelHexWriter.h"
+#include "ptasm/writers/ObjectWriter.h"
+#include "ptasm/writers/SRecordWriter.h"
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -34,11 +40,42 @@ TEST_CASE("An unknown mnemonic is an error, or a warning with -w") {
     CHECK(diagnosticsText == "test.asm:2: warning: 'NOPE' isn't an instruction of TESTCPU-0 (coverage fixture -- not a real CPU, see examples/TESTCPU-0.asm) eMachine:0\n");
 }
 
-TEST_CASE("An undefined symbol is an error; a .EXTERN one is recorded instead") {
+TEST_CASE("An undefined symbol is external, as GAS makes it: an error in every format but ELF") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
-    assembleText(".ORG 0\n    AAD NOSUCH\n", base + "/machines/TESTCPU-0.json", diagnosticsText);
-    CHECK(diagnosticsText == "test.asm:2: error: undefined symbol 'NOSUCH'\n");
+    Bom const bom = assembleText(".ORG 0\n    AAD NOSUCH\n", base + "/machines/TESTCPU-0.json", diagnosticsText);
+    CHECK(diagnosticsText.empty());
+    CHECK(bom.symbols.isImplicitExtern("NOSUCH"));
+    auto const checked = [&](const ObjectWriter& writer) {
+        std::ostringstream text;
+        Diagnostics diagnostics(text);
+        writer.check(bom, diagnostics);
+        diagnostics.flush();
+        return text.str();
+    };
+    std::string const unlinked = "<source>:2: error: undefined symbol 'NOSUCH'; only -f elf can leave it for a linker\n";
+    CHECK(checked(BinWriter()) == unlinked);
+    CHECK(checked(IntelHexWriter()) == unlinked);
+    CHECK(checked(SRecordWriter()) == unlinked);
+    // In ELF it is an undefined global, for the linker (AMD64: TESTCPU-0's
+    // fields can't be relocated at all).
+    Bom const amd64 = assembleText(".text\n    CALL nosuch\n", base + "/machines/AMD64.json", diagnosticsText);
+    REQUIRE(diagnosticsText.empty());
+    std::ostringstream elfText;
+    Diagnostics elfDiagnostics(elfText);
+    ElfWriter().check(amd64, elfDiagnostics);
+    elfDiagnostics.flush();
+    CHECK(elfText.str().empty());
+    std::ostringstream object;
+    ElfWriter().write(amd64, object);
+    CHECK(object.str().find(std::string("nosuch") + '\0') != std::string::npos);
+
+    // An undefined .L name is a local label: an error, as in GAS and llvm-mc.
+    assembleText(".ORG 0\n    AAD .Lnowhere\n", base + "/machines/TESTCPU-0.json", diagnosticsText);
+    CHECK(diagnosticsText == "test.asm:2: error: undefined symbol '.Lnowhere'\n");
+    // Where a value is needed now, it stays an error.
+    assembleText("WIDTH .EQU NOSUCH\n", base + "/machines/TESTCPU-0.json", diagnosticsText);
+    CHECK(diagnosticsText == "test.asm:1: error: undefined symbol 'NOSUCH'\n");
 
     assembleText(".ORG 0\n.EXTERN Elsewhere\n    AAD Elsewhere\n", base + "/machines/TESTCPU-0.json", diagnosticsText);
     CHECK(diagnosticsText.empty());
@@ -116,13 +153,16 @@ TEST_CASE("cpu.json problems are collected with the key or field they belong to"
 TEST_CASE("A pcrel distance is signed: out of range is an error, never a jump the other way") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
-    // JE rel8: 127 bytes ahead fits; 128 used to be stored as -128.
-    assembleText(".TEXT\nJE far\n.SPACE 127\nfar: RET\n", base + "/machines/AMD64.json", diagnosticsText);
+    // A branch with only an 8-bit form (AMD64's JE now relaxes, plan
+    // 0.2:E3.T2): 127 bytes ahead fits; 128 used to be stored as -128.
+    nlohmann::json cpu = readJson(base + "/tests/fixtures/branch-cpu.json");
+    cpu["description"]["relOffset"] = "after";
+    assembleText(".ORG 0\nB far\n.SPACE 127\nfar: B far\n", cpu, diagnosticsText);
     CHECK(diagnosticsText.empty());
-    assembleText(".TEXT\nJE far\n.SPACE 128\nfar: RET\n", base + "/machines/AMD64.json", diagnosticsText);
-    CHECK(diagnosticsText == "test.asm:2: error: relative offset 128 out of range for field 'je_rel8'\n");
-    assembleText(".TEXT\nback: .SPACE 126\nJE back\n", base + "/machines/AMD64.json", diagnosticsText);
-    CHECK(diagnosticsText.empty()); // -128
+    assembleText(".ORG 0\nB far\n.SPACE 128\nfar: B far\n", cpu, diagnosticsText);
+    CHECK(diagnosticsText == "test.asm:2: error: relative offset 128 out of range for field 'disp8'\n");
+    assembleText(".ORG 0\nback: .SPACE 125\nB back\n", cpu, diagnosticsText);
+    CHECK(diagnosticsText.empty()); // -128: B is 3 bytes
 }
 
 TEST_CASE("hex and srec report an address beyond 32 bits") {
@@ -228,6 +268,14 @@ TEST_CASE(".SET errors: use before the first .SET, and clashes with labels and .
     CHECK(diagnosticsText == "test.asm:3: error: 'here' is already defined\n");
 }
 
+TEST_CASE("disp(reg) cut short by the line's end is a syntax error, not a crash (issue 44)") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    assembleText(readFile(base + "/tests/fuzz/regressions/fuzz_source/cut-base-memory.asm"),
+                 base + "/machines/RV32I.json", diagnosticsText);
+    CHECK(diagnosticsText == R"(test.asm:2:7: error: no viable alternative at input '\tjr\tr(\n')" "\n");
+}
+
 TEST_CASE("Source that isn't valid UTF-8 is a syntax error at its line and column (issue 37)") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string cpu = base + "/machines/AMD64.json";
@@ -285,4 +333,47 @@ TEST_CASE("--defsym: a constant as .EQU makes; the source can't define it again"
     // AT&T names keep their case, so A and a are two names there.
     assembleText("    nop\n", cpu, diagnosticsText, {.syntax = Syntax::att, .defsyms = {{"A", 1}, {"a", 2}}});
     CHECK(diagnosticsText.empty());
+}
+
+TEST_CASE("Values known only later: a deferred .EQU and .SPACE on a CPU without widths; a cycle is an error") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    // SAP-1: .SPACE N with N defined later still lays out (plan 0.2:E2.A2).
+    Bom const bom = assembleText(".ORG 0\n.SPACE N\nN .EQU 3\nhere: .BYTE 0x09\nLDA here\n",
+                                 base + "/machines/SAP-1.json", diagnosticsText);
+    CHECK(diagnosticsText.empty());
+    std::vector<std::uint8_t> bytes;
+    for (const Section& section : bom.sections) {
+        for (const Statement& line : section.lines) {
+            bytes.insert(bytes.end(), line.bytes.begin(), line.bytes.end());
+        }
+    }
+    CHECK(bytes == std::vector<std::uint8_t>{0x00, 0x00, 0x00, 0x09, 0x13});
+    assembleText("A .EQU B + 1\nB .EQU A + 1\n", base + "/machines/SAP-1.json", diagnosticsText);
+    CHECK(diagnosticsText.find("'A' can't be worked out: it depends on itself") != std::string::npos);
+}
+
+
+TEST_CASE("Formulas (plan 0.2:E2.A1): a constant, with labels only in differences; what can't be worked out") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    auto const errorsOf = [&](const std::string& source) {
+        assembleText(source, base + "/machines/AMD64.json", diagnosticsText);
+        return diagnosticsText;
+    };
+    CHECK(errorsOf(".DATA\n.QUAD 1/0\n") == "test.asm:2: error: division by zero in a formula\n");
+    CHECK(errorsOf(".DATA\nmsg: .QUAD msg*2\n") ==
+          "test.asm:2: error: a label in a formula must be in a difference (end - start), as GNU as and llvm-mc take it\n");
+    CHECK(errorsOf(".DATA\n.QUAD 1<<64\n") == "test.asm:2: error: a shift by 64 in a formula: 0 to 63\n");
+    CHECK(errorsOf(".DATA\n.QUAD rax*2\n") == "test.asm:2: error: 'rax' is a register; it can't be in a formula\n");
+    CHECK(errorsOf(".DATA\n.QUAD NOSUCH*2\n") == "test.asm:2: error: undefined symbol 'NOSUCH'\n");
+    // A forward constant's multiple, as GNU as works it out (llvm-mc drops the * 4): [rbp + 12].
+    Bom const bom = assembleText(".TEXT\nMOV eax, dword ptr [rbp + N*4]\nN .EQU 3\n", base + "/machines/AMD64.json",
+                                 diagnosticsText);
+    CHECK(diagnosticsText.empty());
+    CHECK(bom.sections.front().lines.front().bytes == std::vector<std::uint8_t>{0x8b, 0x45, 0x0c});
+    // No output shows a formula's constant.
+    for (const auto& [key, value] : bom.symbols.values()) {
+        CHECK_FALSE(isFormulaName(key));
+    }
 }

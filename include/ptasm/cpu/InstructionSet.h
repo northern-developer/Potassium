@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -53,7 +54,24 @@ struct FieldDef {
     // "relocations" lookup by kind and width can't tell this field's
     // layout from another's. It relocates the whole instruction.
     std::optional<int> relocation;
+    // An address part this field takes that relocates differently (cpu.json
+    // "parts", plan 0.2:E3.T1): its own ELF type, and the part it is paired
+    // with (RISC-V's %pcrel_lo names the label of the instruction that
+    // holds the matching %pcrel_hi).
+    struct Part {
+        std::optional<int> relocation;
+        std::string pairedWith;
+    };
+    std::map<std::string, Part> parts;
+    // A marker (cpu.json "marker", plan 0.2:E3.A11): an addr field with no
+    // bits, its operand only relocated, by the field's own type (RISC-V's
+    // %tprel_add on add, which names the symbol for the linker).
+    bool marker = false;
     std::vector<FieldPiece> pieces;
+    // A "con" field whose byte is left out when every other bit of that
+    // byte is 0, unless a register operand requires it (cpu.json
+    // "optional", plan 0.2:E1.T2: x86's REX prefix).
+    bool optional = false;
 };
 
 struct Format {
@@ -112,25 +130,95 @@ struct Encoding {
     // Each pcrel field's target: worked out from the semantics, else the
     // instruction's or the field's "target".
     std::map<std::string, Target> targets;
+    // A form that isn't allowed, and the message a line taking it gets
+    // (plan 0.2:E1.A2: `%rsp` as an index); nothing else is set.
+    std::optional<std::string> error;
+    // With an optional field (FieldDef::optional): its name, and this
+    // encoding without that field's byte, the bits after it moved down.
+    std::string optionalField;
+    std::shared_ptr<const Encoding> withoutOptional;
 };
 
 // A pseudo-instruction (cpu.json "becomes", plan 0.2:E5.T1): its named
 // operands, the forms it accepts, and its expansions, tried in order.
+// Each expansion is compiled when the file loads into a macro (plan
+// 0.2:E5.T4): real instructions whose operands are bound to the line's,
+// checked against every form the pseudo-instruction accepts.
 struct Pseudo {
     std::vector<std::string> names; // one per operand position
     std::set<Form> forms;
+    // A form of a real instruction written as others (plan 0.2:E2.T2,
+    // RISC-V's `jalr rs`): only a line of one of `forms` expands; the
+    // instruction's other forms encode as usual.
+    bool partial = false;
     std::vector<std::string> formTexts; // as -I --semantics lists them
+
+    // A number in a step's operand: the line's operand `operand` (its
+    // terms), or `value`; subtracted when `negated`. Or the address of
+    // step `step`, written as its numbered label (`labelRef`, "1b").
+    struct StepTerm {
+        std::optional<size_t> operand;
+        int64_t value{};
+        bool negated = false;
+        std::string labelRef;
+        size_t step{};
+    };
+    // One operand of a step, in brackets `depth` deep. `whole`: the line's
+    // operand as written, given `part` if not empty. Otherwise its
+    // register (the line's operand `regOperand`'s, the fixed `reg`, or
+    // the PC) and its numbers, `part` of them.
+    struct StepOperand {
+        int depth = 0;
+        std::optional<size_t> whole;
+        std::string part;
+        std::optional<size_t> regOperand;
+        std::optional<int> reg;
+        std::optional<uint16_t> regEntry; // the register-list entry `reg` was written as
+        std::string regText;              // and as written
+        bool pc = false;
+        std::vector<StepTerm> terms;
+    };
+    struct Step {
+        std::string mnemonic;
+        std::vector<StepOperand> operands;
+        // Written with a numbered label ("1: AUIPC ..."): each expansion
+        // places a label of its own there, which only its steps can name.
+        bool labelled = false;
+        // Per form of the pseudo-instruction, the real form it is encoded
+        // as, found when the file loads.
+        std::map<Form, Form> forms;
+    };
+
     struct Alternative {
         // fits(name, bits) / fitsu(name, bits), or of an address part of
         // the operand, fitsu(%lo(name), 0); none for the general one.
-        std::string test;  // "fits" or "fitsu"; empty: always
+        std::string test;  // "fits", "fitsu" or "constant"; empty: always
         size_t operand{};  // which operand it tests
         std::string part;  // "%lo": the bits that part keeps, as its field in the expansion keeps them
         int bits{};
-        std::vector<std::string> lines; // real instructions, Intel order
+        std::vector<std::string> lines; // real instructions, Intel order, as written
+        std::vector<Step> steps;        // the same, compiled
+        // For a test of a part: per form of the pseudo-instruction, the
+        // field that keeps that part in the step that uses it.
+        std::map<Form, std::string> partField;
+        // One relocation for the whole sequence (plan 0.2:E3.T1), at its
+        // first instruction: the elf.relocations key ("sequence:call") and
+        // the operand it is against; empty for none.
+        std::string relocation;
+        size_t relocationOperand{};
     };
     std::vector<Alternative> alternatives;
 };
+
+// What fills each operand field of a step's encoding, in `from`'s
+// notation: "op1.reg1" (the pseudo-instruction's first operand's
+// register), "R0", "%hi(op2.num1)", "op3.num1 + 4".
+std::map<std::string, std::string> stepBindings(const Pseudo::Step& step, const Encoding& encoding);
+
+// Whether an alternative can be chosen for `form`: a "when" passes only on
+// a known constant, so a tested alternative applies only where its
+// operand is a number (plan 0.2:E3.A13: LLA's label forms skip LI's tests).
+bool appliesTo(const Pseudo::Alternative& alternative, const Form& form);
 
 // What one operand of a source line supplies, by part.
 struct OperandValues {
@@ -145,6 +233,11 @@ public:
     void load(const nlohmann::json& json, Problems& problems, const SemanticsScope* names = nullptr);
 
     [[nodiscard]] const Encoding* find(const std::string& mnemonic, const Form& form) const;
+    // Every form of an instruction, with its encoding; nullptr for none.
+    [[nodiscard]] const std::map<Form, Encoding>* formsMap(const std::string& mnemonic) const;
+    // Whether any form names a width (plan 0.2:E1.T2: reg32, imm8,
+    // [reg + imm]:32); only then is a line's form matched by them.
+    [[nodiscard]] bool usesWidths() const { return anyWidths; }
     // The same, for a form written as a cpu.json writes it.
     [[nodiscard]] const Encoding* find(const std::string& mnemonic, std::string_view form) const;
     [[nodiscard]] bool hasMnemonic(const std::string& mnemonic) const;
@@ -165,6 +258,8 @@ public:
                 std::string& problem) const;
 
 private:
+    void addShortForm(Encoding& encoding, const std::string& context, Problems& problems);
+    bool anyWidths = false;
     std::map<std::string, FieldDef> fields;
     std::map<std::string, std::map<Form, Encoding>> encodings; // mnemonic -> form -> encoding
     std::map<std::string, Pseudo> pseudoMap;                   // mnemonic -> its "becomes"

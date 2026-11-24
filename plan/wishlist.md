@@ -65,10 +65,55 @@ when it moves into an Epic.
   pseudo-instruction's expansion (0.2:E5.T1) or a branch's form can
   depend on a value only known after layout. Today a size is fixed in
   pass 1.
+- **`.org` to a value defined later, as llvm-mc resolves it** (the
+  user, 2026-11-21): GNU as warns and takes 0, llvm-mc resolves it;
+  ptasm keeps it an error until then. It would be laid out after the
+  symbols are known, as relaxation lays out.
+- **Temporaries named `tmp0`, `tmp1`, ...**:
+  in place of the semantics vocabulary's `t0`, `t1`, ..., which RISC-V's
+  ABI names `t0`-`t6` clash with (today the loader reports the clash,
+  0.2:E2.T2). A `.equ` or variable can't appear in `becomes`, so only a
+  CPU with a register named like `tmp0` could clash then.
+- **GCC's AMD64 output**: AMD64's
+  reference is clang's output (0.2:E2.T1), and GCC's stops ptasm at
+  three things today: `endbr64` (CET's branch-target marker, which GCC
+  writes at every function's entry and AMD64.json doesn't list),
+  `.string` (GAS's NUL-terminated string, ptasm's `.ASCIZ`), and `.` as
+  the current address in an expression (`.size f, .-f`; the lexer reads
+  `.-` as no token). Each would follow GNU as and llvm-mc where they
+  agree.
+- **Importing other descriptions into a machine file**, possible formats to look into -- how common and useful
+  each is:
+  - **riscv-opcodes text tables**: an ultra-simple line grammar, with
+    exact bit-slice syntax (`31..25=0`); widely adopted by FPGA and ASIC
+    teams. It describes only the encoding bitfields (no micro-op
+    semantics or register ABI names). The best first choice: it would
+    scaffold most of a machine file's encodings in seconds.
+  - **QEMU decodetree (`.decode`)**: supports multi-width instructions
+    (16- and 32-bit) and named field and argument sets cleanly; a
+    slightly richer syntax (`%field`, `@format`, `&args`) needing a
+    two-pass parser. A good second choice, for variable-length CISC or
+    compressed instruction sets.
+- **A ptasm studio**: a validator with a web
+  front end for writing machine files -- an editor, validator and
+  tester, with some auto-completion and helpers. Possibly a task for
+  another developer.
 - **Editor support**: a syntax-highlighting grammar, later a language
   server.
 
 - **macOS and Windows**: not targets yet, but will be someday: build and test there, and bring CI back for all three.
+
+- **Addressing-mode decidability** (from 0.2:E2.A4, 2026-11-23): whether
+  equivalent Intel and AT&T operands always map to the same mode; fixed
+  if a real case appears.
+- **Literals wider than 64 bits** (from 0.2:E3.A4, 2026-11-23):
+  recommended against -- nothing needs it, and it would redo how every
+  value is stored.
+- **Even register pairs** (from 0.2:E1.A4, 2026-11-23), for a SPARC
+  target: an operand that names one register but means two, the even
+  one and the next (SPARC's `ldd`/`std`, `%o0` meaning `%o0:%o1`); the
+  register list marks which registers may start a pair, and a pattern
+  that takes a pair rejects an odd one.
 
 ## Dropped
 

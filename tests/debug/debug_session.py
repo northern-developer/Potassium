@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """A ptasm program debugged under QEMU or Renode (0.2:E11.T1): assemble
-count.asm with -g, link it at the board's RAM, start the emulator's GDB
-server, run session.lldb in LLDB, and check that it broke on a source
-line, read the registers and stepped to the next line.
+it with -g, link it at the board's RAM, start the emulator's GDB server,
+run an LLDB session, and check what it shows. Scenario "count"
+(count.asm, session.lldb): it broke on a source line, read the
+registers and stepped to the next line. Scenario "backtrace" (calls.asm,
+backtrace.lldb, plan 0.2:E2.T2): stopped in inner, it backtraced
+through outer to _start by ptasm's .eh_frame.
 
 Usage: debug_session.py --ptasm P --ld LD --lldb LLDB --work DIR
-       (--qemu QEMU_SYSTEM_RISCV32 | --renode RENODE)
+       (--qemu QEMU_SYSTEM_RISCV32 | --renode RENODE) [--scenario count|backtrace]
 """
 
 import argparse
@@ -19,15 +22,13 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SOURCE = os.path.join(HERE, "count.asm")
-SESSION = os.path.join(HERE, "session.lldb")
 LLDB_SECONDS = 30  # the session takes about a second on either emulator
 RAM = 0x80000000  # both boards' RAM: QEMU's virt, Renode's riscv_virt.repl
 
 # What session.lldb must show, in order: the breakpoint's first and
 # second hits on line 11, with r10 counting, then a step to line 12. QEMU
 # names r10 a0, Renode x10.
-EXPECTED = [
+COUNT = [
     r"Breakpoint 1: where = count\.elf`loop, address = 0x80000008",
     r"frame #0: 0x80000008 count\.elf`loop at count\.asm:11",
     r"(a0|x10) = 0x00000000",
@@ -36,6 +37,16 @@ EXPECTED = [
     r"frame #0: 0x8000000c count\.elf`loop at count\.asm:12",
     r"(a0|x10) = 0x00000002",
 ]
+# The backtrace from inner: each caller found through its .eh_frame rules.
+BACKTRACE = [
+    r"frame #0: 0x[0-9a-f]+ calls\.elf`inner",
+    r"frame #1: 0x[0-9a-f]+ calls\.elf`outer",
+    r"frame #2: 0x[0-9a-f]+ calls\.elf`_start",
+]
+SCENARIOS = {
+    "count": ("count", "session.lldb", COUNT, "broke on count.asm:11, stepped to :12, r10 counted 0, 1, 2"),
+    "backtrace": ("calls", "backtrace.lldb", BACKTRACE, "backtraced from inner through outer to _start"),
+}
 
 
 def run(command):
@@ -178,12 +189,14 @@ def main():
     emulator = parser.add_mutually_exclusive_group(required=True)
     emulator.add_argument("--qemu")
     emulator.add_argument("--renode")
+    parser.add_argument("--scenario", choices=sorted(SCENARIOS), default="count")
     args = parser.parse_args()
+    stem, session_file, expected, summary = SCENARIOS[args.scenario]
     work = os.path.abspath(args.work)
     os.makedirs(work, exist_ok=True)
 
-    obj, elf = os.path.join(work, "count.o"), os.path.join(work, "count.elf")
-    run([args.ptasm, SOURCE, "-m", "RV32I", "-f", "elf", "-g", "-o", obj])
+    obj, elf = os.path.join(work, stem + ".o"), os.path.join(work, stem + ".elf")
+    run([args.ptasm, os.path.join(HERE, stem + ".asm"), "-m", "RV32I", "-f", "elf", "-g", "-o", obj])
     # -N: one segment, so no ELF header is loaded below RAM.
     run([args.ld, "-m", "elf32lriscv", "-N", "--no-warn-rwx-segments", f"-Ttext=0x{RAM:x}", "-e", "_start", obj,
          "-o", elf])
@@ -193,7 +206,8 @@ def main():
         if process.poll() is not None:
             sys.exit(f"the emulator exited ({process.returncode}); see {work}")
         session = os.path.join(work, "session.lldb")
-        with open(SESSION, encoding="utf-8") as file, open(session, "w", encoding="utf-8") as out:
+        with open(os.path.join(HERE, session_file), encoding="utf-8") as file, \
+                open(session, "w", encoding="utf-8") as out:
             out.write(file.read().replace("PORT", str(port)))
         try:
             result = subprocess.run(
@@ -210,12 +224,12 @@ def main():
     with open(os.path.join(work, "lldb.log"), "w", encoding="utf-8") as file:
         file.write(transcript)
     position = 0
-    for pattern in EXPECTED:
+    for pattern in expected:
         found = re.compile(pattern).search(transcript, position)
         if not found:
             sys.exit(f"LLDB's session lacks /{pattern}/ (after offset {position}):\n{transcript}")
         position = found.end()
-    print(f"{'QEMU' if args.qemu else 'Renode'}: broke on count.asm:11, stepped to :12, r10 counted 0, 1, 2")
+    print(f"{'QEMU' if args.qemu else 'Renode'}: {summary}")
 
 
 if __name__ == "__main__":

@@ -4,9 +4,12 @@
 #include <algorithm>
 #include <cctype>
 #include <cstddef>
+#include <exception>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ptasm {
@@ -25,7 +28,7 @@ std::string_view wordName(Word word) {
     return "";
 }
 
-std::optional<Word> wordOf(std::string_view name) {
+std::optional<Word> baseWordOf(std::string_view name) {
     if (name == "reg") {
         return Word::reg;
     }
@@ -44,6 +47,33 @@ std::optional<Word> wordOf(std::string_view name) {
     return std::nullopt;
 }
 
+// A word, with its width: "reg32".
+std::optional<std::pair<Word, int>> wordOf(const std::string& name) {
+    if (name.find('=') != std::string::npos) {
+        return std::nullopt; // a value word: valueWordOf
+    }
+    std::optional<Word> const word = baseWordOf(withoutWidth(name));
+    if (!word) {
+        return std::nullopt;
+    }
+    return std::pair{*word, widthOf(name)};
+}
+
+// "imm=1": a number word taking that constant only.
+std::optional<int64_t> valueWordOf(const std::string& name) {
+    size_t const equals = name.find('=');
+    if (equals == std::string::npos || baseWordOf(name.substr(0, equals)) != Word::imm) {
+        return std::nullopt;
+    }
+    try {
+        size_t used = 0;
+        int64_t const value = std::stoll(name.substr(equals + 1), &used, 0);
+        return used == name.size() - equals - 1 ? std::optional<int64_t>(value) : std::nullopt;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
 bool isNumber(Word word) {
     return word == Word::imm || word == Word::local || word == Word::reloc;
 }
@@ -51,16 +81,55 @@ bool isNumber(Word word) {
 // One operand of a parsed pattern as a mode: each word a single known
 // word (no alternatives, no operand set), a scale only of `imm`, an
 // address part wrapping exactly one number word, once per operand.
+// One written word: its word and width, the register it names (""),
+// and the constant it takes (none).
+struct ReadWord {
+    Word word = Word::imm;
+    int bits = 0;
+    std::string named;
+    std::optional<int64_t> value;
+};
+
+std::optional<ReadWord> readWord(const PatternWord& written) {
+    if (written.names.size() != 1) {
+        return std::nullopt;
+    }
+    const std::string& name = written.names.front();
+    ReadWord read;
+    if (std::optional<std::pair<Word, int>> const word = wordOf(name)) {
+        read.word = word->first;
+        read.bits = word->second;
+    } else if (std::optional<int64_t> const value = valueWordOf(name)) {
+        read.value = value;
+    } else if (written.part.empty() && !written.scale) {
+        // Any other name is a register's (plan 0.2:E1.A2); the loader
+        // checks it is in the register list.
+        read.word = Word::reg;
+        read.named = name;
+        std::ranges::transform(read.named, read.named.begin(), [](unsigned char letter) { return std::tolower(letter); });
+    } else {
+        return std::nullopt;
+    }
+    if ((written.scale && read.word != Word::imm) || (read.bits != 0 && read.word == Word::pc)) {
+        return std::nullopt;
+    }
+    return read;
+}
+
 std::optional<Mode> modeOf(const PatternOperand& operand) {
     if (!operand.name.empty()) {
         return std::nullopt; // "rd:reg" names a pseudo-instruction's operand; it isn't a form
     }
-    Mode mode{.depth = operand.depth};
+    Mode mode{.depth = operand.depth, .width = operand.width};
     for (const PatternWord& written : operand.words) {
-        std::optional<Word> const word = written.names.size() == 1 ? wordOf(written.names.front()) : std::nullopt;
-        if (!word || (written.scale && *word != Word::imm)) {
+        std::optional<ReadWord> const read = readWord(written);
+        if (!read) {
             return std::nullopt;
         }
+        std::optional<Word> const word = read->word;
+        mode.bits.push_back(read->bits);
+        mode.named.push_back(read->named);
+        mode.values.push_back(read->value);
         if (!written.part.empty()) {
             if (!mode.part.empty() || !isNumber(*word)) {
                 return std::nullopt;
@@ -70,6 +139,15 @@ std::optional<Mode> modeOf(const PatternOperand& operand) {
             }
         }
         mode.words.push_back(written.scale ? Word::scale : *word);
+    }
+    if (std::ranges::all_of(mode.bits, [](int bits) { return bits == 0; })) {
+        mode.bits.clear();
+    }
+    if (std::ranges::all_of(mode.named, [](const std::string& name) { return name.empty(); })) {
+        mode.named.clear();
+    }
+    if (std::ranges::none_of(mode.values, [](const std::optional<int64_t>& value) { return value.has_value(); })) {
+        mode.values.clear();
     }
     return mode;
 }
@@ -101,10 +179,18 @@ std::string modeText(const Mode& mode) {
         } else if (i > 0) {
             text += " + ";
         }
+        std::string word = namedOf(mode, i).empty() ? std::string(wordName(mode.words[i])) : namedOf(mode, i);
+        if (bitsOf(mode, i) != 0) {
+            word += std::to_string(bitsOf(mode, i));
+        }
+        if (std::optional<int64_t> const value = valueOf(mode, i)) {
+            word += "=" + std::to_string(*value);
+        }
         bool const wrapped = !mode.part.empty() && isNumber(mode.words[i]);
-        text += wrapped ? mode.part + "(" + std::string(wordName(mode.words[i])) + ")" : std::string(wordName(mode.words[i]));
+        text += wrapped ? mode.part + "(" + word + ")" : word;
     }
-    return text + std::string(static_cast<size_t>(mode.depth), ']');
+    text += std::string(static_cast<size_t>(mode.depth), ']');
+    return mode.width != 0 ? text + ":" + std::to_string(mode.width) : text;
 }
 
 std::string formText(const Form& form) {
@@ -113,6 +199,20 @@ std::string formText(const Form& form) {
         text += (text.empty() ? "" : ", ") + modeText(mode);
     }
     return text;
+}
+
+std::string withoutWidth(const std::string& word) {
+    size_t const digits = word.find_last_not_of("0123456789");
+    return digits == std::string::npos ? word : word.substr(0, digits + 1);
+}
+
+int widthOf(const std::string& word) {
+    std::string const base = withoutWidth(word);
+    constexpr size_t kMostDigits = 4;
+    if (base.size() == word.size() || word.size() - base.size() > kMostDigits) {
+        return 0;
+    }
+    return std::stoi(word.substr(base.size()));
 }
 
 Form replaceWord(Form form, Word from, Word to) {

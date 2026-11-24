@@ -12,7 +12,13 @@ S-records or an ELF object you can link with standard tools.
   not code. A machine file can build on others (an instruction set
   and its extensions), hold named models of a CPU, and name its
   registers (`RAX`, `a0`) for use in source.
-- Intel and AT&T syntax (`.s` sources are AT&T by default).
+- Intel and AT&T syntax (`.s` sources are AT&T by default), and GNU
+  as's own operand shapes and directives for RISC-V and OpenRISC.
+- Real compiler output, unmodified: clang's x86-64 assembly makes
+  llvm-mc's object, and GCC's RV32I and OpenRISC assembly GNU as's --
+  GAS's directives and expressions, `.cfi_*` unwind tables, branch
+  relaxation, RISC-V's `call`, `la` and thread-local variables. The
+  compilers' output is assembled by the tests each run and compared.
 - Output: `bin`, `hex`, `srec` (32-bit addresses), and `elf` (32- and
   64-bit, little- and big-endian, with relocations), plus a listing.
 - Source-level debugging: `-g` adds DWARF 5 line information to ELF
@@ -67,7 +73,8 @@ A bare `-m` name is looked up in `$PTASM_MACHINES`, then the installed
 - `docs/DESIGN.md` -- what ptasm is for, and the model it's built on.
   Start here.
 - `docs/SPEC.md` -- the command line, source language, directives,
-  the cpu.json format, output formats and diagnostics.
+  the cpu.json format, output formats and diagnostics. Its command
+  line is also the man page, `ptasm.1` (`man ptasm` once installed).
 - `docs/USERS_GUIDE.md` -- writing a cpu.json for your own CPU.
 - `docs/cpus/` -- notes on each included target.
 - `docs/GETTING_STARTED.md` -- building, testing and contributing.

@@ -53,6 +53,7 @@ struct RawOptions {
     bool pad = false;
     bool debug = false;
     std::vector<std::string> defsyms;
+    std::vector<std::string> includeDirs;
     bool listMachines = false;
     bool dependencies = false;
     std::string dependencyFile;
@@ -213,6 +214,9 @@ void addOptions(CLI::App& app, RawOptions& raw, const CLI::Option*& listOption) 
                                      : "'" + text + "': expected NAME=value, NAME not a register and the value a "
                                                     "decimal or 0x number";
         });
+    app.add_option("--include-dir", raw.includeDirs,
+                   "Where .include looks for a file after the current directory, in the order given (repeatable; "
+                   "GNU as's -I, which is --isa here)");
     app.add_flag("-g", raw.debug, "-f elf only: add DWARF 5 source-line information, for debuggers");
     app.add_flag("--list-machines", raw.listMachines,
                  "List the machine files a bare -m name can find, folder by folder in lookup order, then exit");
@@ -248,6 +252,7 @@ Options resolve(const RawOptions& raw, const CLI::Option& listOption) {
                     .pad = raw.pad,
                     .debug = raw.debug,
                     .listMachines = raw.listMachines};
+    options.includeDirs = raw.includeDirs;
     for (const std::string& text : raw.defsyms) {
         if (auto defsym = parseDefsym(text)) { // always, after --defsym's validator
             options.defsyms.push_back(std::move(*defsym));

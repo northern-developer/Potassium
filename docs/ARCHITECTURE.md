@@ -41,7 +41,7 @@ encoder never sees the command line.
 | `src/cli/` | `main`, `Cli` (command line -> `Options`), `Formats` (the `-f` table: name, extension, writer). |
 | `src/cpu/` | `Cpu` and `Machine` (`loadCpuFile`, `loadCpu`), `InstructionSet` (fields, formats, modes, mode sets, instructions; every form built and checked at load), `Form`. |
 | `src/assembler/` | `AsmParser`, `Assembler`, `SymbolTable`, `Layout`, `OperandClassifier`, `Encoder`, `Diagnostics`, and the data types (`Bom.h`, `SourceStatement.h`). |
-| `src/writers/` | `ObjectWriter` and one writer per format: `BinWriter`, `RecordWriter` (`IntelHexWriter`, `SRecordWriter`), `ElfWriter` (with `-g`, the DWARF sections `buildDwarf` makes, `Dwarf.h`), `ListingWriter`. |
+| `src/writers/` | `ObjectWriter` and one writer per format: `BinWriter`, `RecordWriter` (`IntelHexWriter`, `SRecordWriter`), `ElfWriter` (with `-g`, the DWARF sections `buildDwarf` makes, and `.cfi_*`'s frames `buildFrames` makes, `Dwarf.h`), `ListingWriter`. |
 | `src/grammar/` | `ptasm.g4` (the source language) and `ptasmMachine.g4` (the small languages inside a machine file's strings: operand patterns, semantics, conditions, `becomes` text), with their committed generated parsers (`generated/`, rebuilt by the `regen-parser` target). |
 | `include/ptasm/` | Headers, mirroring `src/`. |
 | `machines/` | The cpu.json files `-m` loads, and `cpu_schema.json`. |
@@ -61,8 +61,10 @@ The types every stage shares, from source to output.
 
 - **`SourceStatement`** (`SourceStatement.h`): what `AsmParser` makes of
   one line -- a `Label`, a directive (`Org`, `Equ`, `Set`, `Global`,
-  `Extern`, `Section`, `Align`, `Space`) or a `Statement`. Expressions
-  are left unevaluated.
+  `Extern`, `Section`, `Align`, `Space`, `Cfi`, ...) or a `Statement`.
+  Expressions are left unevaluated: a sum of terms, and each formula
+  (an operator other than `+`/`-`, plan 0.2:E2.A1) an `Equ` of its own,
+  a hidden constant the sum names, before the line.
 - **`Statement`** (`Bom.h`): a line that becomes bytes. Its `kind` is a
   variant -- `Instruction` (mnemonic, `Form`, operands), `Data` (slots),
   `Reserve` (zero bytes: `.SPACE`, `.ALIGN` padding), `Bytes` (as
@@ -90,18 +92,31 @@ The types every stage shares, from source to output.
 
 1. **Parse and run statements.** Labels get addresses in their section;
    a pseudo-instruction is expanded into its real instructions, the
-   alternative chosen from what is known now (`becomes`), each its own
-   `Statement` on the line's number; each line gets its size from the
+   alternative chosen from what is known now (`becomes`, compiled into
+   macros when the machine file loads, so nothing is parsed here), each
+   its own `Statement` on the line's number; each line gets its size from the
    form found now (an undefined name counts as a local label while
-   sizing). `.EQU`, `.ORG`, `.ALIGN` and
-   `.SPACE` evaluate their expressions here, so they can't refer forward.
-2. **Layout.** Named sections are placed after the absolute content, in
+   sizing). `.ORG` and `.ALIGN` evaluate their expressions here, so they
+   can't refer forward; a `.EQU` or `.SPACE` naming something later is
+   deferred (plan 0.2:E2.A2): the constant resolved after pass 1
+   (`Assembler::resolveLater`), the space sized by the re-layout.
+2. **Relaxation** (plan 0.2:E3.T2; a machine file naming widths, or one
+   with a deferred `.SPACE`).
+   Each section is laid out again from its start (`Layout::reflow`:
+   lines, labels and their symbols, each `.p2align`'s padding by its
+   rule), and each line naming a label takes its form again
+   (`Encoder::chooseForm` with a `Reach`: a form whose pcrel field
+   doesn't reach a local target, or smaller than the line, is passed
+   over), until no line grows. Sizes only grow, so it ends.
+3. **Layout.** Named sections are placed after the absolute content, in
    order of first appearance, each aligned. Every label now has its
    final address.
-3. **Resolve.** Every operand expression becomes one number and, if it
+4. **Resolve.** Every operand expression becomes one number and, if it
    is an address the linker must finish, one relocation symbol.
-4. **Encode.** The form is looked up again; **its size must equal pass
-   1's**, or it's an error (a size can't change after layout). Fields
+5. **Encode.** The form is looked up again, with the same reach rule;
+   **its size must equal the size relaxation left** (pass 1's, for a
+   machine file without widths), or it's an error (a size can't change
+   after layout). Fields
    are written; relocations are recorded against the field's bytes.
 
 Invariants every change must keep:

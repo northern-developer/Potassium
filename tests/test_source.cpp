@@ -2,8 +2,11 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
+#include <map>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <sstream>
@@ -16,7 +19,9 @@
 #include "ptasm/cpu/Cpu.h"
 #include "ptasm/assembler/Diagnostics.h"
 
+#include "ptasm/assembler/SourceMap.h"
 #include "ptasm/assembler/Syntax.h"
+#include "ptasm/writers/ElfWriter.h"
 #include <nlohmann/json_fwd.hpp>
 
 #include "harness.h"
@@ -110,11 +115,17 @@ TEST_CASE("Subtraction subtracts: in expressions and in bracketed [X - n] operan
     CHECK(lines[2].bytes == std::vector<std::uint8_t>{0x16, 0x02, 0x00, 0x04});
 }
 
-TEST_CASE(".bss holds only .SPACE and .ALIGN") {
+TEST_CASE(".bss holds only zeros, .SPACE and .ALIGN") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
     assembleText(".BSS\nbuffer: .SPACE 4\n.BYTE 0x01\n", base + "/machines/AMD64.json", diagnosticsText);
-    CHECK(diagnosticsText == "test.asm:3: error: '.bss' holds no file bytes; only .SPACE and .ALIGN may go in it\n");
+    CHECK(diagnosticsText ==
+          "test.asm:3: error: '.bss' holds no file bytes; only zeros, .SPACE and .ALIGN may go in it\n");
+    // Zeros are reserved space, as GAS and llvm-mc take clang's .quad 0.
+    Bom const zeros = assembleText(".BSS\n.p2align 3, 0x0\nv: .QUAD 0\n", base + "/machines/AMD64.json",
+                                   diagnosticsText);
+    CHECK(diagnosticsText.empty());
+    CHECK(std::ranges::all_of(zeros.sections.front().lines, [](const Statement& line) { return isReserved(line); }));
 
     assembleText(".SPACE 0 - 1\n", base + "/machines/AMD64.json", diagnosticsText);
     CHECK(diagnosticsText == "test.asm:1: error: .SPACE needs a size of 0 or more, got -1\n");
@@ -128,7 +139,7 @@ TEST_CASE("Zero-byte data lines assemble (they used to read past an empty operan
     CHECK(bom.symbols.values().contains("EMPTY"));
 }
 
-TEST_CASE("Unary minus: an expression's first term may be negated, in operands, data and .EQU") {
+TEST_CASE("Unary minus: any term may be negated, in operands, data and .EQU") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
     Bom bom = assembleText(".TEXT\nN .EQU -5\nADDI R2, R2, -16\nADDI R2, R2, N - 1\nLW R1, [R2 - -4]\n"
@@ -145,8 +156,10 @@ TEST_CASE("Unary minus: an expression's first term may be negated, in operands, 
                        {.syntax = Syntax::att});
     CHECK(diagnosticsText.empty());
     CHECK(allBytes(bom) == std::vector<std::uint8_t>{0x13, 0x01, 0x01, 0xff});
-    assembleText(".TEXT\nADDI R2, R2, - -16\n", base + "/machines/RV32I.json", diagnosticsText);
-    CHECK_FALSE(diagnosticsText.empty()); // one minus, on the first term only
+    // Two minuses cancel, as GNU as and llvm-mc read them (plan 0.2:E2.A1): addi sp,sp,16.
+    bom = assembleText(".TEXT\nADDI R2, R2, - -16\n", base + "/machines/RV32I.json", diagnosticsText);
+    CHECK(diagnosticsText.empty());
+    CHECK(allBytes(bom) == std::vector<std::uint8_t>{0x13, 0x01, 0x01, 0x01});
 }
 
 TEST_CASE("Data directives take expressions; values follow the field-fit rule") {
@@ -188,9 +201,9 @@ TEST_CASE("AT&T: a bare operand is a call's or jump's target, and a memory refer
     CHECK(intelText.empty());
     CHECK(attText.empty());
     CHECK(allBytes(att) == allBytes(intel));
-    // GAS's `mov f, %eax` loads from f; AMD64.json has no such form.
+    // GAS's `mov f, %eax` loads from f; AMD64.json has no such form (only [rip + f]).
     assembleText(".TEXT\nMOV f, %R0\nf: RET\n", base + "/machines/AMD64.json", attText, {.syntax = Syntax::att});
-    CHECK(attText.find("MOV has no 'reg, [local]' form") != std::string::npos);
+    CHECK(attText.find("MOV has no 'reg64, [local]:64' form") != std::string::npos);
 }
 
 TEST_CASE("AT&T's .dc.a is .ADDR") {
@@ -293,9 +306,11 @@ TEST_CASE(".SET is redefinable and a use sees the value set before it") {
     CHECK(operandsOf(lines[2])->at(0).terms.front().value == 0x20); // Intel folds name case
     CHECK_FALSE(bom.symbols.values().contains("X"));
 
-    // AT&T names are case-sensitive: x is not X.
-    assembleText(".ORG 0\nX .SET 5\n    AAD x\n", base + "/machines/TESTCPU-0.json", diagnosticsText, {.syntax = Syntax::att});
-    CHECK(diagnosticsText.find("test.asm:3: error: undefined symbol 'x'\n") != std::string::npos);
+    // AT&T names are case-sensitive: x is not X, so x is undefined (external).
+    Bom const att = assembleText(".ORG 0\nX .SET 5\n    AAD x\n", base + "/machines/TESTCPU-0.json", diagnosticsText,
+                                 {.syntax = Syntax::att});
+    CHECK(att.symbols.isImplicitExtern("x"));
+    CHECK_FALSE(att.symbols.isImplicitExtern("X"));
 }
 
 namespace {
@@ -329,7 +344,7 @@ TEST_CASE("Register names: AMD64's names and R<n> give the same bytes, in any ca
     std::optional<uint16_t> const entry = written[0].regEntry;
     REQUIRE(entry.has_value());
     if (entry) {
-        CHECK(named.machine.registers[*entry].name == "RBX");
+        CHECK(named.machine.registers[*entry].name == "rbx");
     }
     CHECK_FALSE(instructionOf(numbered.sections.front().lines[1])->operands[0].regEntry.has_value());
 }
@@ -376,10 +391,11 @@ TEST_CASE("Register names: a register can't be a label, a constant, a symbol or 
     CHECK(says(text, "error"));
 }
 
-TEST_CASE("Register names: two registers, a subtracted register, [[reg]], and [[value]] are errors") {
+TEST_CASE("Register names: three registers, a subtracted register, [[reg]], and [[value]] are errors") {
     std::string text;
-    std::ignore = assembleText(".TEXT\nMOV R3, [RBX + RCX]\n", amd64(), text);
-    CHECK(says(text, "two registers in one operand"));
+    // Two are a base and an index at scale 1 (plan 0.2:E1.T2), as GAS reads them.
+    std::ignore = assembleText(".TEXT\nMOV R3, [RBX + RCX + RDX]\n", amd64(), text);
+    CHECK(says(text, "too many registers in one operand"));
     std::ignore = assembleText(".TEXT\nMOV R3, [4 - RBX]\n", amd64(), text);
     CHECK(says(text, "'RBX' is a register; it can't be subtracted"));
     std::ignore = assembleText(".TEXT\nMOV R3, [[RBX]]\n", amd64(), text);
@@ -388,3 +404,145 @@ TEST_CASE("Register names: two registers, a subtracted register, [[reg]], and [[
     CHECK(says(text, "[[...]] needs a register or PC inside"));
 }
 
+
+TEST_CASE("GAS's directives: what each takes, and the errors (plan 0.2:E2.T1)") {
+    const std::string amd64 = std::string(PTASM_SOURCE_DIR) + "/machines/AMD64.json";
+    auto const errors = [&](const std::string& source) {
+        std::string diagnosticsText;
+        assembleText(source, amd64, diagnosticsText, {});
+        return diagnosticsText;
+    };
+    CHECK(errors(".frobnicate 1\n").find("unknown directive '.frobnicate'") != std::string::npos);
+    CHECK(errors(".type f, @tls_object\nf:\n").find("'tls_object' isn't a symbol type ptasm writes") !=
+          std::string::npos);
+    CHECK(errors(".type f\n").find(".type takes a name and a type") != std::string::npos);
+    CHECK(errors(".size f\n").find(".size takes a name and a size") != std::string::npos);
+    CHECK(errors(".section .foo, \"aG\", @progbits\n").find("section flag 'G' isn't supported") != std::string::npos);
+    CHECK(errors(".section .foo, \"a\", @init_array\n").find("section type '@init_array' isn't supported") !=
+          std::string::npos);
+    // DWARF's numbered .file 1 "a.c" (clang -g) isn't read yet: a syntax error.
+    CHECK(errors(".file 1 \"a.c\"\n").find("test.asm:1:") != std::string::npos);
+    CHECK(errors(".file 1, \"a.c\"\n").find("a numbered .file, for DWARF, isn't supported yet") != std::string::npos);
+    CHECK(errors(".p2align\n").find(".p2align takes an alignment") != std::string::npos);
+    CHECK(errors(".p2align 63\n").find(".P2ALIGN needs a power of two from 0 to 62") != std::string::npos);
+    CHECK(errors(".intel_syntax\n").find("read only as .intel_syntax noprefix") != std::string::npos);
+    CHECK(errors(".byte 256\n").find(".BYTE value 256 doesn't fit in a byte") != std::string::npos);
+    // Accepted, and nothing to say.
+    CHECK(errors(".intel_syntax noprefix\n.cfi_startproc\n.cfi_offset rbx, -16\n.cfi_endproc\n.addrsig\n") == "");
+}
+
+TEST_CASE("GAS's string escapes, dotted labels, .p2align's fill and .size after layout") {
+    const std::string amd64 = std::string(PTASM_SOURCE_DIR) + "/machines/AMD64.json";
+    std::string diagnosticsText;
+    const Bom bom = assembleText(".data\n.LBB0_2:\n.asciz \"\\t\\\"\\101\\x42\\\\\"\n.p2align 3, 0x90\nend:\n"
+                                 ".size .LBB0_2, end - .LBB0_2\n",
+                                 amd64, diagnosticsText, {});
+    REQUIRE(diagnosticsText.empty());
+    REQUIRE(bom.sections.size() == 1);
+    std::vector<std::uint8_t> bytes;
+    for (const Statement& line : bom.sections[0].lines) {
+        bytes.insert(bytes.end(), line.bytes.begin(), line.bytes.end());
+    }
+    std::vector<std::uint8_t> const expected = {'\t', '"', 'A', 'B', '\\', 0, 0x90, 0x90};
+    CHECK(bytes == expected);
+    CHECK(bom.symbols.sizes().at(bom.symbols.key(".LBB0_2")) == 8);
+}
+
+TEST_CASE("GNU as's RISC-V syntax, as GCC writes it (plan 0.2:E2.T2): GNU as's bytes") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    std::ifstream const file(base + "/tests/compiler/gcc-rv32i.s");
+    std::stringstream source;
+    source << file.rdbuf();
+    Bom const bom = assembleText(source.str(), base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    std::map<std::string, std::vector<std::uint8_t>> bytes;
+    for (const Section& section : bom.sections) {
+        for (const Statement& line : section.lines) {
+            bytes[section.sectionName].insert(bytes[section.sectionName].end(), line.bytes.begin(), line.bytes.end());
+        }
+    }
+    // riscv64-unknown-elf-as -march=rv32i -mno-relax: sw ra,12(sp); lw a0,%lo(x)(a1); lw a0,0(a1);
+    // bltu a5,a0,f; bge zero,a1,f; jalr ra,0(a5).
+    CHECK(bytes[".text"] == std::vector<std::uint8_t>{0x23, 0x26, 0x11, 0x00, 0x03, 0xa5, 0x05, 0x00, 0x03, 0xa5,
+                                                       0x05, 0x00, 0xe3, 0xea, 0xa7, 0xfe, 0xe3, 0x58, 0xb0, 0xfe,
+                                                       0xe7, 0x80, 0x07, 0x00});
+    // .word is 4 bytes, .align 2 is 4 bytes, .half 2, .zero 2, .string NUL-terminated.
+    CHECK(bytes[".rodata"] == std::vector<std::uint8_t>{0x07, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00,
+                                                         0x68, 0x69, 0x00});
+    CHECK(bom.symbols.sizes().at(bom.symbols.key("f")) == 24);
+    // .riscv.attributes: GNU as leaves out unaligned_access 0 and sorts by tag.
+    CHECK(bom.attributes.size() == 3);
+    CHECK(std::get<uint64_t>(bom.attributes.at(4)) == 16);
+    CHECK(std::get<std::string>(bom.attributes.at(5)) == "rv32i2p1");
+    std::ostringstream object;
+    ElfWriter().write(bom, object);
+    // readelf -x .riscv.attributes on GNU as's object.
+    std::string const expected("A\x1b\0\0\0riscv\0\x01\x11\0\0\0\x04\x10\x05rv32i2p1\0", 28);
+    CHECK(object.str().find(expected) != std::string::npos);
+    // OR1K: lo(x)(r3) and 12(r1).
+    Bom const or1k = assembleText(".TEXT\n.EXTERN x\nl.sw 12(r1), r9\nl.lwz r3, lo(x)(r3)\nl.movhi r3, ha(x)\n",
+                                  base + "/machines/OR1K.json", diagnosticsText);
+    CHECK(diagnosticsText.empty());
+    CHECK(or1k.sections.front().lines.front().bytes == std::vector<std::uint8_t>{0xd4, 0x01, 0x48, 0x0c});
+}
+
+TEST_CASE(".SPACE size, fill (plan 0.2:E2.A9): the fill's low byte, as GNU as and llvm-mc write it") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    auto const dataOf = [&](const std::string& source) {
+        Bom const bom = assembleText(source, base + "/machines/AMD64.json", diagnosticsText, {.format = "elf"});
+        return allBytes(bom);
+    };
+    CHECK(dataOf(".data\n.space 2, 0x90\n.space 2, 0x1ff\n.space 2, -200\n.space 0, 5\n.space 2, 1+1\n") ==
+          std::vector<std::uint8_t>{0x90, 0x90, 0xff, 0xff, 0x38, 0x38, 0x02, 0x02});
+    CHECK(diagnosticsText.empty());
+    // A size known only later keeps its fill; a later constant as the size, too.
+    CHECK(dataOf(".data\n.space N, 7\n.equ N, 3\n") == std::vector<std::uint8_t>{7, 7, 7});
+    CHECK(diagnosticsText.empty());
+    // .bss holds no bytes: the fill is ignored, as both do.
+    Bom const bss = assembleText(".bss\n.space 4, 1\n", base + "/machines/AMD64.json", diagnosticsText,
+                                 {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    CHECK(bss.sections.front().lines.front().size == 4);
+    // A label isn't a fill, as llvm-mc says (GNU as takes one).
+    dataOf(".data\nx: .space 3, x\n");
+    CHECK(diagnosticsText == "test.asm:2: error: .SPACE's fill must be a constant\n");
+}
+
+TEST_CASE(".include (plan 0.2:E2.A7): a file's lines in place, found as GNU as and llvm-mc find it") {
+    const std::string base = PTASM_SOURCE_DIR;
+    LoadedCpu loaded = loadQuietly(readJson(base + "/machines/RV32I.json"));
+    auto const assembleWith = [&](const std::string& source, const std::vector<std::string>& directories,
+                                  std::string& messages) {
+        Bom built{.machine = loaded.machine};
+        std::ostringstream text;
+        {
+            Diagnostics diagnostics(text);
+            diagnostics.setSourceName("main.s");
+            Assembler assembler(loaded.cpu, built, diagnostics, Syntax::intel);
+            auto const map = std::make_shared<SourceMap>();
+            assembler.setIncludes("main.s", directories, map);
+            assembler.assemble(source);
+            Bom const& bom = assembler.getBom();
+            built.sections = bom.sections;
+            diagnostics.flush();
+        }
+        messages = text.str();
+        return allBytes(built);
+    };
+    std::string const directory = base + "/tests/fixtures/include";
+    std::string messages;
+    // addi a0, a0, 1; addi a1, a1, 2 (inner.s through --include-dir too, never from outer.s's own directory); addi a2, a2, 3.
+    CHECK(assembleWith(".text\n.include \"outer.s\"\naddi a2, a2, 3\n", {directory}, messages) ==
+          std::vector<std::uint8_t>{0x13, 0x05, 0x15, 0x00, 0x93, 0x85, 0x25, 0x00, 0x13, 0x06, 0x36, 0x00});
+    CHECK(messages.empty());
+    // An error in an included file names that file and its own line; the source's lines keep theirs.
+    assembleWith(".text\n.include \"bad.s\"\nbogus2\n", {"/nonexistent", directory}, messages);
+    CHECK(messages.find(directory + "/bad.s:3: error: unknown directive '.bogus'") != std::string::npos);
+    CHECK(messages.find("main.s:3: error:") != std::string::npos);
+    // Not found: from the current directory, then each --include-dir only.
+    assembleWith(".text\n.include \"outer.s\"\n", {}, messages);
+    CHECK(messages == "main.s:2: error: can't find 'outer.s' to include (looked from the current directory, then in "
+                      "each --include-dir)\n");
+}

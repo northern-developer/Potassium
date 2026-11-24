@@ -1,6 +1,7 @@
 # ptasm 0.2
 
-**Status:** In progress -- 0.2.2 published (2026-11-20). Its Epics may move into later V.Rs.
+**Status:** In progress -- 0.2.3 published (2026-11-24); 0.2.4 is the
+next. Its Epics may move into later V.Rs.
 
 The machine file and the assembler: the machine file in layers, with
 semantics and one grammar for its small languages; CPU-specific
@@ -45,10 +46,19 @@ The order follows the dependencies: the machine file's cpu layer
   and OR1K have full semantics, checked against QEMU; operands with
   several addressing modes (`$n`, `ea(n)`) came forward from a later
   Addendum.
-- **0.2.3, compiler input**: E1.T2, E2.T1 and E2's Addenda, E4.A9; at
-  the end, once the command line settles, E4.A8 (the man page). Done
-  when clang's AMD64 output assembles unmodified and matches GAS.
+- **0.2.3, compiler input** (published 2026-11-24): E1.T2 (with E1.A2; E1.A6 later), E2.T1 and E2's
+  Addenda but A4 and A5 (later, the user, 2026-11-22), E3.T1, E3.T2, E4.T3; at the end, once the command line
+  settles, E4.A8 (the man page). Done when clang's AMD64 output
+  assembles unmodified and matches llvm-mc's object (E2.T1's decisions
+  2 and 3).
+
+- **0.2.4, compiler input, the rest**: E3.A12 (label
+  differences as RISC-V's ADD/SUB pairs, and `.dword`), E2.A5 (GOT
+  access: position-independent code), E1.A5 (registers outside the
+  general ones by name: `csrr a0, mstatus`, `l.mfspr`) and E4.A11 (ELF
+  header flags from the machine file). The polish (E1.A1, E4.A2, E5.A2,
+  E5.A8) comes after it.
 
 Alongside, as each allows: E8.A3 after 0.2.1, E3's Addenda as a
-release needs them (E3.A6 with 0.2.3). The documentation pass is 0.6's.
+release needs them (E3.A6 after 0.2.3, the user, 2026-11-23). The documentation pass is 0.6's.
 

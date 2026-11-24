@@ -1,10 +1,13 @@
 #include "ptasm/writers/Dwarf.h"
+#include "ptasm/assembler/SourceMap.h"
 #include "ptasm/assembler/Bom.h"
+#include "ptasm/cpu/Abi.h"
 #include "ptasm/cpu/Machine.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <array>
 #include <string>
 #include <utility>
@@ -35,6 +38,7 @@ constexpr std::uint16_t kArangesVersion = 2;
 constexpr std::uint8_t kLnsCopy = 1;
 constexpr std::uint8_t kLnsAdvancePc = 2;
 constexpr std::uint8_t kLnsAdvanceLine = 3;
+constexpr std::uint8_t kLnsSetFile = 4;
 constexpr std::uint8_t kLneEndSequence = 1;
 constexpr std::uint8_t kLneSetAddress = 2;
 constexpr std::uint8_t kLnctPath = 1;
@@ -107,6 +111,8 @@ public:
             {.offset = section.bytes.size(), .size = size, .target = target, .index = index, .addend = addend});
         fixed(0, size);
     }
+    // The last reference is PC-relative (.eh_frame's pc_begin).
+    void markPcRelative() { section.references.back().pcRelative = true; }
     // A 32-bit length to fill in with patchLength once its extent is known.
     size_t length() {
         size_t const position = section.bytes.size();
@@ -231,10 +237,16 @@ DebugSection lineTable(const std::vector<CodeSection>& code, const DebugSource& 
     out.uleb(kLnctDirectoryIndex);
     out.uleb(kFormUdata);
     // File 0 is the compile unit's own file; the program's file register
-    // starts at 1, so it is listed again there, as GNU as does.
-    out.uleb(2);
+    // starts at 1, so it is listed again there, as GNU as does. Then each
+    // included file (plan 0.2:E2.A7), as SourceMap numbers them from 1.
+    size_t const included = source.sourceMap && !source.sourceMap->files.empty() ? source.sourceMap->files.size() - 1 : 0;
+    out.uleb(2 + included);
     for (int file = 0; file < 2; ++file) {
         out.string(source.name);
+        out.uleb(0);
+    }
+    for (size_t file = 1; file <= included; ++file) {
+        out.string(source.sourceMap->files[file]);
         out.uleb(0);
     }
     out.patchLength(headerLength);
@@ -246,7 +258,16 @@ DebugSection lineTable(const std::vector<CodeSection>& code, const DebugSource& 
         out.uleb(1 + static_cast<uint64_t>(addressSize));
         out.u8(kLneSetAddress);
         out.reference(addressSize, DebugReference::Target::code, section.index, address);
-        for (auto const& [offset, sourceLine] : section.rows) {
+        size_t file = 1;
+        for (auto const& [offset, assembledLine] : section.rows) {
+            SourceMap::Origin const origin =
+                source.sourceMap ? originOf(*source.sourceMap, assembledLine) : SourceMap::Origin{.file = 0, .line = assembledLine};
+            size_t const sourceLine = origin.line;
+            if (size_t const lineFile = origin.file + 1; lineFile != file) {
+                out.u8(kLnsSetFile);
+                out.uleb(lineFile);
+                file = lineFile;
+            }
             if (sourceLine != line) {
                 out.u8(kLnsAdvanceLine);
                 out.sleb(static_cast<int64_t>(sourceLine) - static_cast<int64_t>(line));
@@ -336,3 +357,200 @@ std::vector<DebugSection> buildDwarf(const Bom& bom, const DebugSource& source) 
     }
     return sections;
 }
+
+namespace {
+
+// The call frame instructions used here (DWARF 5 standard, section 7.24).
+constexpr std::uint8_t kCfaAdvanceLoc = 0x40;
+constexpr std::uint8_t kCfaOffset = 0x80;
+constexpr std::uint8_t kCfaRestore = 0xc0;
+constexpr std::uint8_t kCfaNop = 0x00;
+constexpr std::uint8_t kCfaAdvanceLoc1 = 0x02;
+constexpr std::uint8_t kCfaAdvanceLoc2 = 0x03;
+constexpr std::uint8_t kCfaAdvanceLoc4 = 0x04;
+constexpr std::uint8_t kCfaOffsetExtended = 0x05;
+constexpr std::uint8_t kCfaRestoreExtended = 0x06;
+constexpr std::uint8_t kCfaRememberState = 0x0a;
+constexpr std::uint8_t kCfaRestoreState = 0x0b;
+constexpr std::uint8_t kCfaDefCfa = 0x0c;
+constexpr std::uint8_t kCfaDefCfaRegister = 0x0d;
+constexpr std::uint8_t kCfaDefCfaOffset = 0x0e;
+constexpr std::uint8_t kCfaOffsetExtendedSf = 0x11;
+constexpr unsigned kLowSixBits = 0x3f;   // a register or delta in the opcode byte
+constexpr int kInlineRegisters = 64;      // registers DW_CFA_offset/restore hold inline
+constexpr std::uint8_t kEhPcrelSdata4 = 0x1b; // DW_EH_PE_pcrel | DW_EH_PE_sdata4
+constexpr uint64_t kDebugCieId = 0xffffffff;
+constexpr std::uint8_t kEhVersion = 1;
+constexpr std::uint8_t kDebugFrameVersion = 4;
+constexpr int kOneByte = 0xff;
+constexpr int kTwoBytes = 0xffff;
+
+struct FrameFormat {
+	bool eh = true;            // .eh_frame, else .debug_frame
+	int addressSize{};
+	ptasm::UnwindRules rules;
+};
+
+// DW_CFA_offset: `offset` bytes from the CFA, factored by the data alignment.
+void savedAt(Emitter& out, int reg, int64_t offset, const FrameFormat& format) { // NOLINT(bugprone-easily-swappable-parameters) -- a register, then its offset
+	int64_t const factored = offset / format.rules.dataAlign;
+	if (factored < 0) {
+		out.u8(kCfaOffsetExtendedSf);
+		out.uleb(static_cast<uint64_t>(reg));
+		out.sleb(factored);
+	} else if (reg < kInlineRegisters) {
+		out.u8(kCfaOffset | static_cast<unsigned>(reg));
+		out.uleb(static_cast<uint64_t>(factored));
+	} else {
+		out.u8(kCfaOffsetExtended);
+		out.uleb(static_cast<uint64_t>(reg));
+		out.uleb(static_cast<uint64_t>(factored));
+	}
+}
+
+void advance(Emitter& out, uint64_t delta) {
+	if (delta <= kLowSixBits) {
+		out.u8(kCfaAdvanceLoc | static_cast<unsigned>(delta));
+	} else if (delta <= kOneByte) {
+		out.u8(kCfaAdvanceLoc1);
+		out.fixed(delta, 1);
+	} else if (delta <= kTwoBytes) {
+		out.u8(kCfaAdvanceLoc2);
+		out.fixed(delta, 2);
+	} else {
+		out.u8(kCfaAdvanceLoc4);
+		out.fixed(delta, 4);
+	}
+}
+
+void rule(Emitter& out, const FrameRule& frameRule, const FrameFormat& format) {
+	using Op = FrameRule::Op;
+	auto const reg = static_cast<uint64_t>(frameRule.reg);
+	switch (frameRule.op) {
+		case Op::defCfa:
+			out.u8(kCfaDefCfa);
+			out.uleb(reg);
+			out.uleb(static_cast<uint64_t>(frameRule.value));
+			return;
+		case Op::defCfaOffset:
+			out.u8(kCfaDefCfaOffset);
+			out.uleb(static_cast<uint64_t>(frameRule.value));
+			return;
+		case Op::defCfaRegister:
+			out.u8(kCfaDefCfaRegister);
+			out.uleb(reg);
+			return;
+		case Op::offset:
+			savedAt(out, frameRule.reg, frameRule.value, format);
+			return;
+		case Op::restore:
+			if (frameRule.reg < kInlineRegisters) {
+				out.u8(kCfaRestore | static_cast<unsigned>(frameRule.reg));
+			} else {
+				out.u8(kCfaRestoreExtended);
+				out.uleb(reg);
+			}
+			return;
+		case Op::rememberState:
+			out.u8(kCfaRememberState);
+			return;
+		case Op::restoreState:
+			out.u8(kCfaRestoreState);
+			return;
+	}
+}
+
+// Each entry is padded with DW_CFA_nop, as llvm-mc pads it: to 4 bytes
+// in .eh_frame, but the last to the address size, so the section's size
+// is a multiple of its alignment; to the address size in .debug_frame.
+void pad(Emitter& out, const FrameFormat& format, bool last) {
+	size_t const boundary = format.eh && !last ? kOffsetSize : static_cast<size_t>(format.addressSize);
+	while (out.size() % boundary != 0) {
+		out.u8(kCfaNop);
+	}
+}
+
+void cie(Emitter& out, const FrameFormat& format) {
+	size_t const length = out.length();
+	out.fixed(format.eh ? 0 : kDebugCieId, kOffsetSize);
+	out.u8(format.eh ? kEhVersion : kDebugFrameVersion);
+	out.string(format.eh ? "zR" : "");
+	if (!format.eh) {
+		out.u8(static_cast<unsigned>(format.addressSize));
+		out.u8(0); // segment selector size
+	}
+	out.uleb(static_cast<uint64_t>(format.rules.codeAlign));
+	out.sleb(format.rules.dataAlign);
+	out.uleb(static_cast<uint64_t>(format.rules.returnColumn));
+	if (format.eh) {
+		out.uleb(1); // augmentation data: the FDEs' pointer encoding
+		out.u8(kEhPcrelSdata4);
+	}
+	out.u8(kCfaDefCfa);
+	out.uleb(static_cast<uint64_t>(format.rules.cfa));
+	out.uleb(static_cast<uint64_t>(format.rules.cfaOffset));
+	if (format.rules.returnAt) {
+		savedAt(out, format.rules.returnColumn, -*format.rules.returnAt, format);
+	}
+	pad(out, format, false);
+	out.patchLength(length);
+}
+
+void fde(Emitter& out, const Frame& frame, const FrameFormat& format, size_t self, bool last) {
+	size_t const length = out.length();
+	if (format.eh) {
+		out.fixed(out.size(), kOffsetSize); // back to the CIE at 0
+		out.reference(kOffsetSize, DebugReference::Target::code, frame.section, static_cast<int64_t>(frame.start));
+		out.markPcRelative();
+		out.fixed(frame.end - frame.start, kOffsetSize);
+		out.uleb(0); // no augmentation data
+	} else {
+		out.reference(kOffsetSize, DebugReference::Target::debug, self, 0);
+		out.reference(format.addressSize, DebugReference::Target::code, frame.section,
+		              static_cast<int64_t>(frame.start));
+		out.fixed(frame.end - frame.start, format.addressSize);
+	}
+	size_t location = frame.start;
+	for (const FrameRule& frameRule : frame.rules) {
+		if (frameRule.offset != location) {
+			advance(out, (frameRule.offset - location) / static_cast<size_t>(format.rules.codeAlign));
+			location = frameRule.offset;
+		}
+		rule(out, frameRule, format);
+	}
+	pad(out, format, last);
+	out.patchLength(length);
+}
+
+DebugSection frameSection(const Bom& bom, const FrameFormat& format, size_t self) {
+	Emitter out(format.eh ? ".eh_frame" : ".debug_frame", bom.machine.description.byteOrder);
+	cie(out, format);
+	for (size_t index = 0; index < bom.frames.size(); ++index) {
+		fde(out, bom.frames[index], format, self, index + 1 == bom.frames.size());
+	}
+	DebugSection section = out.take();
+	section.allocated = format.eh;
+	section.alignment = static_cast<size_t>(format.addressSize);
+	return section;
+}
+
+} // namespace
+
+std::vector<DebugSection> buildFrames(const Bom& bom, size_t first) {
+	std::string problem;
+	std::optional<ptasm::UnwindRules> const rules = ptasm::unwindRules(bom.machine, problem);
+	if (bom.frames.empty() || !rules) {
+		return {};
+	}
+	FrameFormat format{.addressSize = dwarfAddressSize(bom.machine.description.addressBits), .rules = *rules};
+	std::vector<DebugSection> sections;
+	if (bom.ehFrame) {
+		sections.push_back(frameSection(bom, format, first));
+	}
+	if (bom.debugFrame) {
+		format.eh = false;
+		sections.push_back(frameSection(bom, format, first + sections.size()));
+	}
+	return sections;
+}
+

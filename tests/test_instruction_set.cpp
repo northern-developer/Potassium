@@ -248,11 +248,25 @@ TEST_CASE("A field's \"round\" needs a valueLsb; its \"relocation\" is a type, o
     json["fields"]["imm12"]["relocation"] = 27;
     json["fields"]["hi20"]["relocation"] = -1;
     loadSet(json, problems);
-    CHECK(joined(problems).find(R"(field 'lo12_i': only an "imm" or "addr" field with a "valueLsb" can "round")") !=
+    CHECK(joined(problems).find(R"(field 'lo12_i': only an "imm", "addr" or "pcrel" field with a "valueLsb" can "round")") !=
           std::string::npos);
     CHECK(joined(problems).find(R"(field 'imm12': only an "addr" or "pcrel" field has a "relocation")") !=
           std::string::npos);
     CHECK(joined(problems).find(R"(field 'hi20': "relocation" must be an ELF relocation type)") != std::string::npos);
+    // "parts" (plan 0.2:E3.T1): an addr field's, each with its relocation type.
+    json = readJson("tests/fixtures/address-parts-cpu.json");
+    json["fields"]["lo12_i"]["parts"] = Json::parse(R"({"%pcrel_lo": {"pairedWith": "%pcrel_hi"}})");
+    problems.clear();
+    loadSet(json, problems);
+    CHECK(joined(problems).find(R"(field 'lo12_i': part '%pcrel_lo' is {"relocation": an ELF relocation type)") !=
+          std::string::npos);
+    // "marker" (plan 0.2:E3.A11): an addr field with a relocation and no bits.
+    json = readJson("tests/fixtures/address-parts-cpu.json");
+    json["fields"]["lo12_i"]["marker"] = true;
+    problems.clear();
+    loadSet(json, problems);
+    CHECK(joined(problems).find(R"(field 'lo12_i': a "marker" is an "addr" field with a "relocation" and no bits)") !=
+          std::string::npos);
 }
 
 TEST_CASE("Forms: modes by bracket depth and words; local -> reloc is a word swap") {
@@ -265,7 +279,13 @@ TEST_CASE("Forms: modes by bracket depth and words; local -> reloc is a word swa
     REQUIRE(scaled.has_value());
     CHECK(scaled->front().words == std::vector<Word>{Word::reg, Word::reg, Word::scale, Word::local});
     CHECK(ptasm::parseForm("")->empty());
-    CHECK_FALSE(ptasm::parseForm("reg, [sp + imm]").has_value());
+    // Any other name is a register's (plan 0.2:E1.A2); the loader checks it is one.
+    std::optional<ptasm::Form> const named = ptasm::parseForm("reg64, [RSP + imm8]:32");
+    REQUIRE(named.has_value());
+    CHECK((*named)[1].named == std::vector<std::string>{"rsp", ""});
+    CHECK(ptasm::formText(*named) == "reg64, [rsp + imm8]:32");
+    CHECK_FALSE(ptasm::parseForm("reg, [sp * imm]").has_value()); // a scale is a number
+    CHECK_FALSE(ptasm::parseForm("reg, %lo(cl)").has_value());    // an address part wraps a number
     CHECK_FALSE(ptasm::parseForm("[reg").has_value());
 }
 

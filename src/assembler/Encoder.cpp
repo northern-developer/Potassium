@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -37,6 +38,18 @@ const Operand* operandPart(const Statement& line, const ptasm::OperandPart& part
         }
     }
     return nullptr;
+}
+
+// [pc + 5] with a constant is the displacement 5, as GNU as and llvm-mc
+// read 5(%rip) (the user, 2026-11-21); a label is its distance.
+bool isDisplacement(const Operand& arg) {
+    return !arg.symbolRef && (arg.type == ArgType::relative || arg.type == ArgType::relativeIndirect);
+}
+
+// A field as the machine file names it: the copy a form without its
+// optional byte uses (InstructionSet::addShortForm) is "<field>~short".
+std::string shownField(const std::string& name) {
+    return name.ends_with("~short") ? name.substr(0, name.size() - std::string_view("~short").size()) : name;
 }
 
 std::string replaceText(std::string text, std::string_view from, std::string_view replacement) {
@@ -109,6 +122,334 @@ const ptasm::Encoding* Encoder::findEncoding(const std::string& mnemonic, const 
     return encoding;
 }
 
+// For a form a line's widths and values haven't chosen yet (AT&T's bare
+// operands): any of the instruction's forms it could match.
+const ptasm::Encoding* Encoder::findAnyEncoding(const std::string& mnemonic, const ptasm::Form& form) const {
+    const ptasm::Encoding* encoding = findEncoding(mnemonic, form);
+    if (encoding == nullptr && usesWidths()) {
+        if (const ptasm::Form* matched = matchForm(mnemonic, form, static_cast<const Instruction*>(nullptr))) {
+            encoding = cpu->isa().find(mnemonic, *matched);
+        }
+    }
+    return encoding;
+}
+
+const ptasm::Encoding* Encoder::actualEncoding(const ptasm::Encoding* full, const Statement& line) const {
+    if (!full->withoutOptional) {
+        return full;
+    }
+    for (const Operand& arg : instructionOf(line)->operands) {
+        if (arg.regEntry && *arg.regEntry < machine->registers.size() &&
+            machine->registers[*arg.regEntry].required == full->optionalField) {
+            return full;
+        }
+    }
+    return optionalByteClear(*full, line) ? full->withoutOptional.get() : full;
+}
+
+// Whether every bit of the optional field's byte, but its own, is 0 for
+// this line: constants, set values and register numbers only.
+bool Encoder::optionalByteClear(const ptasm::Encoding& full, const Statement& line) const {
+    const ptasm::FieldPiece& marker = cpu->isa().field(full.optionalField)->pieces.front();
+    constexpr int kByteBits = 8;
+    int const low = (marker.lsb / kByteBits) * kByteBits;
+    for (const std::string& name : full.format.fields) {
+        const ptasm::FieldDef& field = *cpu->isa().field(name);
+        if (name == full.optionalField) {
+            continue;
+        }
+        std::optional<uint64_t> value;
+        if (field.build == ptasm::Build::con) {
+            value = field.value;
+        } else if (auto const set = full.setValues.find(name); set != full.setValues.end()) {
+            value = set->second;
+        } else if (field.build == ptasm::Build::reg) {
+            if (const Operand* arg = operandPart(line, full.operandFields.at(name))) {
+                value = static_cast<uint64_t>(arg->value);
+            }
+        }
+        for (const ptasm::FieldPiece& piece : field.pieces) {
+            if (piece.lsb < low || piece.lsb >= low + kByteBits) {
+                continue;
+            }
+            uint64_t const mask = (uint64_t{1} << static_cast<unsigned>(piece.bits)) - 1;
+            if (!value || ((*value >> static_cast<unsigned>(piece.valueLsb)) & mask) != 0) {
+                return false; // a number there, or a bit set
+            }
+        }
+    }
+    return true;
+}
+
+int Encoder::registerBits(const Operand& arg) const {
+    if (arg.regEntry && *arg.regEntry < machine->registers.size()) {
+        int const bits = machine->registers[*arg.regEntry].bits;
+        if (bits != 0) {
+            return bits;
+        }
+    }
+    return machine->description.regBits;
+}
+
+namespace {
+
+
+// What a line's register words are, by position: each (number, width),
+// in the order the mode's register words come.
+using LineRegisters = std::vector<std::vector<std::pair<int, int>>>;
+
+// The checks a form's words need from the line.
+struct WordChecks {
+    std::function<bool(int)> numberTakes;                  // a sized number (imm8)
+    std::function<bool(size_t, const std::string&)> isNamed; // the line's nth register word is that register
+    std::function<bool(int64_t)> isValue;                    // the operand is that constant
+};
+
+// A sized number word's width, and whether its field reads it signed.
+struct NumberWidth {
+    int bits{};
+    bool isSigned = true;
+};
+
+bool fitsWidth(int64_t value, NumberWidth width) {
+    constexpr int kWidest = 63;
+    if (width.bits > kWidest) {
+        return true;
+    }
+    // A field the CPU sign-extends takes the signed range only (x86's imm8
+    // in a 32-bit add: 200 doesn't fit); any other, either reading, as the
+    // field rule (§6.3) does (an 8-bit add takes -5 or 251).
+    int64_t const span = int64_t{1} << static_cast<unsigned>(width.bits);
+    bool const asSigned = value >= -(span / 2) && value < span / 2;
+    return width.isSigned ? asSigned : asSigned || (value >= 0 && value < span);
+}
+
+// One operand position's sized number word (imm8).
+struct SizedNumber {
+    size_t position{};
+    int bits{};
+};
+
+// Whether that word takes `constant`, as the field it fills reads it.
+bool numberFits(const ptasm::InstructionSet& isa, const ptasm::Encoding& encoding, SizedNumber number,
+                const std::optional<int64_t>& constant) {
+    if (!constant) {
+        return false;
+    }
+    for (const auto& [name, where] : encoding.operandFields) {
+        if (std::cmp_equal(where.position, number.position) && where.part.starts_with("num")) {
+            const ptasm::FieldDef* field = isa.field(name);
+            return fitsWidth(*constant, {.bits = number.bits, .isSigned = field != nullptr && field->isSigned});
+        }
+    }
+    return fitsWidth(*constant, {.bits = number.bits, .isSigned = true});
+}
+
+bool isNumberWord(ptasm::Word word) {
+    return word == ptasm::Word::imm || word == ptasm::Word::local || word == ptasm::Word::reloc;
+}
+
+// Where a word is: its index, and how many register words come before it.
+struct WordAt {
+    size_t word{};
+    size_t registerWord{};
+};
+
+// A word naming a register or taking one constant: the line's must be it.
+// Either counts as a named register does, beating the general forms.
+bool fixedMatches(const ptasm::Mode& wanted, WordAt place, FormMatch& match, const WordChecks& checks) {
+    size_t const word = place.word;
+    size_t const registerWord = place.registerWord;
+    if (std::string const named = ptasm::namedOf(wanted, word); !named.empty()) {
+        ++match.named;
+        if (!checks.isNamed(registerWord, named)) {
+            return false;
+        }
+    }
+    if (std::optional<int64_t> const value = ptasm::valueOf(wanted, word)) {
+        ++match.named;
+        return checks.isValue(*value);
+    }
+    return true;
+}
+
+// One operand's mode against a form's; `match` gathers how.
+bool modeMatches(const ptasm::Mode& wanted, const ptasm::Mode& line, FormMatch& match, const WordChecks& checks) {
+    if (wanted.depth != line.depth || wanted.part != line.part || wanted.words.size() != line.words.size() ||
+        (wanted.width != 0 && wanted.width != line.width)) {
+        return false;
+    }
+    match.specific += wanted.width != 0 ? 1 : 0;
+    size_t registerWord = 0;
+    for (size_t word = 0; word < wanted.words.size(); ++word) {
+        if (wanted.words[word] != line.words[word]) {
+            if (wanted.words[word] != ptasm::Word::reloc || line.words[word] != ptasm::Word::local) {
+                return false;
+            }
+            match.fallback = true;
+        }
+        if (!fixedMatches(wanted, {.word = word, .registerWord = registerWord}, match, checks)) {
+            return false;
+        }
+        registerWord += wanted.words[word] == ptasm::Word::reg ? 1 : 0;
+        int const bits = ptasm::bitsOf(wanted, word);
+        if (bits == 0) {
+            continue;
+        }
+        ++match.specific;
+        if (isNumberWord(wanted.words[word]) ? !checks.numberTakes(bits) : bits != ptasm::bitsOf(line, word)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+std::optional<std::pair<int, int>> Encoder::namedRegister(const std::string& name) const {
+    for (const Register& entry : machine->registers) {
+        std::string lowered = entry.name;
+        std::ranges::transform(lowered, lowered.begin(), [](unsigned char letter) { return std::tolower(letter); });
+        if (lowered == name && entry.number) {
+            return std::pair{*entry.number, entry.bits != 0 ? entry.bits : machine->description.regBits};
+        }
+    }
+    if (name.size() > 1 && name.front() == 'r' && name.find_first_not_of("0123456789", 1) == std::string::npos) {
+        return std::pair{std::stoi(name.substr(1)), machine->description.regBits};
+    }
+    return std::nullopt;
+}
+
+bool Encoder::candidateMatches(Candidate candidate, const ptasm::Form& form, const Instruction* instruction,
+                               const std::vector<std::vector<std::pair<int, int>>>& registers, FormMatch& match,
+                               const Reach* reach) const {
+    if (candidate.candidate->size() != form.size()) {
+        return false;
+    }
+    for (size_t position = 0; position < form.size(); ++position) {
+        WordChecks const checks{
+            .numberTakes =
+                [&](int bits) {
+                    if (instruction == nullptr) {
+                        return true;
+                    }
+                    const std::vector<std::optional<int64_t>>& constants = instruction->constants;
+                    std::optional<int64_t> const constant =
+                        position < constants.size() ? constants[position] : std::nullopt;
+                    if (!constant && reach != nullptr && reach->optimistic) {
+                        return true;
+                    }
+                    return numberFits(cpu->isa(), *candidate.encoding, {.position = position, .bits = bits}, constant);
+                },
+            .isNamed =
+                [&](size_t index, const std::string& name) {
+                    if (instruction == nullptr) {
+                        return false;
+                    }
+                    std::optional<std::pair<int, int>> const wanted = namedRegister(name);
+                    return wanted && index < registers[position].size() && registers[position][index] == *wanted;
+                },
+            .isValue =
+                [&](int64_t value) {
+                    if (instruction == nullptr) {
+                        return false;
+                    }
+                    const std::vector<std::optional<int64_t>>& constants = instruction->constants;
+                    return position < constants.size() && constants[position] == value;
+                }};
+        if (!modeMatches((*candidate.candidate)[position], form[position], match, checks)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Encoder::reaches(const ptasm::Encoding& encoding, const Reach& reach) const {
+    const ptasm::Encoding* actual = actualEncoding(&encoding, *reach.line);
+    auto const size = static_cast<int64_t>(actual->bytes.empty() ? static_cast<size_t>(actual->format.size)
+                                                                 : actual->bytes.size());
+    int64_t const pc = reach.line->address + (machine->description.relOffset == RelOffset::before ? 0 : size);
+    return std::ranges::all_of(encoding.operandFields, [&](const auto& entry) {
+        const auto& [name, where] = entry;
+        const ptasm::FieldDef* field = cpu->isa().field(name);
+        if (field == nullptr || field->build != ptasm::Build::pcrel || !where.part.starts_with("num") ||
+            std::cmp_greater_equal(where.position, reach.targets.size())) {
+            return true;
+        }
+        const std::optional<int64_t>& target = reach.targets[static_cast<size_t>(where.position)];
+        return !target || ptasm::fitsDistance(*field, *target - pc);
+    });
+}
+
+// With relaxation: whether a candidate is at least `atLeast` bytes for
+// the line, and reaches its local targets.
+bool Encoder::passesReach(const ptasm::Encoding& encoding, const Reach& reach, size_t atLeast) const {
+    const ptasm::Encoding* actual = actualEncoding(&encoding, *reach.line);
+    size_t const size = actual->bytes.empty() ? static_cast<size_t>(actual->format.size) : actual->bytes.size();
+    return size >= atLeast && reaches(encoding, reach);
+}
+
+size_t Encoder::sizeOf(const Statement& line, const ptasm::Form& form) const {
+    const ptasm::Encoding* encoding = findEncoding(instructionOf(line)->mnemonic, form);
+    if (encoding == nullptr || encoding->error) {
+        return 0;
+    }
+    encoding = actualEncoding(encoding, line);
+    return encoding->bytes.empty() ? static_cast<size_t>(encoding->format.size) : encoding->bytes.size();
+}
+
+const ptasm::Form* Encoder::matchForm(const std::string& mnemonic, const ptasm::Form& form,
+                                      const Instruction* instruction, const Reach* reach, size_t atLeast) const {
+    const std::map<ptasm::Form, ptasm::Encoding>* forms = cpu->isa().formsMap(mnemonic);
+    if (forms == nullptr) {
+        return nullptr;
+    }
+    LineRegisters registers(form.size());
+    if (instruction != nullptr) {
+        for (const Operand& arg : instruction->operands) {
+            if (arg.type != ArgType::none && arg.operand < form.size() && classifyArgType(arg.type).hasReg) {
+                registers[arg.operand].emplace_back(static_cast<int>(arg.value), registerBits(arg));
+            }
+        }
+    }
+    const ptasm::Form* best = nullptr;
+    std::tuple<bool, int, size_t, int> bestRank;
+    for (const auto& [candidate, encoding] : *forms) {
+        FormMatch match;
+        if (!candidateMatches({.candidate = &candidate, .encoding = &encoding}, form, instruction, registers, match,
+                              reach)) {
+            continue;
+        }
+        // An error form has no size; it is taken only when no real one fits.
+        size_t size = encoding.bytes.empty() ? static_cast<size_t>(encoding.format.size) : encoding.bytes.size();
+        if (encoding.error) {
+            size = SIZE_MAX;
+        } else if (reach != nullptr && !passesReach(encoding, *reach, atLeast)) {
+            continue;
+        }
+        // A form naming the line's register beats any general one (plan
+        // 0.2:E1.A2); then the smallest; then the most widths named.
+        std::tuple<bool, int, size_t, int> const rank{match.fallback, -match.named, size, -match.specific};
+        if (best == nullptr || rank < bestRank) {
+            best = &candidate;
+            bestRank = rank;
+        }
+    }
+    return best;
+}
+
+ptasm::Form Encoder::chooseForm(const Instruction& instruction, const ptasm::Form& form, const Reach* reach,
+                                size_t atLeast) const {
+    if (!usesWidths()) {
+        return form;
+    }
+    const ptasm::Form* matched = matchForm(instruction.mnemonic, form, &instruction, reach, atLeast);
+    if (matched == nullptr && reach != nullptr) { // nothing reaches: the error comes when encoding
+        matched = matchForm(instruction.mnemonic, form, &instruction);
+    }
+    return matched != nullptr ? *matched : form;
+}
+
 void Encoder::reportMissingForm(const Statement& line) const {
     const Instruction& ins = *instructionOf(line);
     if (!cpu->isa().hasMnemonic(ins.mnemonic)) {
@@ -120,8 +461,15 @@ void Encoder::reportMissingForm(const Statement& line) const {
     for (const std::string& form : acceptedForms(cpu->isa().formsOf(ins.mnemonic))) {
         accepted += (accepted.empty() ? "" : "; ") + (form.empty() ? std::string("(no operands)") : form);
     }
-    diagnostics->encodingError(line.lineNumber, ins.mnemonic + " has no '" + ptasm::formText(ins.form) + "' form; " + ins.mnemonic +
-                                               " accepts: " + accepted);
+    // A memory operand whose width nothing gives, where every memory form names one.
+    bool const unsized = usesWidths() && std::ranges::any_of(ins.form, [](const ptasm::Mode& mode) {
+        return mode.depth > 0 && mode.width == 0;
+    });
+    std::string const hint = unsized ? " (the memory operand's width isn't given: an AT&T suffix, or Intel's "
+                                       "'dword ptr', says it)"
+                                     : "";
+    diagnostics->encodingError(line.lineNumber, ins.mnemonic + " has no '" + ptasm::formText(ins.form) + "' form" +
+                                                    hint + "; " + ins.mnemonic + " accepts: " + accepted);
 }
 
 bool Encoder::computeSize(Statement& line){
@@ -141,6 +489,11 @@ bool Encoder::computeSize(Statement& line){
             reportMissingForm(line);
             return false;
         }
+        if (encoding->error) {
+            diagnostics->error(line.lineNumber, ins.mnemonic + ": " + *encoding->error);
+            return false;
+        }
+        encoding = actualEncoding(encoding, line);
         line.size = encoding->bytes.empty() ? static_cast<size_t>(encoding->format.size)
                                                        : encoding->bytes.size();
         line.bytes.assign(line.size, 0);
@@ -149,6 +502,41 @@ bool Encoder::computeSize(Statement& line){
         }
 		return true;
 	};
+
+// A sequence's one relocation (plan 0.2:E3.T1), at its first
+// instruction: the linker fills the whole sequence, so no field is
+// cleared (an empty mask the instruction's size).
+void Encoder::recordSequenceRelocation(Statement& line) const {
+    if (!line.expansion.has_value()) {
+        return;
+    }
+    const Statement::Expansion& expansion = *line.expansion;
+    if (!expansion.target.has_value() || expansion.relocation.empty()) {
+        return;
+    }
+    const Operand& target = *expansion.target;
+    std::string const kind = expansion.relocation;
+    std::string symbol;
+    int64_t addend = target.terms.empty() ? 0 : target.terms.front().value;
+    if (target.symbolRef) {
+        symbol = target.symbolRef->symbol;
+        addend = target.symbolRef->addend;
+    }
+    std::optional<int> type;
+    if (machine->elf) {
+        auto const known = machine->elf->relocations.find(kind);
+        if (known != machine->elf->relocations.end()) {
+            type = known->second;
+        }
+    }
+    line.relocations.push_back(Relocation{.offset = 0,
+                                          .type = type,
+                                          .kind = kind,
+                                          .addend = addend,
+                                          .size = static_cast<int>(line.size),
+                                          .symbol = symbol,
+                                          .fieldMask = std::vector<std::uint8_t>(line.size, 0)});
+}
 
 bool Encoder::encode(Statement& line){
         if (instructionOf(line) == nullptr) {
@@ -162,6 +550,10 @@ bool Encoder::encode(Statement& line){
             }
             return false; // otherwise already reported by computeSize
         }
+        if (encoding->error) {
+            return false; // reported when it was sized
+        }
+        encoding = actualEncoding(encoding, line);
         if (!encoding->bytes.empty()) {
             line.bytes.assign(encoding->bytes.begin(), encoding->bytes.end());
             return true;
@@ -177,6 +569,7 @@ bool Encoder::encode(Statement& line){
         for (const std::string& name : encoding->format.fields) {
             writeField(name, *encoding, line);
         }
+        recordSequenceRelocation(line);
         if (bigEndian()) {
             // Fields are placed into the instruction as one little-endian
             // number; big-endian stores that number most significant byte
@@ -195,6 +588,32 @@ bool Encoder::encode(Statement& line){
         return true;
 	};
 
+// A pcrel field's value: a constant [pc + 5] as the displacement it is,
+// else the distance from the PC (`where.target`), relocated as it needs.
+bool Encoder::pcrelValue(PcrelField site, PcrelTarget where, int64_t& value, Statement& line) {
+    const ptasm::FieldDef& field = *site.field;
+    if (isDisplacement(*site.arg)) {
+        if (!ptasm::fitsDistance(field, value)) {
+            diagnostics->error(line.lineNumber, "displacement " + std::to_string(value) + " out of range for field '" +
+                                                    shownField(*site.name) + "'");
+            return false;
+        }
+        return true;
+    }
+    int64_t const target = value;
+    value -= where.target;
+    // An address part's range is storePart's check.
+    if (site.arg->part.empty() && !ptasm::fitsDistance(field, value)) {
+        diagnostics->error(line.lineNumber, "relative offset " + std::to_string(value) + " out of range for field '" +
+                                                shownField(*site.name) + "'");
+        return false;
+    }
+    auto const formTarget = site.encoding->targets.find(*site.name);
+    recordPcrelRelocation(*site.arg, formTarget != site.encoding->targets.end() ? formTarget->second : field.target,
+                          site.layout, {.target = target, .pcFromField = where.pcFromField}, line);
+    return true;
+}
+
 bool Encoder::writeField(const std::string& name, const ptasm::Encoding& encoding, Statement& line) {
         const ptasm::FieldDef& field = *cpu->isa().field(name);
         std::vector<uint8_t> bytes(line.bytes.begin(), line.bytes.end());
@@ -212,7 +631,7 @@ bool Encoder::writeField(const std::string& name, const ptasm::Encoding& encodin
         }
         const Operand* arg = operandPart(line, encoding.operandFields.at(name));
         if (arg == nullptr) {
-            diagnostics->encodingError(line.lineNumber, "'" + instructionOf(line)->mnemonic + "': field '" + name + "' has no operand to read");
+            diagnostics->encodingError(line.lineNumber, "'" + instructionOf(line)->mnemonic + "': field '" + shownField(name) + "' has no operand to read");
             return false;
         }
         int64_t value = field.build == ptasm::Build::reg ? arg->value : arg->terms[0].value;
@@ -232,39 +651,32 @@ bool Encoder::writeField(const std::string& name, const ptasm::Encoding& encodin
                 value = std::countr_zero(static_cast<uint64_t>(value));
                 break;
             case ptasm::Build::addr:
-                if (arg->symbolRef) {
-                    size_t const before = line.relocations.size();
-                    recordRelocation(arg->symbolRef->symbol, layout, field.isSigned ? "addr:signed" : "addr",
-                                     arg->symbolRef->addend, line);
-                    if (line.relocations.size() > before) {
-                        line.relocations.back().absolute = true;
-                    }
-                }
-                break;
-            case ptasm::Build::pcrel: {
-                int64_t const target = value;
-                value -= pc;
-                if (!ptasm::fitsDistance(field, value)) {
-                    diagnostics->error(line.lineNumber, "relative offset " + std::to_string(value) +
-                                                            " out of range for field '" + name + "'");
+                if (!addrValue(field, *arg, layout, value, line)) {
                     return false;
                 }
-                auto const formTarget = encoding.targets.find(name);
-                recordPcrelRelocation(*arg, formTarget != encoding.targets.end() ? formTarget->second : field.target,
-                                      layout,
-                                      {.target = target, .pcFromField = pc - line.address - fieldStart}, line);
                 break;
-            }
+            case ptasm::Build::pcrel:
+                if (!pcrelValue({.name = &name, .field = &field, .encoding = &encoding, .arg = arg, .layout = layout},
+                                {.target = pc, .pcFromField = pc - line.address - fieldStart}, value, line)) {
+                    return false;
+                }
+                if (!arg->part.empty()) {
+                    highParts[line.address] = HighPart{.part = arg->part, .value = value,
+                                                       .relocated = line.relocations.size() > relocationsBefore};
+                }
+                break;
             default:
                 break;
         }
-        markOwnRelocations(field, relocationsBefore, line);
+        auto const ownPart = field.parts.find(arg->part);
+        markOwnRelocations(field, ownPart != field.parts.end() ? ownPart->second.relocation : field.relocation,
+                           relocationsBefore, line);
         if (!arg->part.empty()) {
             return storePart(field, *arg, value, line, store);
         }
         bool const fits = field.isSigned ? ptasm::fitsDistance(field, value) : ptasm::fitsField(field, value);
         if (!fits) {
-            diagnostics->error(line.lineNumber, std::to_string(value) + " doesn't fit field '" + name + "' of '" +
+            diagnostics->error(line.lineNumber, std::to_string(value) + " doesn't fit field '" + shownField(name) + "' of '" +
                                                     instructionOf(line)->mnemonic + "'");
             return false;
         }
@@ -282,26 +694,76 @@ FieldLayout Encoder::relocatedLayout(const ptasm::FieldDef& field, const Stateme
         return {.bits = bits, .opLow = field.pieces.front().lsb};
     }
 
-void Encoder::markOwnRelocations(const ptasm::FieldDef& field, size_t from, Statement& line) {
-        if (!field.relocation) {
+void Encoder::markOwnRelocations(const ptasm::FieldDef& field, std::optional<int> type, size_t from,
+                                 Statement& line) {
+        if (!type) {
             return;
         }
         std::vector<uint8_t> mask(line.size, 0);
         ptasm::placeField(field, ~uint64_t{0}, mask);
         for (size_t index = from; index < line.relocations.size(); ++index) {
-            line.relocations[index].type = field.relocation;
+            line.relocations[index].type = type;
             line.relocations[index].fieldMask.assign(mask.begin(), mask.end());
         }
+    }
+
+// An addr field: a paired part's value, else an absolute relocation if a
+// linker must finish it.
+bool Encoder::addrValue(const ptasm::FieldDef& field, const Operand& arg, FieldLayout layout, int64_t& value,
+                        Statement& line) {
+        if (auto const paired = field.parts.find(arg.part);
+            paired != field.parts.end() && !paired->second.pairedWith.empty()) {
+            return pairedValue(paired->second, arg, layout, value, line);
+        }
+        if (arg.symbolRef) {
+            size_t const before = line.relocations.size();
+            recordRelocation(arg.symbolRef->symbol, layout, field.isSigned ? "addr:signed" : "addr",
+                             arg.symbolRef->addend, line);
+            if (line.relocations.size() > before) {
+                line.relocations.back().absolute = true;
+            }
+        }
+        return true;
+    }
+
+bool Encoder::pairedValue(const ptasm::FieldDef::Part& paired, const Operand& arg, FieldLayout layout,
+                          int64_t& value, Statement& line) {
+        auto const high = highParts.find(value);
+        if (deferUnpaired && arg.symbolRef && high == highParts.end()) {
+            deferred = true;
+            value = 0;
+            return true;
+        }
+        if (!arg.symbolRef || arg.symbolRef->addend != 0 || high == highParts.end() ||
+            high->second.part != paired.pairedWith) {
+            diagnostics->error(line.lineNumber, arg.part + "(...) must name the label of an instruction in its "
+                                                           "section that takes " + paired.pairedWith + "(...)");
+            return false;
+        }
+        if (!high->second.relocated) {
+            value = high->second.value;
+            return true;
+        }
+        recordRelocation(arg.symbolRef->symbol, layout, "addr", 0, line);
+        line.relocations.back().namesSymbol = true;
+        value = 0;
+        return true;
     }
 
 // An address part keeps only some of the address's bits, so the check is
 // that the whole address fits machine.description.addressBits, not the field.
 bool Encoder::storePart(const ptasm::FieldDef& field, const Operand& arg, int64_t value, Statement& line,
                         const std::function<void(uint64_t)>& store) {
-        int const addressBits = std::min(machine->description.addressBits, kMaxFieldBits - 1);
-        int64_t const low = -(int64_t{1} << static_cast<unsigned>(addressBits - 1));
-        int64_t const high = (int64_t{1} << static_cast<unsigned>(addressBits)) - 1;
-        if (value < low || value > high) {
+        // Every int64_t is a 64-bit address, either reading; below 64 bits,
+        // the signed and the unsigned range both count.
+        int const addressBits = machine->description.addressBits;
+        bool outside = false;
+        if (addressBits < kMaxFieldBits - 1) {
+            int64_t const low = -(int64_t{1} << static_cast<unsigned>(addressBits - 1));
+            int64_t const high = (int64_t{1} << static_cast<unsigned>(addressBits)) - 1;
+            outside = value < low || value > high;
+        }
+        if (outside) {
             diagnostics->error(line.lineNumber, arg.part + "(" + std::to_string(value) + ") isn't a " +
                                                     std::to_string(machine->description.addressBits) + "-bit address");
             return false;
@@ -321,7 +783,12 @@ void Encoder::recordPcrelRelocation(const Operand& arg, ptasm::Target target, Fi
                                   Statement& line) {
         // An ELF PC-relative relocation counts from the field itself; the
         // addend moves that to the CPU's PC.
-        if (!arg.symbolRef) {
+        if (arg.part.starts_with("@") && arg.symbolRef) {
+            // sym@PLT, sym@GOTPCREL: always the linker's, by the part's own
+            // type, as GAS and llvm-mc write it (plan 0.2:E2.T1).
+            recordRelocation(arg.symbolRef->symbol, layout, "pcrel:" + arg.part, arg.symbolRef->addend - where.pcFromField,
+                             line);
+        } else if (!arg.symbolRef) {
             // A fixed address: the linker moves this line, so it computes
             // the distance, from no symbol (as GAS does).
             recordRelocation("", layout, "pcrel", where.target - where.pcFromField, line);
@@ -378,7 +845,16 @@ bool Encoder::encodeData(Statement& line) {
                 line.bytes[(i * slot) + byte] =
                     static_cast<std::uint8_t>((static_cast<uint64_t>(value) >> (shift * kBitsPerByte)) & kByteMask);
             }
-            if (arg.symbolRef) {
+            if (arg.symbolRef && arg.symbolRef->fromHere) {
+                // A - B, B in this section: A's distance from the slot, plus the slot's from B.
+                int64_t const slotAddress = line.address + static_cast<int64_t>(i * slot);
+                line.relocations.push_back(Relocation{.offset = i * slot,
+                                                      .type = relocationType(bits, "pcrel"),
+                                                      .kind = "pcrel" + std::to_string(bits),
+                                                      .addend = arg.symbolRef->addend + slotAddress,
+                                                      .size = slots.slotBytes,
+                                                      .symbol = arg.symbolRef->symbol});
+            } else if (arg.symbolRef) {
                 line.relocations.push_back(Relocation{.offset = i * slot,
                                                       .type = relocationType(bits, "addr"),
                                                       .kind = "addr" + std::to_string(bits),
@@ -392,11 +868,11 @@ bool Encoder::encodeData(Statement& line) {
     }
 
 bool Encoder::hasEncoding(const std::string& mnemonic, const ptasm::Form& form) const {
-        return findEncoding(mnemonic, form) != nullptr;
+        return findAnyEncoding(mnemonic, form) != nullptr;
     }
 
 bool Encoder::feedsBranch(const std::string& mnemonic, const ptasm::Form& form, size_t position) const {
-        const ptasm::Encoding* encoding = findEncoding(mnemonic, form);
+        const ptasm::Encoding* encoding = findAnyEncoding(mnemonic, form);
         if (encoding == nullptr) {
             return false;
         }
@@ -419,7 +895,8 @@ std::optional<int> Encoder::relocationType(int bits, const std::string& kind) co
         std::string const suffix = colon == std::string::npos ? "" : kind.substr(colon);
         std::string const sized = base + std::to_string(bits);
         std::vector<std::string> keys = {sized + suffix, base + suffix};
-        if (!suffix.empty() && suffix != ":signed") {
+        // A part written after the symbol (":@plt") names its own type: no fallback.
+        if (!suffix.empty() && suffix != ":signed" && !suffix.starts_with(":@")) {
             keys.push_back(sized);
             keys.push_back(base);
         }

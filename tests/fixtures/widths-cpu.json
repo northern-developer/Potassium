@@ -1,0 +1,413 @@
+{
+  "cpuName": "WIDTHS (test fixture: x86's ADD by operand width and value range, plan 0.2:E1.T2)",
+  "description": {
+    "regCount": 8,
+    "regBits": 64,
+    "addressBits": 64,
+    "byteOrder": "little",
+    "relOffset": "after"
+  },
+  "elf": {
+    "eMachine": 62,
+    "elfClass": 64,
+    "relocations": {}
+  },
+  "registers": {
+    "rax": {
+      "number": 0,
+      "bits": 64
+    },
+    "rcx": {
+      "number": 1,
+      "bits": 64
+    },
+    "eax": {
+      "number": 0,
+      "bits": 32
+    },
+    "ecx": {
+      "number": 1,
+      "bits": 32
+    },
+    "rsp": {
+      "number": 4,
+      "bits": 64
+    }
+  },
+  "syntaxes": {
+    "att": {
+      "suffixes": {
+        "b": 8,
+        "w": 16,
+        "l": 32,
+        "q": 64
+      },
+      "aliases": {
+        "addlong": {
+          "as": "ADD",
+          "memory": 32
+        }
+      }
+    },
+    "intel": {
+      "widths": {
+        "byte": 8,
+        "word": 16,
+        "dword": 32,
+        "qword": 64
+      }
+    }
+  },
+  "fields": {
+    "rexw": {
+      "build": "con",
+      "value": "0x48",
+      "bits": 8,
+      "lsb": 0
+    },
+    "op83_0": {
+      "build": "con",
+      "value": "0x83",
+      "bits": 8,
+      "lsb": 0
+    },
+    "op83_8": {
+      "build": "con",
+      "value": "0x83",
+      "bits": 8,
+      "lsb": 8
+    },
+    "op81_0": {
+      "build": "con",
+      "value": "0x81",
+      "bits": 8,
+      "lsb": 0
+    },
+    "op81_8": {
+      "build": "con",
+      "value": "0x81",
+      "bits": 8,
+      "lsb": 8
+    },
+    "mod11_8": {
+      "build": "con",
+      "value": "0x3",
+      "bits": 2,
+      "lsb": 14
+    },
+    "mod01_8": {
+      "build": "con",
+      "value": "0x1",
+      "bits": 2,
+      "lsb": 14
+    },
+    "mod10_8": {
+      "build": "con",
+      "value": "0x2",
+      "bits": 2,
+      "lsb": 14
+    },
+    "reg0_8": {
+      "build": "con",
+      "value": "0x0",
+      "bits": 3,
+      "lsb": 11
+    },
+    "rm_8": {
+      "build": "reg",
+      "bits": 3,
+      "lsb": 8
+    },
+    "mod11_16": {
+      "build": "con",
+      "value": "0x3",
+      "bits": 2,
+      "lsb": 22
+    },
+    "mod01_16": {
+      "build": "con",
+      "value": "0x1",
+      "bits": 2,
+      "lsb": 22
+    },
+    "mod10_16": {
+      "build": "con",
+      "value": "0x2",
+      "bits": 2,
+      "lsb": 22
+    },
+    "reg0_16": {
+      "build": "con",
+      "value": "0x0",
+      "bits": 3,
+      "lsb": 19
+    },
+    "rm_16": {
+      "build": "reg",
+      "bits": 3,
+      "lsb": 16
+    },
+    "imm8_16": {
+      "build": "imm",
+      "bits": 8,
+      "lsb": 16,
+      "signed": true
+    },
+    "imm8_24": {
+      "build": "imm",
+      "bits": 8,
+      "lsb": 24,
+      "signed": true
+    },
+    "imm8_48": {
+      "build": "imm",
+      "bits": 8,
+      "lsb": 48,
+      "signed": true
+    },
+    "imm32_16": {
+      "build": "imm",
+      "bits": 32,
+      "lsb": 16,
+      "signed": true
+    },
+    "imm32_24": {
+      "build": "imm",
+      "bits": 32,
+      "lsb": 24,
+      "signed": true
+    },
+    "imm32_48": {
+      "build": "imm",
+      "bits": 32,
+      "lsb": 48,
+      "signed": true
+    },
+    "disp8_16": {
+      "build": "imm",
+      "bits": 8,
+      "lsb": 16,
+      "signed": true
+    },
+    "disp32_16": {
+      "build": "imm",
+      "bits": 32,
+      "lsb": 16,
+      "signed": true
+    },
+    "op05_8": {
+      "build": "con",
+      "value": "0x5",
+      "bits": 8,
+      "lsb": 8
+    },
+    "sib24_16": {
+      "build": "con",
+      "value": "0x24",
+      "bits": 8,
+      "lsb": 16
+    },
+    "rm100_8": {
+      "build": "con",
+      "value": "0x4",
+      "bits": 3,
+      "lsb": 8
+    },
+    "rm000_16": {
+      "build": "con",
+      "value": "0x0",
+      "bits": 3,
+      "lsb": 16
+    },
+    "disp8_24": {
+      "build": "imm",
+      "bits": 8,
+      "lsb": 24,
+      "signed": true
+    },
+    "imm8_32": {
+      "build": "imm",
+      "bits": 8,
+      "lsb": 32,
+      "signed": true
+    },
+    "imm32_16b": {
+      "build": "imm",
+      "bits": 32,
+      "lsb": 16,
+      "signed": true
+    }
+  },
+  "instructions": {
+    "ADD": {
+      "forms": {
+        "reg64, imm8": {
+          "size": 4,
+          "fields": [
+            "rexw",
+            "op83_8",
+            "mod11_16",
+            "reg0_16",
+            "rm_16",
+            "imm8_24"
+          ],
+          "from": {
+            "rm_16": "op1.reg1",
+            "imm8_24": "op2.num1"
+          }
+        },
+        "reg64, imm": {
+          "size": 7,
+          "fields": [
+            "rexw",
+            "op81_8",
+            "mod11_16",
+            "reg0_16",
+            "rm_16",
+            "imm32_24"
+          ],
+          "from": {
+            "rm_16": "op1.reg1",
+            "imm32_24": "op2.num1"
+          }
+        },
+        "reg32, imm8": {
+          "size": 3,
+          "fields": [
+            "op83_0",
+            "mod11_8",
+            "reg0_8",
+            "rm_8",
+            "imm8_16"
+          ],
+          "from": {
+            "rm_8": "op1.reg1",
+            "imm8_16": "op2.num1"
+          }
+        },
+        "reg32, imm": {
+          "size": 6,
+          "fields": [
+            "op81_0",
+            "mod11_8",
+            "reg0_8",
+            "rm_8",
+            "imm32_16"
+          ],
+          "from": {
+            "rm_8": "op1.reg1",
+            "imm32_16": "op2.num1"
+          }
+        },
+        "[reg + imm8]:32, imm8": {
+          "size": 4,
+          "fields": [
+            "op83_0",
+            "mod01_8",
+            "reg0_8",
+            "rm_8",
+            "disp8_16",
+            "imm8_24"
+          ],
+          "from": {
+            "rm_8": "op1.reg1",
+            "disp8_16": "op1.num1",
+            "imm8_24": "op2.num1"
+          }
+        },
+        "[reg + imm]:32, imm8": {
+          "size": 7,
+          "fields": [
+            "op83_0",
+            "mod10_8",
+            "reg0_8",
+            "rm_8",
+            "disp32_16",
+            "imm8_48"
+          ],
+          "from": {
+            "rm_8": "op1.reg1",
+            "disp32_16": "op1.num1",
+            "imm8_48": "op2.num1"
+          }
+        },
+        "[reg + imm8]:32, imm": {
+          "size": 7,
+          "fields": [
+            "op81_0",
+            "mod01_8",
+            "reg0_8",
+            "rm_8",
+            "disp8_16",
+            "imm32_24"
+          ],
+          "from": {
+            "rm_8": "op1.reg1",
+            "disp8_16": "op1.num1",
+            "imm32_24": "op2.num1"
+          }
+        },
+        "[reg + imm]:32, imm": {
+          "size": 10,
+          "fields": [
+            "op81_0",
+            "mod10_8",
+            "reg0_8",
+            "rm_8",
+            "disp32_16",
+            "imm32_48"
+          ],
+          "from": {
+            "rm_8": "op1.reg1",
+            "disp32_16": "op1.num1",
+            "imm32_48": "op2.num1"
+          }
+        },
+        "rax, imm": {
+          "size": 6,
+          "fields": [
+            "rexw",
+            "op05_8",
+            "imm32_16b"
+          ],
+          "from": {
+            "imm32_16b": "op2.num1"
+          }
+        },
+        "rax, imm8": {
+          "size": 4,
+          "fields": [
+            "rexw",
+            "op83_8",
+            "mod11_16",
+            "reg0_16",
+            "rm000_16",
+            "imm8_24"
+          ],
+          "from": {
+            "imm8_24": "op2.num1"
+          }
+        },
+        "[rsp + imm8]:32, imm8": {
+          "size": 5,
+          "fields": [
+            "op83_0",
+            "mod01_8",
+            "reg0_8",
+            "rm100_8",
+            "sib24_16",
+            "disp8_24",
+            "imm8_32"
+          ],
+          "from": {
+            "disp8_24": "op1.num1",
+            "imm8_32": "op2.num1"
+          }
+        },
+        "[rsp + imm]:32, imm8": {
+          "error": "the test fixture has no [rsp + disp32] form"
+        }
+      }
+    }
+  }
+}

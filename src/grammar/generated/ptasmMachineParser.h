@@ -14,16 +14,17 @@ public:
   enum {
     T__0 = 1, T__1 = 2, T__2 = 3, T__3 = 4, T__4 = 5, T__5 = 6, T__6 = 7, 
     T__7 = 8, T__8 = 9, T__9 = 10, T__10 = 11, T__11 = 12, T__12 = 13, T__13 = 14, 
-    T__14 = 15, NAME = 16, NUMBER = 17, OPERAND = 18, WS = 19
+    T__14 = 15, T__15 = 16, T__16 = 17, NAME = 18, LABEL_REF = 19, NUMBER = 20, 
+    OPERAND = 21, WS = 22
   };
 
   enum {
     RuleOperandPattern = 0, RuleSemantics = 1, RuleCondition = 2, RuleExpansion = 3, 
     RulePatternOperand = 4, RulePatternMode = 5, RulePatternAddress = 6, 
-    RulePatternWord = 7, RuleAlternatives = 8, RuleAddressPart = 9, RuleStatement = 10, 
-    RuleCall = 11, RuleCallee = 12, RuleValue = 13, RulePlaceholder = 14, 
-    RuleDottedName = 15, RuleAsmInstruction = 16, RuleMnemonic = 17, RuleAsmOperand = 18, 
-    RuleAsmAddress = 19, RuleAsmValue = 20
+    RulePatternWord = 7, RuleAlternatives = 8, RuleValueName = 9, RuleAddressPart = 10, 
+    RuleStatement = 11, RuleCall = 12, RuleCallee = 13, RuleValue = 14, 
+    RulePlaceholder = 15, RuleDottedName = 16, RuleAsmInstruction = 17, 
+    RuleMnemonic = 18, RuleAsmOperand = 19, RuleAsmAddress = 20, RuleAsmValue = 21
   };
 
   explicit ptasmMachineParser(antlr4::TokenStream *input);
@@ -52,6 +53,7 @@ public:
   class PatternAddressContext;
   class PatternWordContext;
   class AlternativesContext;
+  class ValueNameContext;
   class AddressPartContext;
   class StatementContext;
   class CallContext;
@@ -144,6 +146,7 @@ public:
     virtual size_t getRuleIndex() const override;
     PatternWordContext *patternWord();
     PatternAddressContext *patternAddress();
+    antlr4::tree::TerminalNode *NUMBER();
 
 
     virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
@@ -184,8 +187,8 @@ public:
   public:
     AlternativesContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
-    std::vector<antlr4::tree::TerminalNode *> NAME();
-    antlr4::tree::TerminalNode* NAME(size_t i);
+    std::vector<ValueNameContext *> valueName();
+    ValueNameContext* valueName(size_t i);
 
 
     virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
@@ -193,6 +196,20 @@ public:
   };
 
   AlternativesContext* alternatives();
+
+  class  ValueNameContext : public antlr4::ParserRuleContext {
+  public:
+    ValueNameContext(antlr4::ParserRuleContext *parent, size_t invokingState);
+    virtual size_t getRuleIndex() const override;
+    antlr4::tree::TerminalNode *NAME();
+    antlr4::tree::TerminalNode *NUMBER();
+
+
+    virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
+   
+  };
+
+  ValueNameContext* valueName();
 
   class  AddressPartContext : public antlr4::ParserRuleContext {
   public:
@@ -301,6 +318,7 @@ public:
     AsmInstructionContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
     MnemonicContext *mnemonic();
+    antlr4::tree::TerminalNode *NUMBER();
     std::vector<AsmOperandContext *> asmOperand();
     AsmOperandContext* asmOperand(size_t i);
 
@@ -360,6 +378,7 @@ public:
     antlr4::tree::TerminalNode *NAME();
     AsmValueContext *asmValue();
     antlr4::tree::TerminalNode *NUMBER();
+    antlr4::tree::TerminalNode *LABEL_REF();
 
 
     virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;

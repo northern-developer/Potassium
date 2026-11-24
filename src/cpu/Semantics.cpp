@@ -181,8 +181,21 @@ private:
 		return scope->fields.contains(std::string(name)) || isState(name);
 	}
 
+	// t0 is a temporary's name and, on RISC-V, a register's (plan
+	// 0.2:E2.T2): an error until temporaries are renamed (the wish list).
+	bool clashes(const SemNode& node) {
+		if (isTemporary(node.name) && isState(node.name) && !scope->fields.contains(node.name)) {
+			report(node, "'" + node.name + "' is both a register and a temporary's name; use another temporary");
+			return true;
+		}
+		return false;
+	}
+
 	void checkName(const SemNode& node) {
 		const std::string& name = node.name;
+		if (clashes(node)) {
+			return;
+		}
 		if (name.starts_with('$')) {
 			report(node, "'" + name + "' needs semantics for a mode's operand, which aren't supported yet");
 		} else if (name == "pc.next" || scope->fields.contains(name) || isState(name)) {
@@ -353,6 +366,9 @@ private:
 			return;
 		}
 		const std::string& name = target.name;
+		if (clashes(target)) {
+			return;
+		}
 		if (isTemporary(name) && !scope->fields.contains(name) && !isState(name)) {
 			temporaries.insert(name);
 			return;

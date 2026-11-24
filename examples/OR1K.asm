@@ -81,7 +81,7 @@ LC3: .ASCIZ "a table."           ; ptasm: .LC3 renamed
 
 .SECTION .rodata
 .ALIGN 2
-ptasm_numbers: .WORD 0x1234, 7   ; ptasm: two .short directives, "4660" and "7"
+ptasm_numbers: .SHORT 0x1234, 7  ; ptasm: two .short directives, "4660" and "7"
 
 .DATA                            ; ptasm: ".section .data"
 .ALIGN 4

@@ -29,9 +29,42 @@ struct FieldLayout {
     int opLow{};
 };
 
+// A pcrel field being written: its name and definition, the form's
+// encoding, the operand that fills it and where its bits are.
+struct PcrelField {
+    const std::string* name = nullptr;
+    const ptasm::FieldDef* field = nullptr;
+    const ptasm::Encoding* encoding = nullptr;
+    const Operand* arg = nullptr;
+    FieldLayout layout;
+};
+
+// How one of an instruction's forms matches a line's, or nothing.
+struct FormMatch {
+    bool fallback = false; // a "local" number taken by a "reloc" form
+    int named = 0;         // how many registers the form names
+    int specific = 0;      // how many widths the form names
+};
+
+// One of an instruction's forms, with its encoding, as matchForm tries it.
+struct Candidate {
+    const ptasm::Form* candidate = nullptr;
+    const ptasm::Encoding* encoding = nullptr;
+};
+
 // Encodes one line at a time: picks a form's encoding, writes each field,
 // records the relocations a field needs.
 class Encoder {
+public:
+    // With relaxation (plan 0.2:E3.T2): the line, and each operand's local
+    // target address, so a form whose pcrel field can't reach is passed over.
+    struct Reach {
+        const Statement* line = nullptr;
+        std::vector<std::optional<int64_t>> targets;
+        // Relaxation's first pass: a number whose value isn't known yet
+        // takes the smallest form, to grow later, as llvm-mc does.
+        bool optimistic = false;
+    };
 private:
 	const Cpu* cpu = nullptr;         // set by Assembler's constructor
 	const Machine* machine = nullptr; // the Bom's, likewise
@@ -43,14 +76,40 @@ private:
 	// The encoding a form selects: its own, or for a "local" operand
 	// with no "local" form, the "reloc" one.
 	[[nodiscard]] const ptasm::Encoding* findEncoding(const std::string& mnemonic, const ptasm::Form& form) const;
+	[[nodiscard]] const ptasm::Encoding* findAnyEncoding(const std::string& mnemonic, const ptasm::Form& form) const;
 	void reportMissingForm(const Statement& line) const;
 	bool writeField(const std::string& name, const ptasm::Encoding& encoding, Statement& line);
+	// `where.target` is the PC here, `where.pcFromField` its distance past the field.
+	void recordSequenceRelocation(Statement& line) const;
+	bool pcrelValue(PcrelField site, PcrelTarget where, int64_t& value, Statement& line);
 	// Where a field's relocation goes: the field itself, or with its own
 	// "relocation" type, the whole instruction.
 	[[nodiscard]] static FieldLayout relocatedLayout(const ptasm::FieldDef& field, const Statement& line);
 	// Gives the relocations writeField recorded from `from` on the field's
 	// own type, and the field's bits as their fieldMask.
-	static void markOwnRelocations(const ptasm::FieldDef& field, size_t from, Statement& line);
+	// `type`: the field's own, or its address part's (FieldDef::parts).
+	static void markOwnRelocations(const ptasm::FieldDef& field, std::optional<int> type, size_t from,
+	                               Statement& line);
+	// A high address part written so far in this section, by its line's
+	// address (plan 0.2:E3.T1): the part, the distance it holds, and
+	// whether it was relocated.
+	struct HighPart {
+	    std::string part;
+	    int64_t value{};
+	    bool relocated = false;
+	};
+	std::map<int64_t, HighPart> highParts;
+	// A section's first sweep leaves a %pcrel_lo whose %pcrel_hi comes
+	// later for a second (GNU as and llvm-mc take either order).
+	bool deferUnpaired = false;
+	bool deferred = false;
+	// A low part paired with a high one (RISC-V's %pcrel_lo(1b)): the
+	// high part's distance if it was resolved here, else 0 and a
+	// relocation against the label itself.
+	bool addrValue(const ptasm::FieldDef& field, const Operand& arg, FieldLayout layout, int64_t& value,
+	               Statement& line);
+	bool pairedValue(const ptasm::FieldDef::Part& paired, const Operand& arg, FieldLayout layout, int64_t& value,
+	                 Statement& line);
 	// Stores an address part's bits (arg.part, e.g. "%hi"), rounded if the
 	// field says so; false, reported, if the address doesn't fit.
 	bool storePart(const ptasm::FieldDef& field, const Operand& arg, int64_t value, Statement& line,
@@ -58,16 +117,62 @@ private:
 	// Bytes from the line's start to the field's first byte, in memory order.
 	[[nodiscard]] int fieldStartOffset(int lsb, int bits, const Statement& line) const;
 	[[nodiscard]] bool resolvesGlobalJump(ptasm::Target target) const;
+	// The best of an instruction's forms for a line's: nullptr for none.
+	// `constants` (each position's, when known) decide the sized numbers
+	// (imm8); without them, any such form may match.
+	// `instruction` (nullptr when not known) gives the constants, and the
+	// registers a form that names one is checked against.
+	[[nodiscard]] const ptasm::Form* matchForm(const std::string& mnemonic, const ptasm::Form& form,
+	                                           const Instruction* instruction, const Reach* reach = nullptr,
+	                                           size_t atLeast = 0) const;
+	// Whether each pcrel field of the candidate reaches its local target.
+	[[nodiscard]] bool reaches(const ptasm::Encoding& encoding, const Reach& reach) const;
+	[[nodiscard]] bool passesReach(const ptasm::Encoding& encoding, const Reach& reach, size_t atLeast) const;
+	[[nodiscard]] bool candidateMatches(Candidate candidate, const ptasm::Form& form, const Instruction* instruction,
+	                                    const std::vector<std::vector<std::pair<int, int>>>& registers,
+	                                    FormMatch& match, const Reach* reach = nullptr) const;
+	// The encoding a line is written with: `full`, or its version without
+	// the optional field's byte when every other bit there is 0 and no
+	// register operand requires it (plan 0.2:E1.T2).
+	[[nodiscard]] const ptasm::Encoding* actualEncoding(const ptasm::Encoding* full, const Statement& line) const;
+	[[nodiscard]] bool optionalByteClear(const ptasm::Encoding& full, const Statement& line) const;
+	// The register a form names: its number and width; nothing if unknown.
+	[[nodiscard]] std::optional<std::pair<int, int>> namedRegister(const std::string& name) const;
 public:
     void setCpu(const Cpu& value, const Machine& machineValue) {
         cpu = &value;
         machine = &machineValue;
     }
     void setVerbose(bool value) { verbose = value; }
+    // Lines are encoded a section at a time; a paired part looks only in its own.
+    void startSection() { highParts.clear(); }
+    // Encodes the line; true when it names a paired part not yet written,
+    // to be encoded again with encodeAgain once its section has been.
+    bool encodeFirst(Statement& line) {
+        deferUnpaired = true;
+        deferred = false;
+        encode(line);
+        deferUnpaired = false;
+        return deferred;
+    }
+    void encodeAgain(Statement& line) {
+        line.relocations.clear();
+        encode(line);
+    }
     void setDiagnostics(Diagnostics& value) { diagnostics = &value; }
 
     [[nodiscard]] bool bigEndian() const { return machine->description.byteOrder == ByteOrder::big; }
     [[nodiscard]] bool hasEncoding(const std::string& mnemonic, const ptasm::Form& form) const;
+    // Widths (plan 0.2:E1.T2): whether the machine file names any; a
+    // register operand's width; and the instruction's form `form` (the
+    // line's, with its widths) matches best -- the form itself if none.
+    [[nodiscard]] bool usesWidths() const { return cpu->isa().usesWidths(); }
+    [[nodiscard]] int registerBits(const Operand& arg) const;
+    // `atLeast`: forms smaller than that are passed over (a size only grows).
+    [[nodiscard]] ptasm::Form chooseForm(const Instruction& instruction, const ptasm::Form& form,
+                                         const Reach* reach = nullptr, size_t atLeast = 0) const;
+    // The size a line takes in `form`.
+    [[nodiscard]] size_t sizeOf(const Statement& line, const ptasm::Form& form) const;
     // Whether operand `position` of that form fills a call or jump field.
     [[nodiscard]] bool feedsBranch(const std::string& mnemonic, const ptasm::Form& form, size_t position) const;
     // Both use line.form (set by Assembler): computeSize picks the

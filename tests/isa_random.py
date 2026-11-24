@@ -11,8 +11,15 @@ outside a PC-relative field) are left out: the comparison is of .text
 bytes, with no relocations. A form GNU as writes differently is left
 out by name, with its reason, in SKIP.
 
+With --pseudos, the pseudo-instructions `ptasm -I` lists follow
+(0.2:E5.A9), in a block of their own after the real forms: random
+operands and the edges of each field their expansions fill, values
+written in the signed range of the address width, so ptasm and GNU as
+read the same number. Forms with a memory operand, a `reloc` one, or a
+number as a PC-relative target are left out, as for real forms.
+
 Usage: isa_random.py --ptasm PTASM --machine CPU.json --seed N|random
-                     --out SOURCE.asm [--lines N]
+                     --out SOURCE.asm [--lines N] [--pseudos]
 Writes SOURCE.asm and SOURCE.map (each instruction's .text offset and
 source line), and prints the seed.
 """
@@ -77,6 +84,8 @@ def concrete_forms(pattern):
 
 
 def form_size(machine, spec):
+    if "error" in spec or "becomes" in spec:
+        return 0  # an error form, or one written as others (plan 0.2:E2.T2): never generated
     if "size" in spec:
         return spec["size"]
     if "format" in spec:
@@ -113,7 +122,13 @@ def operand_fields(machine):
     return table
 
 
-def forms_from_ptasm(ptasm, machine_path):
+PSEUDO_MARK = "  -> becomes: "
+
+
+def forms_from_ptasm(ptasm, machine_path, pseudos=None):
+    """The real forms ptasm -I lists; with a list as `pseudos`, the
+    pseudo-instruction forms go into it, each with its alternatives'
+    sizes in bytes."""
     result = subprocess.run([ptasm, "-I", "-m", machine_path], capture_output=True, text=True, check=False)
     if result.returncode != 0:
         fail(f"ptasm -I failed:\n{result.stderr}")
@@ -121,9 +136,79 @@ def forms_from_ptasm(ptasm, machine_path):
     for line in result.stdout.splitlines()[1:]:
         if line.startswith("Registers: "):  # the register list, not a form
             continue
+        if PSEUDO_MARK in line:
+            if pseudos is not None:
+                text, _, sizes = line.partition(PSEUDO_MARK)
+                mnemonic, _, form = text.partition(" ")
+                sizes = [int(size) for size in re.findall(r"\d+", sizes)]
+                pseudos.append((mnemonic, form.strip(), sizes))
+            continue
         mnemonic, _, form = line.partition(" ")
         forms.append((mnemonic, form.strip()))
     return forms
+
+
+BINDING = re.compile(r"^(?:(%?\w+)\()?op(\d+)\.(num1|reg1)\)?$")
+
+
+class Pseudo:
+    """One pseudo-instruction form, from ptasm --dump-forms: for each
+    operand, the fields its expansions fill (with the address part, if
+    any), and the alternatives' tests."""
+
+    def __init__(self, entry, form, sizes, fields):
+        self.sizes = sizes
+        self.tests = []    # per alternative: None, or (test, operand, part, bits)
+        self.fills = {}    # operand index -> [(field, part, in the last alternative)]
+        alternatives = entry["becomes"]
+        for number, alternative in enumerate(alternatives):
+            self.tests.append(self.read_test(alternative.get("when"), entry["operands"]))
+            for step in alternative["steps"]:
+                for field, binding in step["forms"].get(form, {}).get("fields", {}).items():
+                    match = BINDING.match(binding)
+                    if match and match.group(3) == "num1" and field in fields:
+                        fill = (fields[field], match.group(1) or "", number == len(alternatives) - 1)
+                        self.fills.setdefault(int(match.group(2)) - 1, []).append(fill)
+
+    @staticmethod
+    def read_test(when, names):
+        if not when:
+            return None
+        constant = re.match(r"^constant\((\w+)\)$", when)
+        if constant:
+            return "constant", names.index(constant.group(1)), "", 0
+        match = re.match(r"^(fitsu?)\((?:(%?\w+)\((\w+)\)|(\w+)), (\d+)\)$", when)
+        name = match.group(3) or match.group(4)
+        return match.group(1), names.index(name), match.group(2) or "", int(match.group(5))
+
+    def size_for(self, values):
+        """The size ptasm gives the line: the first alternative whose test
+        holds on the operands' values (index -> number)."""
+        for test, size in zip(self.tests, self.sizes):
+            if test is None:
+                return size
+            kind, operand, part, bits = test
+            value = values.get(operand)
+            if value is None:
+                continue
+            if kind == "constant":
+                return size
+            if part:
+                low = [field for field, fill_part, _ in self.fills.get(operand, []) if fill_part == part]
+                if not low:
+                    continue
+                value &= (1 << low[0].width) - 1  # the low part: the field's own bits
+                if low[0].signed and value >= 1 << (low[0].width - 1):
+                    value -= 1 << low[0].width
+            if bits == 0:
+                holds = value == 0
+            elif kind == "fitsu":
+                holds = 0 <= value < (1 << bits)
+            else:
+                holds = -(1 << (bits - 1)) <= value < (1 << (bits - 1))
+            if holds:
+                return size
+        return self.sizes[-1]
 
 
 class Field:
@@ -133,9 +218,9 @@ class Field:
         if "pieces" in spec:
             self.width = max(piece["valueLsb"] + piece["bits"] for piece in spec["pieces"])
             low = min(piece["valueLsb"] for piece in spec["pieces"])
-        else:
+        else:  # a marker (plan 0.2:E3.A11) has no bits
             low = spec.get("valueLsb", 0)
-            self.width = spec["bits"] + low
+            self.width = spec.get("bits", 0) + low
         self.align = 1 << low
         self.signed = spec.get("signed", False) or self.build == "pcrel"
         self.bits = spec.get("bits", self.width)
@@ -172,6 +257,66 @@ def number(value, rng):
     return f"{value:#x}" if rng.random() < 0.5 else str(value)
 
 
+def pseudo_block(args, rng, machine, fields, pseudo_forms, real_lines, offset):
+    """The pseudo-instruction lines, after the real ones: (text, offset)
+    pairs, a comment's offset None; the offset after them; and how many
+    forms. A PC-relative
+    target is a label of one of the real lines, all of them behind."""
+    result = subprocess.run([args.ptasm, "--dump-forms", "-m", args.machine], capture_output=True, text=True,
+                            check=False)
+    if result.returncode != 0:
+        fail(f"ptasm --dump-forms failed:\n{result.stderr}")
+    entries = json.loads(result.stdout)["pseudos"]
+    reg_count = machine["description"]["regCount"]
+    address_bits = machine["description"]["addressBits"]
+    top = 1 << address_bits
+    lines = [("", None), ("# The pseudo-instructions (0.2:E5.A9)", None)]
+    emitted = 0
+    for mnemonic, form, sizes in pseudo_forms:
+        operands = split_operands(form)
+        if "reloc" in form or "[" in form:
+            continue
+        pseudo = Pseudo(entries[mnemonic], form, sizes, fields)
+        if any(field.build == "pcrel" and part for fills in pseudo.fills.values() for field, part, _ in fills):
+            continue  # a %pcrel_hi/%pcrel_lo pair (lla, lw rd, sym): GNU as leaves it to the linker
+        emitted += 1
+        pcrel = [any(field.build == "pcrel" for field, _, _ in pseudo.fills.get(i, [])) for i in range(len(operands))]
+        if any(p and op == "imm" for p, op in zip(pcrel, operands)):
+            continue  # a number as a PC-relative target, as for real forms
+        if any(op == "local" and not p for p, op in zip(pcrel, operands)):
+            continue
+        for k in range(max(args.lines, reg_count)):
+            texts, values = [], {}
+            for index, operand in enumerate(operands):
+                fills = pseudo.fills.get(index, [])
+                if operand == "reg":
+                    texts.append(f"r{rng.randrange(reg_count)}")
+                elif operand == "local":
+                    if real_lines == 0:
+                        break
+                    texts.append(f"L{rng.randrange(max(0, real_lines - LABEL_WINDOW), real_lines)}")
+                else:
+                    direct = [field for field, part, last in fills if last and not part]
+                    candidates = []
+                    for field, part, _ in fills:
+                        candidates += address_part_edges(field, address_bits) if part else field.edges()
+                    if direct:
+                        low, high = direct[0].range()
+                    else:
+                        low, high = -(top >> 1), (top >> 1) - 1
+                    value = candidates[k] if k < len(candidates) else rng.randint(low, high)
+                    value = value - top if value >= top >> 1 else value  # the same bits, read alike by both
+                    if not low <= value <= high:
+                        value = rng.randint(low, high)
+                    values[index] = value
+                    texts.append(number(value, rng))
+            else:
+                line = f"    {mnemonic.lower():<8} {', '.join(texts)}".rstrip()
+                lines.append((line, offset))
+                offset += pseudo.size_for(values)
+    return lines, offset, emitted
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ptasm", required=True)
@@ -179,6 +324,7 @@ def main():
     parser.add_argument("--seed", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--lines", type=int, default=32, help="lines per form, at least the register count")
+    parser.add_argument("--pseudos", action="store_true", help="also the pseudo-instructions, in a block after")
     args = parser.parse_args()
 
     seed = int.from_bytes(os.urandom(4), "little") if args.seed == "random" else int(args.seed)
@@ -196,7 +342,8 @@ def main():
     body = []
     emitted_forms = 0
     edge_fields = []
-    for mnemonic, form in forms_from_ptasm(args.ptasm, args.machine):
+    pseudo_forms = []
+    for mnemonic, form in forms_from_ptasm(args.ptasm, args.machine, pseudo_forms if args.pseudos else None):
         if (cpu, f"{mnemonic} {form}".strip()) in SKIP:
             continue
         if "reloc" in form:
@@ -210,6 +357,8 @@ def main():
             continue  # a number as a PC-relative target: GNU as and ptasm differ in what it means
         if any("local" in op and not p for p, op in zip(pcrel, operands)):
             continue  # an address only a linker can finish
+        if any(p and "(" in op for p, op in zip(pcrel, operands)):
+            continue  # a PC-relative address part (%pcrel_hi): GNU as leaves its pair to the linker
         emitted_forms += 1
         register_orders = [rng.sample(range(reg_count), reg_count) for _ in operands]
         has_register = any("reg" in op for op in operands)
@@ -311,6 +460,14 @@ def main():
         out_lines.append(f"L{i}:")
         out_lines.append(line)
         map_lines.append(f"{starts[i]:#08x} {len(out_lines)} {line.strip()}")
+
+    if pseudo_forms:
+        lines, offset, pseudo_count = pseudo_block(args, rng, machine, fields, pseudo_forms, len(body), offset)
+        for line, line_offset in lines:
+            out_lines.append(line)
+            if line_offset is not None:
+                map_lines.append(f"{line_offset:#08x} {len(out_lines)} {line.strip()}")
+        emitted_forms += pseudo_count
 
     with open(args.out, "w", encoding="utf-8") as file:
         file.write("\n".join(out_lines) + "\n")

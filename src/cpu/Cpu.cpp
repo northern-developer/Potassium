@@ -1,5 +1,6 @@
 #include "ptasm/cpu/Cpu.h"
 #include "ptasm/assembler/Diagnostics.h"
+#include "ptasm/cpu/Form.h"
 #include "ptasm/cpu/InstructionSet.h"
 #include "ptasm/cpu/Machine.h"
 #include "ptasm/cpu/MachineFile.h"
@@ -10,13 +11,16 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <map>
 #include <iostream>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -58,6 +62,13 @@ bool isRelocationKey(const std::string& key) {
             rest.remove_suffix(suffix.size());
         }
     }
+    // A part the source writes after the symbol: "pcrel32:@plt" (plan 0.2:E2.T1).
+    if (size_t const part = rest.find(":@"); part != std::string_view::npos && part + 2 < rest.size() &&
+                                             std::ranges::all_of(rest.substr(part + 2), [](char letter) {
+                                                 return std::isalnum(static_cast<unsigned char>(letter)) != 0;
+                                             })) {
+        rest.remove_suffix(rest.size() - part);
+    }
     if (!isPcrel && rest.ends_with(":signed")) {
         rest.remove_suffix(std::string_view(":signed").size());
     }
@@ -70,9 +81,13 @@ void readRelocations(const nlohmann::json& block, Elf& elf, Problems& problems) 
         return;
     }
     for (const auto& [kind, type] : block.at("relocations").items()) {
-        if (!isRelocationKey(kind) || !type.is_number_integer()) {
+        // "sequence:call": one relocation for a pseudo-instruction's whole
+        // expansion (plan 0.2:E3.T1), named by its becomes alternative.
+        bool const sequence = kind.starts_with("sequence:") && kind.size() > std::string_view("sequence:").size();
+        if ((!isRelocationKey(kind) && !sequence) || !type.is_number_integer()) {
             problems.push_back(R"(elf: "relocations" keys are "addr" or "pcrel", optionally with a width )"
-                               R"(and, for pcrel, ":call" or ":jump" (like "pcrel32:call"), for addr, ":signed", each mapped to )"
+                               R"(and, for pcrel, ":call" or ":jump" (like "pcrel32:call"), for addr, ":signed", or a part )"
+                               R"(written after the symbol (like "pcrel32:@plt"), or "sequence:" and a name, each mapped to )"
                                R"(an integer type; got ")" +
                                kind + R"(")");
             continue;
@@ -124,6 +139,53 @@ void reportUnknownKeys(const nlohmann::json& block, const std::set<std::string>&
 
 // The "elf" block, optional: what -f elf needs. "elfClass" and
 // "relocations" are required in it; "eMachine" (0 if absent),
+// "attributes": {"section": ".riscv.attributes", "type": 1879048195,
+// "vendor": "riscv", "tags": {"arch": 5, ...}}, all four required.
+void readAttributes(const nlohmann::json& block, Elf& elf, Problems& problems) {
+    if (!block.contains("attributes")) {
+        return;
+    }
+    const nlohmann::json& attributes = block.at("attributes");
+    bool const shaped = attributes.is_object() && attributes.contains("section") && attributes.at("section").is_string() &&
+                        attributes.contains("type") && attributes.at("type").is_number_integer() &&
+                        attributes.contains("vendor") && attributes.at("vendor").is_string() &&
+                        attributes.contains("tags") && attributes.at("tags").is_object();
+    if (!shaped) {
+        problems.emplace_back(R"(elf: "attributes" needs "section" and "vendor" (strings), "type" (the section's )"
+                              R"(ELF type) and "tags" (each tag's number by its name))");
+        return;
+    }
+    reportUnknownKeys(attributes, {"section", "type", "vendor", "tags"}, "elf.attributes", problems);
+    Elf::Attributes read{.section = attributes.at("section").get<std::string>(),
+                         .type = attributes.at("type").get<int>(),
+                         .vendor = attributes.at("vendor").get<std::string>()};
+    for (const auto& [name, tag] : attributes.at("tags").items()) {
+        if (!tag.is_number_integer() || tag.get<int>() < 1) {
+            problems.push_back("elf.attributes: tag '" + name + "' must be a number, 1 or more");
+            continue;
+        }
+        read.tags[name] = tag.get<int>();
+    }
+    elf.attributes = read;
+}
+
+// "mappingSymbols": {"code": "$x", "suffixAttribute": "arch"}.
+void readMappingSymbols(const nlohmann::json& block, Elf& elf, Problems& problems) {
+    if (!block.contains("mappingSymbols")) {
+        return;
+    }
+    const nlohmann::json& symbols = block.at("mappingSymbols");
+    if (!symbols.is_object() || !symbols.contains("code") || !symbols.at("code").is_string() ||
+        (symbols.contains("suffixAttribute") && !symbols.at("suffixAttribute").is_string())) {
+        problems.emplace_back(R"(elf: "mappingSymbols" needs "code", the code symbol's name, and optionally )"
+                              R"("suffixAttribute", an attribute tag's name)");
+        return;
+    }
+    reportUnknownKeys(symbols, {"code", "suffixAttribute"}, "elf.mappingSymbols", problems);
+    elf.mappingCode = symbols.at("code").get<std::string>();
+    elf.mappingSuffixAttribute = symbols.value("suffixAttribute", "");
+}
+
 // "relocationFormat" and "globalJumps" are optional.
 void readElf(const nlohmann::json& json, Machine& dest, Problems& problems) {
     if (!json.contains("elf")) {
@@ -134,7 +196,10 @@ void readElf(const nlohmann::json& json, Machine& dest, Problems& problems) {
         return;
     }
     const nlohmann::json& block = json.at("elf");
-    reportUnknownKeys(block, {"eMachine", "elfClass", "relocations", "relocationFormat", "globalJumps"}, "elf", problems);
+    reportUnknownKeys(block,
+                      {"eMachine", "elfClass", "relocations", "relocationFormat", "globalJumps", "attributes",
+                       "padSections", "defaultSections", "mappingSymbols"},
+                      "elf", problems);
     Elf elf;
     if (block.contains("eMachine")) {
         readInt(block, "eMachine", elf.eMachine, "elf", problems);
@@ -153,6 +218,18 @@ void readElf(const nlohmann::json& json, Machine& dest, Problems& problems) {
     }
     readRelocationFormat(block, elf, problems);
     readGlobalJumps(block, elf, problems);
+    readAttributes(block, elf, problems);
+    for (auto [key, flag] : {std::pair{"padSections", &elf.padSections}, std::pair{"defaultSections", &elf.defaultSections}}) {
+        if (!block.contains(key)) {
+            continue;
+        }
+        if (block.at(key).is_boolean()) {
+            *flag = block.at(key).get<bool>();
+        } else {
+            problems.push_back(std::string("elf: \"") + key + "\" must be true or false");
+        }
+    }
+    readMappingSymbols(block, elf, problems);
     dest.elf = elf;
 }
 
@@ -238,12 +315,32 @@ void readFlags(const nlohmann::json& value, Register& entry, const std::string& 
     }
 }
 
+void readDwarf(const nlohmann::json& value, Register& entry, const std::string& context, Problems& problems) {
+    if (!value.contains("dwarf")) {
+        return;
+    }
+    int dwarf = 0;
+    readInt(value, "dwarf", dwarf, context, problems);
+    if (dwarf < 0) {
+        problems.push_back(context + R"(: "dwarf" is a DWARF register number, 0 or more)");
+    }
+    entry.dwarf = dwarf;
+}
+
 // The long form's keys, each read into `entry`.
 void readRegisterObject(const nlohmann::json& value, Register& entry, const std::string& context,
                         Problems& problems) {
     reportUnknownKeys(value,
-                      {"number", "bits", "role", "const", "space", "index", "parent", "lsb", "writes", "alias", "flags"},
+                      {"number", "bits", "role", "const", "space", "index", "parent", "lsb", "writes", "alias", "flags",
+                       "requires", "dwarf"},
                       context, problems);
+    if (value.contains("requires")) {
+        if (value.at("requires").is_string()) {
+            entry.required = value.at("requires").get<std::string>();
+        } else {
+            problems.push_back(context + R"(: "requires" names an optional field, as a string)");
+        }
+    }
     readFlags(value, entry, context, problems);
     if (value.contains("number")) {
         int number = 0;
@@ -253,6 +350,7 @@ void readRegisterObject(const nlohmann::json& value, Register& entry, const std:
     if (value.contains("bits")) {
         readInt(value, "bits", entry.bits, context, problems);
     }
+    readDwarf(value, entry, context, problems);
     if (value.contains("index")) {
         readInt(value, "index", entry.index, context, problems);
     }
@@ -433,6 +531,12 @@ void readRegisters(const nlohmann::json& json, Machine& machine, Problems& probl
         machine.registers.push_back(std::move(entry));
     }
     linkRegisters(machine.registers, problems);
+    for (Register& entry : machine.registers) {
+        bool const whole = entry.bits == 0 || entry.bits == machine.description.regBits;
+        if (!entry.dwarf && entry.number && entry.space.empty() && entry.parent.empty() && whole) {
+            entry.dwarf = entry.number;
+        }
+    }
 }
 
 // "helpers": each helper the semantics call, with what it reads and
@@ -477,6 +581,145 @@ void readHelpers(const nlohmann::json& json, Machine& machine, Problems& problem
     }
 }
 
+std::string lowered(std::string text) {
+    std::ranges::transform(text, text.begin(), [](unsigned char letter) { return std::tolower(letter); });
+    return text;
+}
+
+// A table of names to widths ("suffixes", "widths").
+void readWidths(const nlohmann::json& block, const std::string& key, std::map<std::string, int>& into,
+                const std::string& context, Problems& problems) {
+    if (!block.contains(key)) {
+        return;
+    }
+    if (!block.at(key).is_object()) {
+        problems.push_back(context + R"(: ")" + key + R"(" must be an object: each name by its width in bits)");
+        return;
+    }
+    for (const auto& [name, width] : block.at(key).items()) {
+        if (!width.is_number_integer() || width.get<int>() <= 0) {
+            std::string message = context;
+            message += R"(: ")";
+            message += key;
+            message += R"(" ')";
+            message += name;
+            message += "' must be a width in bits, more than 0";
+            problems.push_back(message);
+            continue;
+        }
+        into[lowered(name)] = width.get<int>();
+    }
+}
+
+// AT&T's names for instructions Intel names otherwise: "cqto": "CQO", or
+// with the width a memory operand has: {"as": "MOVSX", "memory": 8}.
+void readAliases(const nlohmann::json& block, SyntaxTables& tables, Problems& problems) {
+    if (!block.contains("aliases")) {
+        return;
+    }
+    if (!block.at("aliases").is_object()) {
+        problems.emplace_back(R"(syntaxes.att: "aliases" must be an object: each AT&T name by the instruction)");
+        return;
+    }
+    for (const auto& [name, value] : block.at("aliases").items()) {
+        SyntaxTables::Alias alias;
+        if (value.is_string()) {
+            alias.as = value.get<std::string>();
+        } else if (value.is_object() && value.contains("as") && value.at("as").is_string()) {
+            reportUnknownKeys(value, {"as", "memory"}, "syntaxes.att.aliases." + name, problems);
+            alias.as = value.at("as").get<std::string>();
+            alias.memory = value.value("memory", 0);
+        } else {
+            problems.push_back("syntaxes.att.aliases: '" + name +
+                               R"(' must be an instruction's name, or {"as": name, "memory": width})");
+            continue;
+        }
+        std::ranges::transform(alias.as, alias.as.begin(), [](unsigned char letter) { return std::toupper(letter); });
+        tables.attAliases[lowered(name)] = alias;
+    }
+}
+
+// "nops": ["0x90", "0x66 0x90", ...]: entry n is a NOP n + 1 bytes long.
+void readNops(const nlohmann::json& json, Machine& machine, Problems& problems) {
+    if (!json.contains("nops")) {
+        return;
+    }
+    ProblemsAt const scope(problems, "/nops");
+    if (!json.at("nops").is_array()) {
+        problems.emplace_back(R"("nops" must be a list: a NOP of 1 byte, then 2, ... each as "0x66 0x90")");
+        return;
+    }
+    for (const nlohmann::json& entry : json.at("nops")) {
+        std::vector<std::uint8_t> bytes;
+        std::istringstream words(entry.is_string() ? entry.get<std::string>() : std::string());
+        for (std::string word; words >> word;) {
+            try {
+                constexpr int kHexBase = 16;
+                bytes.push_back(static_cast<std::uint8_t>(std::stoul(word, nullptr, kHexBase)));
+            } catch (const std::exception&) {
+                bytes.clear();
+                break;
+            }
+        }
+        if (bytes.size() != machine.nops.size() + 1) {
+            problems.push_back("\"nops\" entry " + std::to_string(machine.nops.size() + 1) + " must be " +
+                               std::to_string(machine.nops.size() + 1) + " bytes, as \"0x66 0x90\"");
+            return;
+        }
+        machine.nops.push_back(std::move(bytes));
+    }
+}
+
+// "gas": {"word": 32, "align": "power"}: GNU as's directives as the target's port reads them.
+void readGas(const nlohmann::json& block, SyntaxTables& tables, Problems& problems) {
+    if (!block.is_object()) {
+        problems.emplace_back(R"(syntaxes.gas must be an object: "word" and "align")");
+        return;
+    }
+    reportUnknownKeys(block, {"word", "align"}, "syntaxes.gas", problems);
+    constexpr std::array<int, 3> kWords = {16, 32, 64};
+    if (block.contains("word")) {
+        if (!block.at("word").is_number_integer() || std::ranges::find(kWords, block.at("word").get<int>()) == kWords.end()) {
+            problems.emplace_back(R"(syntaxes.gas: "word" is .word's width in bits: 16, 32 or 64)");
+        } else {
+            tables.gasWord = block.at("word").get<int>();
+        }
+    }
+    if (block.contains("align")) {
+        if (block.at("align") == "power") {
+            tables.gasAlignPower = true;
+        } else if (block.at("align") != "bytes") {
+            problems.emplace_back(R"(syntaxes.gas: "align" is "bytes" (.align 4 is 4 bytes) or "power" (.align 2 is 4 bytes))");
+        }
+    }
+}
+
+// "syntaxes": {"att": {"suffixes": ..., "aliases": ...}, "intel": {"widths": ...}, "gas": {...}}.
+void readSyntaxes(const nlohmann::json& json, Machine& machine, Problems& problems) {
+    if (!json.contains("syntaxes")) {
+        return;
+    }
+    ProblemsAt const scope(problems, "/syntaxes");
+    const nlohmann::json& syntaxes = json.at("syntaxes");
+    if (!syntaxes.is_object()) {
+        problems.emplace_back(R"("syntaxes" must be an object: "att" and "intel")");
+        return;
+    }
+    reportUnknownKeys(syntaxes, {"att", "intel", "gas"}, "syntaxes", problems);
+    if (syntaxes.contains("gas")) {
+        readGas(syntaxes.at("gas"), machine.syntaxes, problems);
+    }
+    if (syntaxes.contains("att") && syntaxes.at("att").is_object()) {
+        reportUnknownKeys(syntaxes.at("att"), {"suffixes", "aliases"}, "syntaxes.att", problems);
+        readWidths(syntaxes.at("att"), "suffixes", machine.syntaxes.attSuffixes, "syntaxes.att", problems);
+        readAliases(syntaxes.at("att"), machine.syntaxes, problems);
+    }
+    if (syntaxes.contains("intel") && syntaxes.at("intel").is_object()) {
+        reportUnknownKeys(syntaxes.at("intel"), {"widths"}, "syntaxes.intel", problems);
+        readWidths(syntaxes.at("intel"), "widths", machine.syntaxes.intelWidths, "syntaxes.intel", problems);
+    }
+}
+
 // The top-level keys: cpuName and maxOperands; the rest are read by
 // readDescription, readElf and InstructionSet::load. "$schema" points an
 // editor at machines/cpu_schema.json; ptasm only checks it's a string.
@@ -485,7 +728,7 @@ void readHeader(const nlohmann::json& json, Machine& machine, int& maxOperands, 
                                                      "elf",      "registers",   "fields",      "formats",
                                                      "modes",    "operandSets", "modeSets",    "instructions",
                                                      "semSets",  "helpers",     "abi",
-                                                     "operandSemantics"};
+                                                     "operandSemantics", "syntaxes", "nops"};
     for (const auto& [key, value] : json.items()) {
         if (!kKnownKeys.contains(key)) {
             ProblemsAt const scope(problems, (nlohmann::json::json_pointer() / key).to_string());
@@ -527,6 +770,8 @@ struct CpuLoader {
         }
         readRegisters(json, loaded.machine, problems);
         readHelpers(json, loaded.machine, problems);
+        readSyntaxes(json, loaded.machine, problems);
+        readNops(json, loaded.machine, problems);
         std::string link;
         if (json.contains("abi") && json.at("abi").is_object() && json.at("abi").contains("link") &&
             json.at("abi").at("link").is_string()) {
@@ -672,6 +917,34 @@ std::string registerLine(const Machine& machine) {
     return text;
 }
 
+// Each alternative's size for one form of a pseudo-instruction, in the
+// order they are tried: "4, 4 or 8 bytes".
+std::string pseudoSizes(const ptasm::InstructionSet& isa, const ptasm::Pseudo& pseudo, const ptasm::Form& form) {
+    std::vector<std::string> sizes;
+    for (const ptasm::Pseudo::Alternative& alternative : pseudo.alternatives) {
+        if (!ptasm::appliesTo(alternative, form)) {
+            continue;
+        }
+        size_t bytes = 0;
+        for (const ptasm::Pseudo::Step& step : alternative.steps) {
+            auto const real = step.forms.find(form);
+            const ptasm::Encoding* encoding = real != step.forms.end() ? isa.find(step.mnemonic, real->second) : nullptr;
+            if (encoding != nullptr) {
+                bytes += encoding->bytes.empty() ? static_cast<size_t>(encoding->format.size) : encoding->bytes.size();
+            }
+        }
+        sizes.push_back(std::to_string(bytes));
+    }
+    std::string text;
+    for (size_t index = 0; index < sizes.size(); ++index) {
+        if (index > 0) {
+            text += index + 1 == sizes.size() ? " or " : ", ";
+        }
+        text += sizes[index];
+    }
+    return text + " bytes";
+}
+
 } // namespace
 
 void printCpu(const Cpu& cpu, const Machine& machine, bool listForms) {
@@ -688,6 +961,13 @@ void printCpu(const Cpu& cpu, const Machine& machine, bool listForms) {
     for (const std::string& mnemonic : cpu.isa().mnemonics()) {
         for (const std::string& form : cpu.isa().formsOf(mnemonic)) {
             std::cout << mnemonic << (form.empty() ? "" : " ") << form << '\n';
+        }
+    }
+    for (const auto& [mnemonic, pseudo] : cpu.isa().pseudos()) {
+        for (const ptasm::Form& form : pseudo.forms) {
+            std::string const text = ptasm::formText(form);
+            std::cout << mnemonic << (text.empty() ? "" : " ") << text << "  -> becomes: "
+                      << pseudoSizes(cpu.isa(), pseudo, form) << '\n';
         }
     }
 }

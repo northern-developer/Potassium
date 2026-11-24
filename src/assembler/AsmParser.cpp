@@ -11,7 +11,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <map>
+#include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,6 +37,7 @@ std::string AsmParser::toUpper(std::string text)
 	}
 
 std::any AsmParser::visitIntelProg(ptasmParser::IntelProgContext* ctx)  {
+    att = false;
     visitChildren(ctx);
     return nullptr;
 }
@@ -43,6 +47,7 @@ return visitChildren(ctx);
 }
 
 std::any AsmParser::visitAttProg(ptasmParser::AttProgContext* ctx)  {
+    att = true;
     visitChildren(ctx);
     return nullptr;
 }
@@ -77,9 +82,17 @@ std::any AsmParser::visitInstruction(ptasmParser::InstructionContext* ctx)  {
                                            " (maxOperands)");
     }
     for (size_t i = 0; i < parsedArgs.size() && std::cmp_less(i, maxOperands); ++i) {
-        if (parsedArgs.at(i) != nullptr) {
-            Operand& arg = args.emplace_back(std::any_cast<Operand>(visit(parsedArgs.at(i))));
+        if (parsedArgs.at(i) == nullptr) {
+            continue;
+        }
+        std::any const visited = visit(parsedArgs.at(i));
+        // A scaled index is two entries ([base + index * scale]); any other operand one.
+        std::vector<Operand> entries = visited.type() == typeid(std::vector<Operand>)
+                                           ? std::any_cast<std::vector<Operand>>(visited)
+                                           : std::vector<Operand>{std::any_cast<Operand>(visited)};
+        for (Operand& arg : entries) {
             arg.operand = i;
+            args.push_back(std::move(arg));
         }
     }
 
@@ -98,7 +111,7 @@ std::any AsmParser::visitInstruction(ptasmParser::InstructionContext* ctx)  {
 // A name a directive or label declares: a register's name can't be one
 // (E1.T1 decision 2).
 std::string AsmParser::declaredName(ptasmParser::NameContext* ctx, const char* what) {
-    std::string name = ctx->NAME()->getText();
+    std::string name = ctx->getText();
     if (registerNamed(name)) {
         diagnostics->error(ctx->getStart()->getLine(), "'" + name + "' is a register; it can't be " + what);
     }
@@ -136,13 +149,38 @@ void AsmParser::handleEqu(ptasmParser::DirectiveContext* ctx) {
     if (ctx->expression() != nullptr) {
         equ.terms = valueTerms(ctx->expression());
     }
+    if (!equ.name.empty() && isHereAlias(equ.terms)) {
+        statements.emplace_back(directive::Label{.line = equ.line, .name = equ.name});
+        return;
+    }
     statements.emplace_back(std::move(equ));
 }
 
 void AsmParser::handleSet(ptasmParser::DirectiveContext* ctx) {
-    statements.emplace_back(directive::Set{.line = ctx->getStart()->getLine(),
-                                           .name = declaredName(ctx->name(), "a constant"),
-                                           .terms = valueTerms(ctx->expression())});
+    size_t const line = ctx->getStart()->getLine();
+    std::string name = declaredName(ctx->name(), "a constant");
+    std::vector<Term> terms = valueTerms(ctx->expression());
+    if (isHereAlias(terms)) {
+        statements.emplace_back(directive::Label{.line = line, .name = std::move(name)});
+        return;
+    }
+    statements.emplace_back(directive::Set{.line = line, .name = std::move(name), .terms = std::move(terms)});
+}
+
+// `. + 0`: GCC's anchors, .set .LANCHOR0, . + 0, which GNU as makes a
+// label there, used before it (plan 0.2:E2.T2).
+bool AsmParser::isHereAlias(const std::vector<Term>& terms) {
+    if (terms.empty() || terms.front().negated || !terms.front().label.starts_with(".Lhere@")) {
+        return false;
+    }
+    int64_t offset = 0;
+    for (size_t index = 1; index < terms.size(); ++index) {
+        if (!terms[index].label.empty()) {
+            return false;
+        }
+        offset += terms[index].negated ? -terms[index].value : terms[index].value;
+    }
+    return offset == 0;
 }
 
 void AsmParser::handleGlobal(ptasmParser::DirectiveContext* ctx) {
@@ -154,7 +192,8 @@ void AsmParser::handleGlobal(ptasmParser::DirectiveContext* ctx) {
 void AsmParser::handleAlign(ptasmParser::DirectiveContext* ctx) {
     if (ctx->expression() != nullptr) {
         statements.emplace_back(directive::Align{.line = ctx->getStart()->getLine(),
-                                                 .terms = valueTerms(ctx->expression())});
+                                                 .terms = valueTerms(ctx->expression()),
+                                                 .power = alignPower});
     }
 }
 
@@ -174,19 +213,34 @@ void AsmParser::handleSection(ptasmParser::DirectiveContext* ctx) {
     } else if (ctx->BSS() != nullptr) {
         name = ".bss";
     } else if (ctx->sectionName() != nullptr) {
-        name = ctx->sectionName()->getText();
+        if (ctx->sectionName()->STRING() != nullptr) {
+            std::vector<std::uint8_t> const quoted = decodeStringLiteral(ctx->sectionName()->getText());
+            name.assign(quoted.begin(), quoted.end());
+        } else {
+            name = ctx->sectionName()->getText();
+        }
     }
-    statements.emplace_back(directive::Section{.line = ctx->getStart()->getLine(), .name = name});
+    directive::Section section{.line = ctx->getStart()->getLine(), .name = name};
+    if (ctx->directiveArgs() != nullptr) {
+        sectionAttributes(ctx->directiveArgs(), section);
+    }
+    statements.emplace_back(std::move(section));
 }
 
 void AsmParser::handleSpace(ptasmParser::DataDirectiveContext* ctx) {
     statements.emplace_back(
         directive::Space{.line = ctx->getStart()->getLine(),
-                         .terms = valueTerms(ctx->expression())});
+                         .terms = valueTerms(ctx->expression(0)),
+                         .fill = ctx->expression().size() > 1 ? valueTerms(ctx->expression(1)) : std::vector<Term>{}});
 }
 
 std::any AsmParser::visitDirective(ptasmParser::DirectiveContext* ctx)  {
-    auto child = visitChildren(ctx);
+    // A directive's arguments are read by its handler; visiting them first
+    // would check a name like .cfi_offset's rbx as a value.
+    std::any child;
+    if (ctx->dottedDirective() == nullptr && ctx->directiveArgs() == nullptr) {
+        child = visitChildren(ctx);
+    }
     if (ctx->ORG() != nullptr) {
         handleOrg(ctx);
     }
@@ -208,12 +262,16 @@ std::any AsmParser::visitDirective(ptasmParser::DirectiveContext* ctx)  {
     if (ctx->SECTION() != nullptr || ctx->TEXT() != nullptr || ctx->DATA() != nullptr || ctx->BSS() != nullptr) {
         handleSection(ctx);
     }
+    if (ctx->dottedDirective() != nullptr) {
+        handleDotted(ctx->dottedDirective());
+    }
 
 return child;
 }
 
 std::any AsmParser::visitLabel(ptasmParser::LabelContext* ctx)  {
-    std::string label = declaredName(ctx->name(), "a label");
+    std::string label = ctx->NUMBER() != nullptr ? numberedLabel(ctx->NUMBER()->getText())
+                                                 : declaredName(ctx->name(), "a label");
     statements.emplace_back(directive::Label{.line = ctx->getStart()->getLine(), .name = label});
     return label;
 }
@@ -227,8 +285,22 @@ return visitChildren(ctx);
 // error (E1.T1 decision 9). In brackets, the terms set the mode.
 std::any AsmParser::visitOperand(ptasmParser::OperandContext* ctx)  {
     size_t const line = ctx->getStart()->getLine();
+    if (ctx->baseMemory() != nullptr) {
+        return baseMemoryOperand(ctx->baseMemory(), line);
+    }
     if (ctx->memory() != nullptr) {
-        return memoryOperand(ctx->memory()->address(), Brackets::one, line);
+        Operand memory = memoryOperand(ctx->memory()->address(), Brackets::one, line);
+        if (ctx->memory()->name() != nullptr) {
+            memory.widthWord = ctx->memory()->name()->getText();
+        }
+        if (std::optional<Operand> index = indexEntry(ctx->memory()->address(), line)) {
+            // As AT&T's: the base has a number part only with a displacement.
+            if (memory.type == ArgType::indexed && memory.terms.empty() && memory.part.empty()) {
+                memory.type = ArgType::registerIndirect;
+            }
+            return std::vector<Operand>{memory, *index};
+        }
+        return memory;
     }
     if (ctx->memoryIndirect() != nullptr) {
         return memoryOperand(ctx->memoryIndirect()->address(), Brackets::two, line);
@@ -246,6 +318,53 @@ std::any AsmParser::visitOperand(ptasmParser::OperandContext* ctx)  {
         diagnostics->error(line, "'" + term.label + "' is a register; it can't be part of a value");
         return true;
     });
+    return data;
+}
+
+// disp(reg): [reg + disp], as GNU as writes it for RISC-V and OR1K (plan
+// 0.2:E2.T2); (reg) is 0(reg), as GNU as reads it. Without a register
+// inside it isn't an address: name(x) is the address part `name` of x
+// (OR1K's lo(x)), and (x) the value x.
+Operand AsmParser::baseMemoryOperand(ptasmParser::BaseMemoryContext* ctx, size_t line) {
+    if (ctx->registerTerm() == nullptr && ctx->name() == nullptr) {
+        return Operand{}; // `r(` cut short: the syntax error is already reported
+    }
+    std::string const inside = ctx->registerTerm() != nullptr ? ctx->registerTerm()->getText() : ctx->name()->getText();
+    std::optional<Operand> displacement =
+        ctx->value() != nullptr ? std::optional<Operand>(std::any_cast<Operand>(visit(ctx->value()))) : std::nullopt;
+    std::optional<RegisterRef> const ref = registerNamed(inside);
+    if (!ref) {
+        Operand data;
+        data.type = ArgType::immediate;
+        data.terms = {Term{.label = inside}};
+        if (!displacement) {
+            return data;
+        }
+        bool const partName = displacement->part.empty() && displacement->terms.size() == 1 &&
+                              !displacement->terms.front().label.empty() && !displacement->terms.front().negated;
+        if (!partName) {
+            diagnostics->error(line, "'" + inside + "' isn't a register, for disp(register)");
+            return data;
+        }
+        std::string part = displacement->terms.front().label;
+        std::ranges::transform(part, part.begin(), [](unsigned char character) { return std::tolower(character); });
+        data.part = part;
+        return data;
+    }
+    Operand data;
+    if (ref->pc && !ref->number) {
+        data.type = ArgType::relative;
+    } else {
+        data = registerOperand(inside, *ref, line);
+        data.type = ArgType::indexed;
+    }
+    if (displacement) {
+        rejectRegisters(displacement->terms, line);
+        data.terms = displacement->terms;
+        data.part = displacement->part;
+    } else {
+        data.terms = {Term{.value = 0}};
+    }
     return data;
 }
 
@@ -315,10 +434,34 @@ void AsmParser::collectAddress(ptasmParser::AddressContext* address, size_t line
     }
 }
 
+// index * scale, or, when the name isn't a register, a formula: [rbp + N*4].
+void AsmParser::addScaledTerm(ptasmParser::ScaledTermContext* scaled, bool negated, size_t line, AddressTerms& terms) {
+    Term const index = termOf(scaled->registerTerm(), scaled->name(), nullptr);
+    std::optional<RegisterRef> const ref = registerNamed(index.label);
+    if (!ref) {
+        auto known = formulaByNode.find(scaled);
+        if (known == formulaByNode.end()) {
+            Term const factor = std::any_cast<Term>(visit(scaled->number()));
+            Formula product{.op = "*", .operands = {leafFormula(index, line), leafFormula(factor, line)}};
+            known = formulaByNode.emplace(scaled, defineFormula(std::move(product), line)).first;
+        }
+        terms.values.push_back(Term{.label = known->second, .negated = negated});
+        ++terms.plainTerms;
+        return;
+    }
+    if (negated || terms.index) {
+        diagnostics->error(line, "a scale multiplies one index register, added: [base + index * scale]");
+        return;
+    }
+    terms.index = {*ref, index.label};
+    terms.scale = std::any_cast<Term>(visit(scaled->number()));
+}
+
 void AsmParser::addAddressTerm(ptasmParser::AddressTermContext* term, bool negated, size_t line,
                                AddressTerms& terms) {
-    if (term->addressPart() != nullptr) {
-        auto const written = std::any_cast<Operand>(visit(term->addressPart()));
+    if (term->addressPart() != nullptr || term->nameSuffix() != nullptr) {
+        auto const written = std::any_cast<Operand>(
+            term->addressPart() != nullptr ? visit(term->addressPart()) : visit(term->nameSuffix()));
         if (!terms.part.empty()) {
             diagnostics->error(line, "an operand holds one address part");
         }
@@ -329,7 +472,23 @@ void AsmParser::addAddressTerm(ptasmParser::AddressTermContext* term, bool negat
         }
         return;
     }
-    Term value = termOf(term->registerTerm(), term->name(), term->number());
+    if (ptasmParser::ScaledTermContext* scaled = term->scaledTerm()) {
+        addScaledTerm(scaled, negated, line, terms);
+        return;
+    }
+    ptasmParser::AddressFormulaContext* written = term->addressFormula();
+    bool const leaf = written == nullptr || written->name() != nullptr || written->number() != nullptr;
+    if (!leaf) {
+        auto known = formulaByNode.find(written);
+        if (known == formulaByNode.end()) {
+            known = formulaByNode.emplace(written, defineFormula(formulaOf(written), line)).first;
+        }
+        terms.values.push_back(Term{.label = known->second, .negated = negated});
+        ++terms.plainTerms;
+        return;
+    }
+    Term value = written != nullptr ? termOf(nullptr, written->name(), written->number())
+                                    : termOf(term->registerTerm(), nullptr, nullptr);
     if (std::optional<RegisterRef> const ref = registerNamed(value.label)) {
         if (negated) {
             diagnostics->error(line, "'" + value.label + "' is a register; it can't be subtracted");
@@ -350,8 +509,12 @@ Operand AsmParser::memoryOperand(ptasmParser::AddressContext* address, Brackets 
     if (!terms.part.empty() && terms.plainTerms > 0) {
         diagnostics->error(line, "an address part can't be added to other numbers in one operand");
     }
+    if (terms.registers.size() == 2 && !terms.index) { // [rdi + rcx]: the second is the index, scale 1
+        terms.index = terms.registers.back();
+        terms.registers.pop_back();
+    }
     if (terms.registers.size() > 1) {
-        diagnostics->error(line, "two registers in one operand (an index register is AT&T's disp(base, index, scale))");
+        diagnostics->error(line, "too many registers in one operand: [base + index * scale + displacement]");
     }
     Operand data;
     if (terms.registers.empty()) {
@@ -380,6 +543,28 @@ Operand AsmParser::memoryOperand(ptasmParser::AddressContext* address, Brackets 
     return data;
 }
 
+// The index register and scale of an Intel memory operand, as AT&T's
+// second entry (visitAttScaledIndex): nothing without one.
+std::optional<Operand> AsmParser::indexEntry(ptasmParser::AddressContext* address, size_t line) {
+    AddressTerms terms;
+    Diagnostics* const saved = diagnostics;
+    std::ostringstream quiet;
+    Diagnostics silent(quiet); // collectAddress already reported, for memoryOperand
+    diagnostics = &silent;
+    collectAddress(address, line, terms);
+    diagnostics = saved;
+    if (terms.registers.size() == 2 && !terms.index) {
+        terms.index = terms.registers.back();
+    }
+    if (!terms.index) {
+        return std::nullopt;
+    }
+    Operand index = registerOperand(terms.index->second, terms.index->first, line);
+    index.type = ArgType::indexed;
+    index.terms = {terms.scale};
+    return index;
+}
+
 // A register, name or number term as a Term.
 Term AsmParser::termOf(ptasmParser::RegisterTermContext* registerTerm, ptasmParser::NameContext* name,
                        ptasmParser::NumberContext* number) {
@@ -406,7 +591,30 @@ std::any AsmParser::visitValue(ptasmParser::ValueContext* ctx) {
     if (ctx->addressPart() != nullptr) {
         return visit(ctx->addressPart());
     }
+    if (ctx->suffixPart() != nullptr) {
+        return visit(ctx->suffixPart());
+    }
     return visit(ctx->expression());
+}
+
+// [rip + sym@GOTPCREL]: as sym@GOTPCREL, inside brackets.
+std::any AsmParser::visitNameSuffix(ptasmParser::NameSuffixContext* ctx) {
+    Operand data;
+    data.type = ArgType::immediate;
+    data.terms.push_back(std::any_cast<Term>(visit(ctx->name(0))));
+    std::string part = ctx->name(1)->getText();
+    std::ranges::transform(part, part.begin(), [](unsigned char character) { return std::tolower(character); });
+    data.part = "@" + part;
+    return data;
+}
+
+// sym@PLT: the part is "@plt", lower case as %hi's is.
+std::any AsmParser::visitSuffixPart(ptasmParser::SuffixPartContext* ctx) {
+    auto data = std::any_cast<Operand>(visit(ctx->expression()));
+    std::string part = ctx->name()->getText();
+    std::ranges::transform(part, part.begin(), [](unsigned char character) { return std::tolower(character); });
+    data.part = "@" + part;
+    return data;
 }
 
 std::any AsmParser::visitAddressPart(ptasmParser::AddressPartContext* ctx) {
@@ -419,18 +627,167 @@ std::any AsmParser::visitAddressPart(ptasmParser::AddressPartContext* ctx) {
 }
 
 std::any AsmParser::visitExpression(ptasmParser::ExpressionContext* ctx)  {
-    // The rule is left-recursive (`immediate op (name|number)`), so the
-    // left operand's terms come first, keeping source order. A `-` child is
-    // the operator before this term, or a leading minus on the first.
     Operand data;
     data.type = ArgType::immediate;
-    if (ctx->expression() != nullptr) {
-        data.terms = std::any_cast<Operand>(visit(ctx->expression())).terms;
-    }
-    Term term = termOf(ctx->registerTerm(), ctx->name(), ctx->number());
-    term.negated = hasMinusOperator(ctx);
-    data.terms.push_back(term);
+    collectTerms(ctx, false, data.terms);
     return data;
+}
+
+// `.`: the address of the line it is on (plan 0.2:E2.T2), as a label
+// placed there, once per node, named so no source can name it.
+bool AsmParser::isHere(ptasmParser::ExpressionContext* ctx) {
+    return ctx->children.size() == 1 && ctx->getText() == ".";
+}
+
+std::string AsmParser::hereLabel(ptasmParser::ExpressionContext* ctx) {
+    if (auto const known = formulaByNode.find(ctx); known != formulaByNode.end()) {
+        return known->second;
+    }
+    std::string name = ".Lhere@" + std::to_string(++formulas);
+    statements.emplace_back(directive::Label{.line = ctx->getStart()->getLine(), .name = name});
+    formulaByNode.emplace(ctx, name);
+    return name;
+}
+
+namespace {
+// "007" and "7" are one numbered label, as GNU as reads them.
+std::string labelNumber(const std::string& digits) {
+    size_t const first = digits.find_first_not_of('0');
+    return first == std::string::npos ? "0" : digits.substr(first);
+}
+} // namespace
+
+std::string AsmParser::numberedLabel(const std::string& number) {
+    std::string const digits = labelNumber(number);
+    return ".L" + digits + "@" + std::to_string(++numberedLabels[digits]);
+}
+
+// 1b: the latest "1:" so far; 1f: the next one, whichever label that is.
+// A node is visited once per line, before any later label.
+std::string AsmParser::labelReference(antlr4::tree::TerminalNode* reference) {
+    std::string const text = reference->getText();
+    std::string const digits = labelNumber(text.substr(0, text.size() - 1));
+    bool const backward = std::tolower(static_cast<unsigned char>(text.back())) == 'b';
+    size_t const defined = numberedLabels.contains(digits) ? numberedLabels.at(digits) : 0;
+    if (backward && defined == 0) {
+        diagnostics->error(reference->getSymbol()->getLine(), "'" + text + "': no label " + digits + " before it");
+        return "";
+    }
+    return ".L" + digits + "@" + std::to_string(backward ? defined : defined + 1);
+}
+
+// The operator token of an expression node: its terminal child other
+// than spaces and parentheses; empty for a leaf or parentheses.
+std::string AsmParser::operatorOf(antlr4::ParserRuleContext* ctx) {
+    for (antlr4::tree::ParseTree* child : ctx->children) {
+        if (auto* token = dynamic_cast<antlr4::tree::TerminalNode*>(child)) {
+            std::string const text = token->getText();
+            if (text != "(" && text != ")" && token->getSymbol()->getType() != ptasmParser::WS) {
+                return text;
+            }
+        }
+    }
+    return "";
+}
+
+// NOLINTBEGIN(misc-no-recursion): expressions nest.
+// Left to right, so the terms keep source order; a minus flips the sign
+// of everything it covers, through parentheses: -(a - b) is -a + b.
+void AsmParser::collectTerms(ptasmParser::ExpressionContext* ctx, bool negated, std::vector<Term>& terms) {
+    if (isHere(ctx)) {
+        terms.push_back(Term{.label = hereLabel(ctx), .negated = negated});
+        return;
+    }
+    if (ctx->LABEL_REF() != nullptr) {
+        terms.push_back(Term{.label = labelReference(ctx->LABEL_REF()), .negated = negated});
+        return;
+    }
+    if (ctx->name() != nullptr || ctx->number() != nullptr || ctx->registerTerm() != nullptr) {
+        Term term = termOf(ctx->registerTerm(), ctx->name(), ctx->number());
+        term.negated = negated;
+        terms.push_back(term);
+        return;
+    }
+    std::vector<ptasmParser::ExpressionContext*> const operands = ctx->expression();
+    std::string const operation = operatorOf(ctx);
+    if (operation.empty() && operands.size() == 1) { // ( ... )
+        collectTerms(operands.front(), negated, terms);
+        return;
+    }
+    if ((operation == "+" || operation == "-") && operands.size() == 1) {
+        collectTerms(operands.front(), negated != (operation == "-"), terms);
+        return;
+    }
+    if ((operation == "+" || operation == "-") && operands.size() == 2) {
+        collectTerms(operands[0], negated, terms);
+        collectTerms(operands[1], negated != (operation == "-"), terms);
+        return;
+    }
+    terms.push_back(Term{.label = defineFormula(ctx), .negated = negated});
+}
+
+Formula AsmParser::leafFormula(const Term& term, size_t line) {
+    if (!term.label.empty() && registerNamed(term.label)) {
+        diagnostics->error(line, "'" + term.label + "' is a register; it can't be in a formula");
+        return Formula{};
+    }
+    return Formula{.name = term.label, .value = term.value};
+}
+
+Formula AsmParser::formulaOf(ptasmParser::AddressFormulaContext* ctx) {
+    if (ctx->name() != nullptr || ctx->number() != nullptr) {
+        return leafFormula(termOf(nullptr, ctx->name(), ctx->number()), ctx->getStart()->getLine());
+    }
+    if (ctx->expression() != nullptr) {
+        return formulaOf(ctx->expression());
+    }
+    std::vector<ptasmParser::AddressFormulaContext*> const operands = ctx->addressFormula();
+    std::string const operation = operatorOf(ctx);
+    Formula formula{.op = operands.size() == 1 ? "u" + operation : operation};
+    for (ptasmParser::AddressFormulaContext* operand : operands) {
+        formula.operands.push_back(formulaOf(operand));
+    }
+    return formula;
+}
+
+Formula AsmParser::formulaOf(ptasmParser::ExpressionContext* ctx) {
+    if (isHere(ctx)) {
+        return Formula{.name = hereLabel(ctx)};
+    }
+    if (ctx->LABEL_REF() != nullptr) {
+        return Formula{.name = labelReference(ctx->LABEL_REF())};
+    }
+    if (ctx->name() != nullptr || ctx->number() != nullptr || ctx->registerTerm() != nullptr) {
+        return leafFormula(termOf(ctx->registerTerm(), ctx->name(), ctx->number()), ctx->getStart()->getLine());
+    }
+    std::vector<ptasmParser::ExpressionContext*> const operands = ctx->expression();
+    std::string const operation = operatorOf(ctx);
+    if (operation.empty()) {
+        return formulaOf(operands.front());
+    }
+    Formula formula{.op = operands.size() == 1 ? "u" + operation : operation};
+    for (ptasmParser::ExpressionContext* operand : operands) {
+        formula.operands.push_back(formulaOf(operand));
+    }
+    return formula;
+}
+
+// NOLINTEND(misc-no-recursion)
+
+std::string AsmParser::defineFormula(ptasmParser::ExpressionContext* ctx) {
+    if (auto const known = formulaByNode.find(ctx); known != formulaByNode.end()) {
+        return known->second;
+    }
+    std::string name = defineFormula(formulaOf(ctx), ctx->getStart()->getLine());
+    formulaByNode.emplace(ctx, name);
+    return name;
+}
+
+std::string AsmParser::defineFormula(Formula formula, size_t line) {
+    std::string name = "formula@" + std::to_string(++formulas);
+    statements.emplace_back(directive::Equ{
+        .line = line, .name = name, .formula = std::make_shared<const Formula>(std::move(formula))});
+    return name;
 }
 
 // AT&T addressing modes: the register in each is an attReg (%R5, %PC,
@@ -512,13 +869,22 @@ std::any AsmParser::visitAttIndexed(ptasmParser::AttIndexedContext* ctx)  {
     return data;
 }
 
+// "*%reg": the register's value, a jump's or call's target, as GAS and
+// llvm-mc read it; "*mem": the target is loaded from memory. A vector,
+// as visitAttOperand returns.
 std::any AsmParser::visitAttIndirectTarget(ptasmParser::AttIndirectTargetContext* ctx)  {
-    // "*%reg" -- AT&T's explicit indirect jump/call target marker, not
-    // its own ArgType: resolves to the same regindex meaning a bare
-    // "(%reg)" already has.
+    if (ctx->attScaledIndex() != nullptr) {
+        return visit(ctx->attScaledIndex());
+    }
+    if (ctx->attIndexed() != nullptr) {
+        return std::vector<Operand>{std::any_cast<Operand>(visit(ctx->attIndexed()))};
+    }
+    if (ctx->attRegisterIndirect() != nullptr) {
+        return std::vector<Operand>{std::any_cast<Operand>(visit(ctx->attRegisterIndirect()))};
+    }
     auto data = std::any_cast<Operand>(visit(ctx->attReg()));
-    data.type = ArgType::registerIndirect;
-    return data;
+    data.type = ArgType::reg;
+    return std::vector<Operand>{data};
 }
 
 std::any AsmParser::visitAttScaledIndex(ptasmParser::AttScaledIndexContext* ctx)  {
@@ -527,15 +893,21 @@ std::any AsmParser::visitAttScaledIndex(ptasmParser::AttScaledIndexContext* ctx)
     // visitAttIndexed does; index+scale reuses the same shape, carrying
     // the raw scale (1/2/4/8) in terms -- Encoder::writeField does the
     // log2. Returned as a std::vector<Operand>; see visitAttOperand.
+    // With no displacement the base has no number part, so the scale is
+    // the operand's num1 (mode [reg + reg * imm]); with no scale it is 1.
     auto base = std::any_cast<Operand>(visit(ctx->attReg(0)));
-    auto const displacement = std::any_cast<Operand>(visit(ctx->attDisplacement()));
-    base.terms = displacement.terms;
-    base.part = displacement.part;
-    base.type = ArgType::indexed;
+    if (ctx->attDisplacement() != nullptr) {
+        auto const displacement = std::any_cast<Operand>(visit(ctx->attDisplacement()));
+        base.terms = displacement.terms;
+        base.part = displacement.part;
+        base.type = ArgType::indexed;
+    } else {
+        base.type = ArgType::registerIndirect;
+    }
 
     auto indexAndScale = std::any_cast<Operand>(visit(ctx->attReg(1)));
-    auto const scale = std::any_cast<Term>(visit(ctx->number()));
-    indexAndScale.terms = {scale};
+    indexAndScale.terms = {ctx->number() != nullptr ? std::any_cast<Term>(visit(ctx->number()))
+                                                    : Term{.label = {}, .value = 1}};
     indexAndScale.type = ArgType::indexed;
 
     return std::vector<Operand>{base, indexAndScale};
@@ -552,6 +924,9 @@ std::any AsmParser::visitAttOperand(ptasmParser::AttOperandContext* ctx)  {
     // actually matched.
     if (ctx->attScaledIndex() != nullptr) {
         return visit(ctx->attScaledIndex()); // already a vector
+    }
+    if (ctx->attIndirectTarget() != nullptr) {
+        return visit(ctx->attIndirectTarget()); // a vector too
     }
     if (ctx->value() != nullptr) {
         // Bare, no sigil/parens/comma -- AT&T's direct-address form.
@@ -634,8 +1009,7 @@ return visitChildren(ctx);
 }
 
 std::any AsmParser::visitName(ptasmParser::NameContext* ctx)  {
-    auto child = visitChildren(ctx);
-    return Term{.label = ctx->NAME()->toString(), .value = 0};
+    return Term{.label = ctx->getText(), .value = 0};
 }
 
 std::any AsmParser::visitNumber(ptasmParser::NumberContext* ctx)  {
@@ -677,6 +1051,41 @@ std::any AsmParser::visitMnemonic(ptasmParser::MnemonicContext* ctx)  {
 return mnemonic;
 }
 
+namespace {
+
+// One escape after a backslash index content[index - 1]: its byte, and `index` left
+// on its last character.
+std::uint8_t decodeEscape(const std::string& content, std::size_t& index) {
+    constexpr int kOctalDigits = 3;
+    constexpr unsigned kOctalBase = 8;
+    auto const isOctal = [](char digit) { return digit >= '0' && digit <= '7'; };
+    auto const isHex = [](char digit) { return std::isxdigit(static_cast<unsigned char>(digit)) != 0; };
+    char const escaped = content[index];
+    if (isOctal(escaped)) {
+        unsigned value = 0;
+        for (int digits = 0; digits < kOctalDigits && index < content.size() && isOctal(content[index]); ++digits, ++index) {
+            value = (value * kOctalBase) + static_cast<unsigned>(content[index] - '0');
+        }
+        --index;
+        return static_cast<std::uint8_t>(value);
+    }
+    if ((escaped == 'x' || escaped == 'X') && index + 1 < content.size() && isHex(content[index + 1])) {
+        unsigned value = 0;
+        while (index + 1 < content.size() && isHex(content[index + 1])) {
+            ++index;
+            std::string const digit(1, content[index]);
+            value = (value * kHexBase) + static_cast<unsigned>(std::stoul(digit, nullptr, kHexBase));
+        }
+        return static_cast<std::uint8_t>(value);
+    }
+    static const std::map<char, char> kEscapes = {{'n', '\n'}, {'t', '\t'}, {'r', '\r'}, {'b', '\b'},
+                                                  {'f', '\f'}, {'v', '\v'}, {'a', '\a'}};
+    auto const named = kEscapes.find(escaped);
+    return static_cast<std::uint8_t>(named != kEscapes.end() ? named->second : escaped);
+}
+
+} // namespace
+
 std::vector<std::uint8_t> AsmParser::decodeStringLiteral(const std::string& rawMatchedText) {
     std::vector<std::uint8_t> data;
     if (rawMatchedText.size() < 2) {
@@ -685,24 +1094,39 @@ std::vector<std::uint8_t> AsmParser::decodeStringLiteral(const std::string& rawM
     // Strip the surrounding quote characters the STRING token's raw text
     // always includes.
     std::string const content = rawMatchedText.substr(1, rawMatchedText.size() - 2);
-
     for (std::size_t i = 0; i < content.size(); ++i) {
-        if (content[i] == '\\' && i + 1 < content.size()) {
-            ++i;
-            switch (content[i]) {
-                case 'n': data.push_back('\n'); break;
-                case 't': data.push_back('\t'); break;
-                case 'r': data.push_back('\r'); break;
-                case '0': data.push_back('\0'); break;
-                case '\\': data.push_back('\\'); break;
-                default: data.push_back(static_cast<std::uint8_t>(content[i])); break;
-            }
-        }
-        else {
+        if (content[i] != '\\' || i + 1 == content.size()) {
             data.push_back(static_cast<std::uint8_t>(content[i]));
+            continue;
         }
+        ++i;
+        data.push_back(decodeEscape(content, i));
     }
     return data;
+}
+
+// .BYTE of numbers only: the bytes themselves, known now; false, adding
+// nothing, if an item names a label (a data slot then, resolved later).
+bool AsmParser::addConstantBytes(const std::vector<Operand>& items, size_t line) {
+    std::vector<std::uint8_t> data;
+    constexpr int64_t kLowest = -128;
+    constexpr int64_t kHighest = 255;
+    for (const Operand& item : items) {
+        int64_t value = 0;
+        for (const Term& term : item.terms) {
+            if (!term.label.empty()) {
+                return false;
+            }
+            value += term.negated ? -term.value : term.value;
+        }
+        if (value < kLowest || value > kHighest) {
+            diagnostics->error(line, ".BYTE value " + std::to_string(value) + " doesn't fit in a byte");
+        }
+        data.push_back(static_cast<std::uint8_t>(value));
+    }
+    statements.emplace_back(Statement{.kind = Bytes{}, .address = 0, .size = data.size(), .bytes = data,
+                                      .lineNumber = line});
+    return true;
 }
 
 std::any AsmParser::visitDataDirective(ptasmParser::DataDirectiveContext* ctx)  {
@@ -731,7 +1155,13 @@ std::any AsmParser::visitDataDirective(ptasmParser::DataDirectiveContext* ctx)  
         constexpr int kLongBytes = 4;
         constexpr int kQuadBytes = 8;
         int slotBytes = addressSlotBytes;
-        if (ctx->DATA_WORD() != nullptr) {
+        if (ctx->DATA_BYTE() != nullptr) {
+            slotBytes = 1;
+        }
+        else if (ctx->DATA_WORD() != nullptr) {
+            slotBytes = wordSlotBytes;
+        }
+        else if (ctx->DATA_SHORT() != nullptr) {
             slotBytes = kWordBytes;
         }
         else if (ctx->DATA_LONG() != nullptr) {
@@ -746,6 +1176,9 @@ std::any AsmParser::visitDataDirective(ptasmParser::DataDirectiveContext* ctx)  
             rejectRegisters(item.terms, itemCtx->getStart()->getLine());
             items.push_back(std::move(item));
         }
+        if (slotBytes == 1 && addConstantBytes(items, statementLine(ctx))) {
+            return nullptr;
+        }
         size_t const size = items.size() * static_cast<size_t>(slotBytes);
         Statement const line{.kind = Data{.slotBytes = slotBytes,
                                           .addressSlot = ctx->DATA_ADDR() != nullptr,
@@ -759,26 +1192,3 @@ std::any AsmParser::visitDataDirective(ptasmParser::DataDirectiveContext* ctx)  
 return visitChildren(ctx);
 }
 
-std::any AsmParser::visitByteList(ptasmParser::ByteListContext* ctx)  {
-    std::vector<std::uint8_t> data;
-    char* endPtr = nullptr; // NOLINT(misc-const-correctness) -- strtol requires char**, not const char**
-    // Iterate only the BYTE terminals, not ctx->children -- the grammar's
-    // `bytelist: BYTE ( WS? ',' WS? BYTE )*` means children also includes
-    // ',' and (whenever a comma is followed by a space, as every example in
-    // this project writes it) WS nodes. The old code only filtered out ','
-    // by text, so each WS child fell through to strtol() too -- parsing a
-    // bare space as 0 and silently injecting a spurious 0x00 byte after
-    // every comma that had a trailing space. Confirmed as a real,
-    // previously-undetected bug: `.BYTE 0x01, 0x02, 0x03` was encoding to
-    // five bytes (01 00 02 00 03), not three.
-    for (antlr4::tree::TerminalNode* byteToken : ctx->BYTE()) {
-        data.push_back(std::strtol(byteToken->getText().c_str(), &endPtr, kHexBase));
-    }
-    Statement const line{.kind = Bytes{},
-                       .address = 0,
-                       .size = data.size(),
-                       .bytes = data,
-                       .lineNumber = statementLine(ctx)};
-    statements.emplace_back(line);
-return data;
-}

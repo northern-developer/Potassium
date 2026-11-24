@@ -69,6 +69,10 @@ struct SymbolRef {
 	// .GLOBAL: it may be interposed at link time, so a call or data
 	// reference to it relocates even from its own section.
 	bool global = false;
+	// A data item's "A - B", B a label in the item's own section (a jump
+	// table's `.long .LBB2_1-.LJTI2_0`): PC-relative, `addend` holding
+	// "constants - B", the slot's own address added when it is written.
+	bool fromHere = false;
 };
 
 struct Operand{
@@ -100,6 +104,12 @@ struct Operand{
 	// into Machine::registers); empty when written as R<n>, or with no
 	// list. `value` keeps the register's number (plan 0.2:E1.T1).
 	std::optional<uint16_t> regEntry;
+
+	// Intel's width word before a memory operand ("dword" in `dword ptr
+	// [rbp - 4]`), as written, and the width the machine file gives it
+	// (plan 0.2:E1.T2); 0 when none.
+	std::string widthWord;
+	int bits = 0;
 };
 
 // A field or data slot the linker must fill in: `size` bytes at
@@ -132,6 +142,10 @@ struct Relocation {
 	// bytes), and these are the field's bits in it, in the stored byte
 	// order. A RELA object clears them and keeps the rest.
 	std::vector<std::uint8_t> fieldMask;
+	// Against `symbol` itself, even a local one (plan 0.2:E3.T1): a
+	// RISC-V %pcrel_lo names its %pcrel_hi's label, which the linker
+	// finds by that symbol, never by a section symbol and an addend.
+	bool namesSymbol = false;
 };
 
 // The kinds of line that become bytes; what they share is in Statement.
@@ -145,6 +159,15 @@ struct Instruction {
 	ptasm::Form form;
 	// As written, in Intel order; an AT&T scaled index is two entries.
 	std::vector<Operand> operands;
+	// The operation's width from an AT&T suffix (`movl`: 32) or an alias
+	// (plan 0.2:E1.T2); 0 when the mnemonic gives none.
+	int width = 0;
+	// A memory operand's width an alias gives (`movsbl`: 8); 0 for none.
+	int memoryWidth = 0;
+	// Each operand position's value when it is a constant pass 1 knows
+	// (a number, an earlier .EQU/.SET), for a form chosen by value range
+	// (imm8); kept for pass 2, so the size chosen then stays.
+	std::vector<std::optional<int64_t>> constants;
 };
 
 // .WORD/.LONG/.QUAD/.ADDR: each operand fills one slot of `slotBytes`
@@ -183,6 +206,11 @@ struct Statement {
 		std::string mnemonic;
 		size_t part{};
 		size_t parts{};
+		// On the first part, the whole sequence's one relocation (plan
+		// 0.2:E3.T1, RISC-V's call): its elf.relocations key, and the
+		// operand it is against, resolved as the line's own are.
+		std::string relocation;
+		std::optional<Operand> target;
 	};
 	std::optional<Expansion> expansion;
 };
@@ -192,6 +220,19 @@ struct Statement {
 [[nodiscard]] inline Data* dataOf(Statement& line) { return std::get_if<Data>(&line.kind); }
 [[nodiscard]] inline const Data* dataOf(const Statement& line) { return std::get_if<Data>(&line.kind); }
 [[nodiscard]] inline bool isReserved(const Statement& line) { return std::holds_alternative<Reserve>(line.kind); }
+// A sequence's one relocation target (plan 0.2:E3.T1), on its first part.
+[[nodiscard]] inline Operand* sequenceTarget(Statement& line) {
+	if (!line.expansion.has_value() || !line.expansion.value().target.has_value()) {
+		return nullptr;
+	}
+	return &line.expansion.value().target.value();
+}
+[[nodiscard]] inline const Operand* sequenceTarget(const Statement& line) {
+	if (!line.expansion.has_value() || !line.expansion.value().target.has_value()) {
+		return nullptr;
+	}
+	return &line.expansion.value().target.value();
+}
 // An instruction's or data line's operands; none for the other kinds.
 [[nodiscard]] inline std::vector<Operand>* operandsOf(Statement& line) {
 	if (Instruction* instruction = instructionOf(line)) {
@@ -217,16 +258,25 @@ struct Statement {
 // openSection/openOrgSection reuse the current section in place while it's
 // still empty, and getBom() filters any that remain.
 // The conventional names whose sections hold no file bytes (ELF
-// SHT_NOBITS): ".bss" and ".bss.<anything>".
+// SHT_NOBITS): ".bss" and ".bss.<anything>", and thread-local storage's
+// ".tbss" and ".tbss.<anything>" (plan 0.2:E3.A11).
 inline bool isBssSectionName(const std::string& name) {
-	return name == ".bss" || name.starts_with(".bss.");
+	return name == ".bss" || name.starts_with(".bss.") || name == ".tbss" || name.starts_with(".tbss.");
+}
+
+// Thread-local storage by name (ELF SHF_TLS), as GNU as and llvm-mc take
+// it: .tbss* and .tdata*.
+inline bool isTlsSectionName(const std::string& name) {
+	auto const named = [&name](const std::string& prefix) { return name == prefix || name.starts_with(prefix + "."); };
+	return named(".tbss") || named(".tdata");
 }
 
 // Whether a section holds code (ELF SHF_EXECINSTR): every name but the
-// conventional data ones -- .data*, .rodata*, .bss* -- so ORG_n sections too.
+// conventional data ones -- .data*, .rodata*, .bss*, .tdata*, .tbss* --
+// so ORG_n sections too.
 inline bool isCodeSectionName(const std::string& name) {
 	auto const named = [&name](const std::string& prefix) { return name == prefix || name.starts_with(prefix + "."); };
-	return !isBssSectionName(name) && !named(".data") && !named(".rodata");
+	return !isBssSectionName(name) && !named(".data") && !named(".rodata") && !isTlsSectionName(name);
 }
 
 struct Section {
@@ -243,6 +293,12 @@ struct Section {
 	// The largest .ALIGN used in this section (ELF sh_addralign).
 	int64_t alignment = 1;
 	std::vector<Statement> lines;
+	// GAS's .section flags, type and entry size (plan 0.2:E2.T1); none when
+	// only named, so its type and flags follow the name. A section given
+	// them is kept even if empty (.note.GNU-stack).
+	std::optional<std::string> flags;
+	std::string type;
+	int64_t entsize{};
 };
 
 // The section's relocations a linker can apply (byte-aligned ones), with
@@ -277,6 +333,25 @@ struct ListingNote {
 // creates it with the Machine moved in (the Bom owns it); Assembler reads
 // the Machine from it while assembling and fills in the rest
 // (Assembler::getBom).
+// One function's unwind information (plan 0.2:E4.T3), from its .cfi_*
+// lines: its extent in `section` (byte offsets from the section's
+// start) and each rule at its offset, in source order. `reg` is a DWARF
+// register number.
+struct FrameRule {
+	enum class Op : std::uint8_t { defCfa, defCfaOffset, defCfaRegister, offset, restore, rememberState, restoreState };
+	Op op = Op::defCfaOffset;
+	size_t offset{};
+	int reg{};
+	int64_t value{};
+	size_t line{}; // its source line, for a rule the frame can't encode
+};
+struct Frame {
+	size_t section{};
+	size_t start{};
+	size_t end{};
+	std::vector<FrameRule> rules;
+};
+
 struct Bom {
 	Machine machine;
 	// Not populated yet -- Assembler has no way to learn its own source
@@ -291,4 +366,15 @@ struct Bom {
 	// listing prints beside it (ListingWriter).
 	std::vector<std::string> sourceLines;
 	std::vector<ListingNote> listingNotes;
+	// GAS's .file (an ELF FILE symbol) and .ident (each a line of .comment).
+	std::string fileName;
+	std::vector<std::string> idents;
+	// The .cfi_* frames, and where .cfi_sections puts them: .eh_frame, as
+	// GNU as and llvm-mc do by default, and/or .debug_frame.
+	std::vector<Frame> frames;
+	bool ehFrame = true;
+	bool debugFrame = false;
+	// .attribute's build attributes, by tag (plan 0.2:E2.T2): a number or a
+	// string. The machine file's elf.attributes names the section.
+	std::map<int, std::variant<uint64_t, std::string>> attributes;
 };

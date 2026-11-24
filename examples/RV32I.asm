@@ -10,13 +10,13 @@
 ; tests/link/main.c and runs it under qemu-riscv32.
 
 .SECTION .rodata.str1.4
-.ALIGN 4                         ; ptasm: ".align 2" is a power of two
+.ALIGN 2
 LC0: .ASCIZ "Goodbye!"           ; ptasm: .LC0 renamed, .string is .ASCIZ
 
 .TEXT
 .EXTERN puts
 .EXTERN write
-.ALIGN 4                         ; ptasm: ".align 2"
+.ALIGN 2
 goodbye:
     ADDI R2, R2, -16
     SW R1, [R2 + 12]             ; ptasm: "12(sp)"
@@ -28,11 +28,11 @@ goodbye:
     JR R1
 
 .SECTION .rodata.str1.4
-.ALIGN 4                         ; ptasm: ".align 2"
+.ALIGN 2
 LC1: .ASCIZ "Hello, World!\n"    ; ptasm: .LC1 renamed
 
 .TEXT
-.ALIGN 4                         ; ptasm: ".align 2"
+.ALIGN 2
 .GLOBAL ptasm_program
 ptasm_program:
     ADDI R2, R2, -16
@@ -66,19 +66,19 @@ L6:                              ; ptasm: .L6 renamed
 .GLOBAL ptasm_numbers
 .GLOBAL ptasm_words
 .SECTION .rodata.str1.4
-.ALIGN 4                         ; ptasm: ".align 2"
+.ALIGN 2
 LC2: .ASCIZ "From"               ; ptasm: .LC2 renamed
-.ALIGN 4                         ; ptasm: ".align 2"
+.ALIGN 2
 LC3: .ASCIZ "a table."           ; ptasm: .LC3 renamed
 
 .DATA
-.ALIGN 4                         ; ptasm: ".align 2"
+.ALIGN 2
 ptasm_words: .LONG LC2, LC3, LC0 + 4    ; ptasm: three .word directives
 
 .BSS                             ; ptasm: ".section .sbss" (ptasm types a section by its name)
-.ALIGN 4                         ; ptasm: ".align 2"
+.ALIGN 2
 ptasm_calls: .SPACE 4            ; ptasm: ".zero 4"
 
 .SECTION .rodata                 ; ptasm: ".section .srodata"
-.ALIGN 4                         ; ptasm: ".align 2"
-ptasm_numbers: .WORD 0x1234, 7   ; ptasm: two .half directives, "4660" and "7"
+.ALIGN 2
+ptasm_numbers: .HALF 0x1234, 7   ; ptasm: two .half directives, "4660" and "7"

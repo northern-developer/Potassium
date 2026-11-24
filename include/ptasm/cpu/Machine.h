@@ -45,6 +45,26 @@ struct Elf {
 	// Relocation type by field kind and width: "addr32", "addr32:signed",
 	// "pcrel32", "pcrel32:call"/"pcrel32:jump" (by the field's target).
 	std::map<std::string, int> relocations;
+	// GNU as's build attributes (.attribute, plan 0.2:E2.T2): the section
+	// (RISC-V's ".riscv.attributes", type SHT_RISCV_ATTRIBUTES), its
+	// vendor name, and each tag by the name .attribute writes.
+	struct Attributes {
+		std::string section;
+		int type{};
+		std::string vendor;
+		std::map<std::string, int> tags;
+	};
+	std::optional<Attributes> attributes;
+	// GNU as port behaviors (plan 0.2:E2.T2): each section's size padded
+	// to its alignment (OR1K's), and an empty .text, .data and .bss
+	// written when the source has none (GNU as's; llvm-mc writes neither).
+	bool padSections = false;
+	bool defaultSections = false;
+	// A local symbol where each code section's instructions start (RISC-V's
+	// GNU as's $x), and the .attribute whose string it appends ("arch":
+	// $xrv32i2p1); empty for none.
+	std::string mappingCode;
+	std::string mappingSuffixAttribute;
 };
 
 // How writing a part of a register treats the rest of it.
@@ -65,6 +85,13 @@ struct Register {
 	Writes writes = Writes::none;
 	std::string alias;         // another name for this register; its other values are copied from it
 	std::map<std::string, int> flags; // a flags register's flags, each by its bit (plan 0.2:E5.T1)
+	// An optional field an instruction keeps whenever this register is an
+	// operand (plan 0.2:E1.T2): x86's %sil needs REX even with no bit set.
+	std::string required; // cpu.json "requires"
+	// Its DWARF register number, as LLVM numbers it (plan 0.2:E4.T3): as
+	// written, else its number when it is a whole general register; none
+	// for a part of one (x86's eax) or one in a space, unless written.
+	std::optional<int> dwarf;
 };
 
 // A helper the semantics call (plan 0.2:E5.T1): an operation the
@@ -77,8 +104,31 @@ struct Helper {
 	bool sideEffects = false;
 };
 
+// What each source syntax says about operand widths (plan 0.2:E1.T2):
+// "syntaxes" in the machine file. AT&T's mnemonic suffixes and its names
+// for instructions Intel names otherwise; Intel's `dword ptr` words.
+struct SyntaxTables {
+	struct Alias {
+		std::string as;   // the instruction's name in the machine file
+		int memory = 0;   // a memory operand's width, when the name gives one (movsbl: 8)
+	};
+	std::map<std::string, int> attSuffixes; // "l" -> 32
+	std::map<std::string, Alias> attAliases; // "movslq" -> MOVSXD, memory 32 (keys lower case)
+	std::map<std::string, int> intelWidths;  // "dword" -> 32 (keys lower case)
+	// GNU as's directives whose meaning is the target's (plan 0.2:E2.T2):
+	// .word's width (RISC-V's and OR1K's 32 bits), and whether .align
+	// counts bytes or, as on RISC-V, takes a power of two.
+	static constexpr int kDefaultGasWord = 16;
+	int gasWord = kDefaultGasWord;
+	bool gasAlignPower = false;
+};
+
 struct Machine {
 	std::string cpuName = "(unnamed)";
+	SyntaxTables syntaxes;
+	// "nops": a NOP of each length, from 1 byte up (plan 0.2:E2.A3);
+	// alignment padding in code takes the longest that fits, repeatedly.
+	std::vector<std::vector<std::uint8_t>> nops;
 	Description description;
 	std::optional<Elf> elf;
 	std::vector<Register> registers; // in name order; empty when the file has no list

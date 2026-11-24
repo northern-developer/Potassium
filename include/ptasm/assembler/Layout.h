@@ -1,6 +1,9 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -50,15 +53,36 @@ public:
 
 	[[nodiscard]] size_t currentIndex() const { return currentSection; }
 	[[nodiscard]] const Section& current() const { return sectionList[currentSection]; }
+	[[nodiscard]] Section& current() { return sectionList[currentSection]; }
 	// Adds `line` (its address already set) to the current section and moves
 	// the address past its size.
 	void place(Statement line);
 	// A label at the current address. Like a line with no bytes, it keeps
 	// its section (and sets the section's address if it comes first).
-	void noteLabel(size_t line);
+	void noteLabel(size_t line, const std::string& name = {});
+	// The next line placed is alignment padding by this rule, recomputed
+	// when relaxation moves it (plan 0.2:E3.T2).
+	struct PaddingRule {
+		int64_t alignment{};
+		std::optional<int64_t> most;   // pad only if it takes at most this
+		std::optional<uint8_t> fill;   // the padding byte; none: zeros, or NOPs in code
+		bool nops = false;             // in code, with the machine file's NOPs
+		size_t line{};
+		// A .SPACE whose size isn't known in pass 1 (plan 0.2:E2.A2): its
+		// size, evaluated at each reflow; `alignment` is unused then.
+		std::optional<std::vector<Term>> space;
+	};
+	void notePadding(const PaddingRule& rule);
+	// Every line's address again from its section's start, its labels
+	// (and their symbols) with it, and each padding by `repad` -- after
+	// lines grew (plan 0.2:E3.T2).
+	void reflow(SymbolTable& symbols, const std::function<void(const PaddingRule&, Statement&)>& repad);
 	// The section holds a line or a label; an unoccupied one is reused by the
 	// next .ORG or section, and dropped from the Bom.
-	[[nodiscard]] bool occupied(size_t block) const { return !sectionList[block].lines.empty() || states[block].labelled; }
+	// A section given GAS's flags is kept even when empty (.note.GNU-stack).
+	[[nodiscard]] bool occupied(size_t block) const {
+		return !sectionList[block].lines.empty() || states[block].labelled || sectionList[block].flags.has_value();
+	}
 
 	// Places each named section after the absolute (.ORG) content, in
 	// order of first appearance, each start aligned to its own alignment,
@@ -84,8 +108,10 @@ private:
 			size_t line{};
 			int64_t address{};
 			size_t before{};
+			std::string name; // for reflow
 		};
 		std::vector<Label> labels;
+		std::map<size_t, PaddingRule> paddings; // by the padding line's index
 	};
 	// A source line's bytes: [address, address + size).
 	struct Placed {

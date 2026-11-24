@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,27 @@ bool SymbolTable::addConstant(const std::string& name, int64_t value) {
         spellingByKey[folded] = name;
     }
     return inserted;
+}
+
+// A common symbol is a name only a linker gives an address, as an
+// .EXTERN name is.
+void SymbolTable::addCommon(const std::string& name, Common common) {
+    std::string const folded = key(name);
+    commonByKey[folded] = common;
+    externNames.insert(folded);
+    spellingByKey.try_emplace(folded, name);
+}
+
+void SymbolTable::markImplicitExtern(const std::string& name) {
+    std::string const folded = key(name);
+    implicitNames.insert(folded);
+    externNames.insert(folded);
+    spellingByKey.try_emplace(folded, name);
+}
+
+bool SymbolTable::isKnown(const std::string& name) const {
+    std::string const folded = key(name);
+    return valueByKey.contains(folded) || redefinableByKey.contains(folded) || externNames.contains(folded);
 }
 
 bool SymbolTable::addRedefinable(const std::string& name, int64_t value, size_t line) {
@@ -93,7 +115,12 @@ int64_t SymbolTable::resolve(const std::string& name, size_t line, std::vector<s
             return std::prev(later)->second;
         }
     }
-    if (!isExtern(name)) {
+    // A numbered label's ".L3@2" (AsmParser), named only by a "3f" that
+    // has no "3:" after it; a "3b" with none before is reported as parsed.
+    static const std::regex kNumbered(R"(\.L([0-9]+)@[0-9]+)");
+    if (std::smatch numbered; std::regex_match(name, numbered, kNumbered)) {
+        diagnostics.error(line, "'" + numbered[1].str() + "f': no label " + numbered[1].str() + " after it");
+    } else if (!isExtern(name)) {
         diagnostics.error(line, "undefined symbol '" + name + "'");
     } else if (externs != nullptr) {
         externs->push_back(name);
@@ -111,6 +138,12 @@ int64_t SymbolTable::evaluate(const std::vector<Term>& terms, size_t line, std::
         sum += term.negated ? -termValue : termValue;
     }
     return sum;
+}
+
+void SymbolTable::dropFormulas() {
+    std::erase_if(valueByKey, [](const auto& entry) { return isFormulaName(entry.first); });
+    std::erase_if(spellingByKey, [](const auto& entry) { return isFormulaName(entry.first); });
+    std::erase_if(deferredNames, [](const std::string& name) { return isFormulaName(name); });
 }
 
 void SymbolTable::shiftSection(size_t block, int64_t offset) { // NOLINT(bugprone-easily-swappable-parameters) -- section, then by how much

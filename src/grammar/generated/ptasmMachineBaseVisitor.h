@@ -51,6 +51,10 @@ public:
     return visitChildren(ctx);
   }
 
+  virtual std::any visitValueName(ptasmMachineParser::ValueNameContext *ctx) override {
+    return visitChildren(ctx);
+  }
+
   virtual std::any visitAddressPart(ptasmMachineParser::AddressPartContext *ctx) override {
     return visitChildren(ctx);
   }

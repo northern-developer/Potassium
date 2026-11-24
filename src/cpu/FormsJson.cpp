@@ -4,6 +4,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "ptasm/cpu/Form.h"
 #include "ptasm/cpu/InstructionSet.h"
 #include "ptasm/cpu/Machine.h"
 
@@ -133,6 +134,23 @@ Json registerJson(const Register& entry) {
     return json;
 }
 
+// One alternative's steps: each one's mnemonic and, per form of the
+// pseudo-instruction, its real form and what fills its fields.
+Json stepsJson(const ptasm::InstructionSet& isa, const ptasm::Pseudo::Alternative& alternative) {
+    Json steps = Json::array();
+    for (const ptasm::Pseudo::Step& step : alternative.steps) {
+        Json byForm = Json::object();
+        for (const auto& [form, real] : step.forms) {
+            const ptasm::Encoding* encoding = isa.find(step.mnemonic, real);
+            byForm[ptasm::formText(form)] = {
+                {"form", ptasm::formText(real)},
+                {"fields", encoding != nullptr ? Json(ptasm::stepBindings(step, *encoding)) : Json::object()}};
+        }
+        steps.push_back({{"mnemonic", step.mnemonic}, {"forms", byForm}});
+    }
+    return steps;
+}
+
 } // namespace
 
 nlohmann::json formsJson(const LoadedCpu& loaded) {
@@ -164,12 +182,14 @@ nlohmann::json formsJson(const LoadedCpu& loaded) {
     for (const auto& [mnemonic, pseudo] : isa.pseudos()) {
         Json alternatives = Json::array();
         for (const ptasm::Pseudo::Alternative& alternative : pseudo.alternatives) {
-            Json entry = {{"do", alternative.lines}};
+            Json entry = {{"do", alternative.lines}, {"steps", stepsJson(isa, alternative)}};
             if (!alternative.test.empty()) {
                 std::string const& name = pseudo.names[alternative.operand];
-                entry["when"] = alternative.test + "(" +
-                                (alternative.part.empty() ? name : alternative.part + "(" + name + ")") + ", " +
-                                std::to_string(alternative.bits) + ")";
+                entry["when"] = alternative.test == "constant"
+                                    ? "constant(" + name + ")"
+                                    : alternative.test + "(" +
+                                          (alternative.part.empty() ? name : alternative.part + "(" + name + ")") +
+                                          ", " + std::to_string(alternative.bits) + ")";
             }
             alternatives.push_back(entry);
         }

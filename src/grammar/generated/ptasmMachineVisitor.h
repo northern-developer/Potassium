@@ -37,6 +37,8 @@ public:
 
     virtual std::any visitAlternatives(ptasmMachineParser::AlternativesContext *context) = 0;
 
+    virtual std::any visitValueName(ptasmMachineParser::ValueNameContext *context) = 0;
+
     virtual std::any visitAddressPart(ptasmMachineParser::AddressPartContext *context) = 0;
 
     virtual std::any visitStatement(ptasmMachineParser::StatementContext *context) = 0;

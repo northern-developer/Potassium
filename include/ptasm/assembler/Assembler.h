@@ -1,17 +1,21 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "ptasm/assembler/Bom.h"
+#include "ptasm/cpu/Abi.h"
 #include "ptasm/cpu/Cpu.h"
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/assembler/Encoder.h"
 #include "ptasm/assembler/Layout.h"
 #include "ptasm/assembler/OperandClassifier.h"
+#include "ptasm/assembler/SourceMap.h"
 #include "ptasm/assembler/SourceStatement.h"
 #include "ptasm/assembler/SymbolTable.h"
 #include "ptasm/assembler/Syntax.h"
@@ -47,6 +51,14 @@ public:
 	// --defsym NAME=value: a constant, as .EQU makes, before assemble().
 	// False if the name is already defined (an earlier --defsym).
 	bool defineSymbol(const std::string& name, int64_t value);
+	// .include (plan 0.2:E2.A7): the source's name, the --include-dir
+	// directories, and where to record each line's file and line (shared
+	// with the Diagnostics and, for -g, the writer). Before assemble().
+	void setIncludes(std::string name, std::vector<std::string> directories, std::shared_ptr<SourceMap> map) {
+		sourceName = std::move(name);
+		includeDirectories = std::move(directories);
+		sourceMap = std::move(map);
+	}
 
 	// Parses `sourceText`, runs its statements, then the passes; every
 	// problem is reported through the Diagnostics. Once per Assembler.
@@ -67,6 +79,10 @@ private:
 	std::set<std::string> commandLineNames; // --defsym's, by SymbolTable::key
 	Syntax syntax;
 	bool verbose = false;
+	std::string sourceName;
+	std::vector<std::string> includeDirectories;
+	std::shared_ptr<SourceMap> sourceMap;
+	size_t expansionLabels = 0; // labels placed for "becomes" steps (plan 0.2:E3.T1)
 	const Cpu* cpu;
 	Bom* bom; // owned by the caller; holds the Machine, filled by getBom
 	Encoder encoder;
@@ -91,16 +107,12 @@ private:
 	// constants defined so far.
 	[[nodiscard]] std::optional<int64_t> knownValue(const Operand& operand) const;
 	// The bits a "when"'s address part keeps of `value` (fitsu(%lo(v), 0)).
-	[[nodiscard]] std::optional<int64_t> partValue(const ptasm::Pseudo& pseudo,
-	                                               const ptasm::Pseudo::Alternative& tested, int64_t value,
-	                                               const std::vector<const Operand*>& byPosition) const;
-	[[nodiscard]] std::optional<Statement> partUse(const ptasm::Pseudo& pseudo,
-	                                               const ptasm::Pseudo::Alternative& tested,
-	                                               const std::vector<const Operand*>& byPosition) const;
+	[[nodiscard]] std::optional<int64_t> partValue(const ptasm::Pseudo::Alternative& tested,
+	                                               const ptasm::Form& form, int64_t value) const;
 	// The first alternative whose "when" holds on what pass 1 knows, or
 	// the last, general one.
 	[[nodiscard]] const ptasm::Pseudo::Alternative* chooseAlternative(
-	    const ptasm::Pseudo& pseudo, const std::vector<const Operand*>& byPosition) const;
+	    const ptasm::Pseudo& pseudo, const ptasm::Form& form, const std::vector<const Operand*>& byPosition) const;
 	void run(const directive::Label& label);
 	void run(const directive::Org& org);
 	void run(const directive::Equ& equ);
@@ -110,6 +122,67 @@ private:
 	void run(const directive::Section& section);
 	void run(const directive::Align& align);
 	void run(const directive::Space& space);
+	void run(const directive::SymbolType& type);
+	void run(const directive::SymbolSize& size);
+	void run(const directive::Local& local);
+	void run(const directive::Common& common);
+	void run(const directive::File& file);
+	void run(const directive::Ident& ident);
+	void run(const directive::Cfi& cfi);
+	void run(const directive::Attribute& attribute);
+	// .size's, evaluated once the layout is known.
+	std::vector<directive::SymbolSize> pendingSizes;
+	void markUndefinedExternal();
+	bool resolveWidths(Statement& line);
+	bool registersAgree(const Statement& line);
+	[[nodiscard]] static bool onlyZeros(const Statement& line);
+	[[nodiscard]] std::vector<std::uint8_t> nopPadding(size_t size) const;
+	void padTo(int64_t alignment, const directive::Align& align);
+	void padFor(const Layout::PaddingRule& rule, int64_t address, Statement& padding) const;
+	void relax();
+	bool regrow(Statement& line, size_t block, bool first);
+	// Deferred values (plan 0.2:E2.A2).
+	[[nodiscard]] bool namesLater(const std::vector<Term>& terms) const;
+	[[nodiscard]] bool followsLayout(const std::vector<Term>& terms) const;
+	void resolveLater();
+	void reevaluateLayoutEqus();
+	// Formulas (plan 0.2:E2.A1): an .EQU's names, as terms, and its value.
+	[[nodiscard]] static std::vector<Term> namesOf(const directive::Equ& equ);
+	[[nodiscard]] int64_t valueOf(const directive::Equ& equ, bool report) const;
+	struct FormulaValue {
+		int64_t value{};
+		std::map<size_t, int> labels; // per section, labels added less those subtracted
+		bool failed = false;
+	};
+	[[nodiscard]] FormulaValue formulaValue(const Formula& formula, size_t line, bool report) const;
+	[[nodiscard]] FormulaValue applyOperator(const std::string& operation, FormulaValue left,
+	                                         const FormulaValue& right, size_t line, bool report) const;
+	std::vector<directive::Equ> laterEqus;  // naming something not yet known
+	std::vector<directive::Equ> layoutEqus; // following the layout (a label difference)
+	std::set<std::string> layoutNames;      // their keys
+	bool laterSpace = false;                // a .SPACE sized by the re-layout
+	// .cfi_* frames (plan 0.2:E4.T3): each rule at the index of the line it
+	// comes before, in its section; turned into offsets by getBom.
+	struct PlacedRule {
+		size_t index{};
+		FrameRule rule;
+	};
+	struct PlacedFrame {
+		size_t block{};
+		size_t start{};
+		size_t end{};
+		size_t line{};
+		std::vector<PlacedRule> rules;
+		bool failed = false; // its .cfi_startproc was an error: its lines are taken, and it is dropped
+	};
+	std::optional<PlacedFrame> openFrame;
+	std::vector<PlacedFrame> placedFrames;
+	std::optional<ptasm::UnwindRules> unwind;
+	bool unwindReported = false; // the machine file can't give a CIE: said once
+	bool startFrame(const directive::Cfi& cfi);
+	[[nodiscard]] std::optional<FrameRule> frameRule(const directive::Cfi& cfi);
+	[[nodiscard]] size_t offsetIn(size_t block, size_t index) const;
+	void placeFrames(const std::vector<size_t>& newIndex);
 	static void run(const directive::Trace& trace);
 
 	// The passes, once every statement has run.

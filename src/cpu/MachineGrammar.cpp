@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -65,14 +67,17 @@ PatternWord wordOf(ptasmMachineParser::PatternWordContext* context) {
     PatternWord word;
     ptasmMachineParser::AlternativesContext* alternatives = context->alternatives();
     if (ptasmMachineParser::AddressPartContext* part = context->addressPart()) {
-        word.part = (part->getStart()->getText() == "%" ? "%" : "") + part->NAME()->getText();
+        std::string const sigil = part->getStart()->getText();
+        word.part = (sigil == "%" || sigil == "@" ? sigil : "") + part->NAME()->getText();
         alternatives = part->alternatives();
     }
-    for (antlr4::tree::TerminalNode* name : alternatives->NAME()) {
+    for (ptasmMachineParser::ValueNameContext* name : alternatives->valueName()) {
         word.names.push_back(name->getText());
     }
     return word;
 }
+
+std::optional<int64_t> numberOf(const std::string& text);
 
 PatternOperand operandOf(ptasmMachineParser::PatternOperandContext* context) {
     PatternOperand operand;
@@ -91,6 +96,9 @@ PatternOperand operandOf(ptasmMachineParser::PatternOperandContext* context) {
     }
     if (mode->patternAddress() == nullptr) {
         return operand;
+    }
+    if (mode->NUMBER() != nullptr) {
+        operand.width = static_cast<int>(numberOf(mode->NUMBER()->getText()).value_or(0));
     }
     bool scaled = false;
     for (antlr4::tree::ParseTree* child : mode->patternAddress()->children) {
@@ -195,9 +203,146 @@ std::string wordText(const PatternWord& word) {
     return word.part.empty() ? text : word.part + "(" + text + ")";
 }
 
+// An asmValue with no address part: a number or a name.
+std::optional<ExpansionValue> plainValueOf(ptasmMachineParser::AsmValueContext* context, std::string& error) {
+    ExpansionValue value;
+    if (context->asmValue() != nullptr) {
+        error = "at column " + std::to_string(columnOf(context)) + ": an address part inside another";
+        return std::nullopt;
+    }
+    if (context->NUMBER() != nullptr) {
+        std::optional<int64_t> const number = numberOf(context->NUMBER()->getText());
+        if (!number) {
+            error = "at column " + std::to_string(columnOf(context)) + ": '" + context->NUMBER()->getText() +
+                    "' is too large";
+            return std::nullopt;
+        }
+        bool const minus = context->getStart()->getText() == "-";
+        value.number = minus ? -*number : *number;
+        return value;
+    }
+    if (context->LABEL_REF() != nullptr) {
+        value.labelRef = context->LABEL_REF()->getText();
+        return value;
+    }
+    value.name = context->NAME()->getText();
+    return value;
+}
+
+// An asmValue: a number, a name, or either inside one address part.
+std::optional<ExpansionValue> expansionValueOf(ptasmMachineParser::AsmValueContext* context, std::string& error) {
+    ptasmMachineParser::AsmValueContext* inner = context->asmValue();
+    if (inner == nullptr) {
+        return plainValueOf(context, error);
+    }
+    std::optional<ExpansionValue> value = plainValueOf(inner, error);
+    if (!value) {
+        return std::nullopt;
+    }
+    std::string part = context->NAME()->getText();
+    for (char& letter : part) {
+        letter = static_cast<char>(std::tolower(static_cast<unsigned char>(letter)));
+    }
+    value->part = (context->getStart()->getText() == "%" ? "%" : "") + part;
+    return value;
+}
+
+std::optional<ExpansionOperand> expansionOperandOf(ptasmMachineParser::AsmOperandContext* context,
+                                                   std::string& error) {
+    ExpansionOperand operand;
+    if (context->asmValue() != nullptr) {
+        std::optional<ExpansionValue> value = expansionValueOf(context->asmValue(), error);
+        if (!value) {
+            return std::nullopt;
+        }
+        operand.values.push_back(std::move(*value));
+        return operand;
+    }
+    for (antlr4::tree::ParseTree* child : context->children) {
+        if (child != nullptr && child->getText() == "[") {
+            ++operand.depth;
+        }
+    }
+    bool negated = false;
+    bool scale = false;
+    for (antlr4::tree::ParseTree* child : context->asmAddress()->children) {
+        auto* const value = dynamic_cast<ptasmMachineParser::AsmValueContext*>(child);
+        if (value == nullptr) {
+            std::string const text = child == nullptr ? std::string() : child->getText();
+            negated = text == "-";
+            scale = text == "*";
+            continue;
+        }
+        std::optional<ExpansionValue> read = expansionValueOf(value, error);
+        if (!read) {
+            return std::nullopt;
+        }
+        read->negated = negated;
+        read->scale = scale;
+        operand.values.push_back(std::move(*read));
+        negated = false;
+        scale = false;
+    }
+    return operand;
+}
+
 } // namespace
 
+namespace {
+std::optional<PatternSyntax> parsePatternOnce(std::string_view text, std::string& error);
+} // namespace
+
+std::optional<std::vector<ExpansionLine>> parseExpansion(std::string_view text, std::string& error) {
+    Parse parse(text);
+    ptasmMachineParser::ExpansionContext* tree = parse.rules().expansion();
+    if (!parse.error().empty()) {
+        error = parse.error();
+        return std::nullopt;
+    }
+    std::vector<ExpansionLine> lines;
+    for (ptasmMachineParser::AsmInstructionContext* instruction : tree->asmInstruction()) {
+        ExpansionLine line;
+        if (instruction->NUMBER() != nullptr) {
+            line.label = instruction->NUMBER()->getText();
+        }
+        line.mnemonic = instruction->mnemonic()->getText();
+        for (ptasmMachineParser::AsmOperandContext* operand : instruction->asmOperand()) {
+            std::optional<ExpansionOperand> read = expansionOperandOf(operand, error);
+            if (!read) {
+                return std::nullopt;
+            }
+            line.operands.push_back(std::move(*read));
+        }
+        antlr4::misc::Interval const span(instruction->getStart()->getStartIndex(),
+                                          instruction->getStop()->getStopIndex());
+        line.text = instruction->getStart()->getInputStream()->getText(span);
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
+
 std::optional<PatternSyntax> parsePattern(std::string_view text, std::string& error) {
+    // A machine file repeats its patterns across forms (AMD64.json's
+    // thousands share a few hundred), and a parse depends on the text alone.
+    struct Parsed {
+        std::optional<PatternSyntax> pattern;
+        std::string error;
+    };
+    thread_local std::map<std::string, Parsed, std::less<>> cache;
+    if (auto const found = cache.find(text); found != cache.end()) {
+        error = found->second.error;
+        return found->second.pattern;
+    }
+    std::string fresh;
+    std::optional<PatternSyntax> pattern = parsePatternOnce(text, fresh);
+    cache.emplace(std::string(text), Parsed{.pattern = pattern, .error = fresh});
+    error = fresh;
+    return pattern;
+}
+
+namespace {
+
+std::optional<PatternSyntax> parsePatternOnce(std::string_view text, std::string& error) {
     Parse parse(text);
     ptasmMachineParser::OperandPatternContext* tree = parse.rules().operandPattern();
     if (!parse.error().empty()) {
@@ -210,6 +355,8 @@ std::optional<PatternSyntax> parsePattern(std::string_view text, std::string& er
     }
     return pattern;
 }
+
+} // namespace
 
 std::string patternText(const PatternSyntax& pattern) {
     std::string text;
@@ -228,6 +375,9 @@ std::string patternText(const PatternSyntax& pattern) {
             text += wordText(operand.words[index]);
         }
         text += std::string(static_cast<size_t>(operand.depth), ']');
+        if (operand.width != 0) {
+            text += ":" + std::to_string(operand.width);
+        }
     }
     return text;
 }

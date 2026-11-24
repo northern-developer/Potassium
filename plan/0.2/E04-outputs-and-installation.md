@@ -15,7 +15,7 @@ Make ptasm installable and its outputs richer.
 
 ### A2: Wider listing rows for data and strings
 
-**Status:** Completed (0.1.3), 2026-11-17: long data wraps in rows of 16 bytes as four-byte words (`005C  64 6F 6E 65  0A`); the most words, a power of two, that fit 80 columns beside the address
+**Status:** Assigned -- polish, after 0.2.4
 
 Show data as sets of words, up to what fits an 80-column page.
 
@@ -50,14 +50,22 @@ Messages as JSON or SARIF, for IDEs and CI annotations, beside today's GCC-style
 
 ### A8: A man page
 
-**Status:** Assigned (2026-11-12) -- at the end of 0.2, once the
-command line settles (2026-11-17).
+**Status:** Completed (0.2.3), 2026-11-22 -- at the end of 0.2, once the
+command line settled.
 
 `ptasm.1`, generated from `docs/SPEC.md`'s option table and installed with the binary.
 
+**Done:** `scripts/gen-man.py` writes `docs/ptasm.1` from SPEC §1 --
+the synopsis, each option row (its default after its meaning) and the
+paragraph after the table as EXIT STATUS -- with NAME, DESCRIPTION,
+ENVIRONMENT, FILES and SEE ALSO of its own. It names no version, so a
+release doesn't make it stale. Installed to `share/man/man1`. Tests:
+`man-page-generated` (`--check`: the page follows the SPEC) and
+`man-page-lint` (`groff -man -ww -z`, no warning).
+
 ### A9: Unwind information (`.cfi_*` directives)
 
-**Status:** Assigned (2026-11-16)
+**Status:** Dropped (2026-11-20) -- promoted to E4.T3.
 
 `.cfi_startproc`, `.cfi_def_cfa`, `.cfi_offset` and the rest, written
 as `.debug_frame` (or `.eh_frame`), so a debugger can backtrace
@@ -76,9 +84,27 @@ mistake with A2 and removed before the 0.1.3 release. GNU tools read `-` as stdo
 
 ### A11: ELF header flags
 
-**Status:** Assigned (from the survey of existing CPUs, 2026-11-17)
+**Status:** Assigned -- for 0.2.4; from the survey of existing CPUs, 2026-11-17
 
 `e_flags` from the machine file, by name and value
 (`"flags": { "EF_OR1K_NODELAY": 1 }`), set when the model they
 describe applies (OR1K without delay slots). Today `e_flags` is always
 0.
+
+### A12: `SHF_INFO_LINK` on relocation sections
+
+**Status:** Completed (0.2.3), 2026-11-22 -- found during E4.T3
+
+**Done:** set on every `.rela.*`/`.rel.*` section (checked: GNU as and
+llvm-mc set it for i386's REL too). `compare_elf.py` now compares each
+relocation section's type, flags and entry size; every compiler and GCC
+comparison passes with it. `AMD64.elf.expected` regenerated: its two
+`.rela` headers' flags are the only change. SPEC §8.4.
+
+GNU as and llvm-mc both set `SHF_INFO_LINK` (readelf's `I`) on each
+`.rela.*`/`.rel.*` section, whose `sh_info` names the section it
+relocates; ptasm sets no flag there. Linkers don't need it, but where
+the two assemblers agree ptasm follows them (the user's rule): set it,
+document it in SPEC §8.4, and have `tests/compiler/compare_elf.py`
+compare section flags, so a difference like this is caught.
+

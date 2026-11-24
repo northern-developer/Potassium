@@ -401,6 +401,31 @@ TEST_CASE("Grammar: every language accepts its examples and rejects bad syntax")
     CHECK_FALSE(ptasm::checkMachineString(MachineLanguage::expansion, "ADDI rd,", error));
 }
 
+TEST_CASE("An expansion parses into its instructions, operands and values") {
+    std::string error;
+    std::optional<std::vector<ptasm::ExpansionLine>> const lines =
+        ptasm::parseExpansion("LUI rd, %HI(value); SW rs2, [rs1 - 4]; C.LI rd, -1", error);
+    REQUIRE_MESSAGE(lines.has_value(), error);
+    if (!lines.has_value()) {
+        return;
+    }
+    const std::vector<ptasm::ExpansionLine>& read = *lines;
+    REQUIRE(read.size() == 3);
+    CHECK(read[0].mnemonic == "LUI");
+    CHECK(read[0].text == "LUI rd, %HI(value)");
+    CHECK(read[0].operands[1].values[0].part == "%hi");
+    CHECK(read[0].operands[1].values[0].name == "value");
+    const ptasm::ExpansionOperand& memory = read[1].operands[1];
+    CHECK(memory.depth == 1);
+    REQUIRE(memory.values.size() == 2);
+    CHECK(memory.values[1].number == 4);
+    CHECK(memory.values[1].negated);
+    CHECK(read[2].mnemonic == "C.LI");
+    CHECK(read[2].operands[1].values[0].number == -1);
+    CHECK_FALSE(ptasm::parseExpansion("LUI rd, %hi(%lo(v))", error).has_value());
+    CHECK(error.find("an address part inside another") != std::string::npos);
+}
+
 TEST_CASE("An untidily spelled pattern is a warning, read in the standard spelling; the file is left as it is") {
     Folder const folder;
     nlohmann::json cpu = elf32Cpu();

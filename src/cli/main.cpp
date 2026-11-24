@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "ptasm/assembler/Bom.h"
+#include "ptasm/cpu/Form.h"
 #include "ptasm/writers/ObjectWriter.h"
 #include "ptasm/cli/Cli.h"
 #include "ptasm/assembler/Assembler.h"
@@ -27,6 +28,7 @@
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/cli/Formats.h"
 #include "ptasm/writers/ListingWriter.h"
+#include "ptasm/assembler/SourceMap.h"
 #include "ptasm/assembler/Syntax.h"
 
 namespace {
@@ -98,7 +100,32 @@ std::string shownOperand(const ptasm::Pseudo& pseudo, const ptasm::Pseudo::Alter
     return alternative.part.empty() ? name : alternative.part + "(" + name + ")";
 }
 
-void printPseudo(const std::string& mnemonic, const ptasm::Pseudo& pseudo) {
+// One alternative's steps, per form of the pseudo-instruction: each
+// step's real form and what fills its fields.
+void printSteps(const ptasm::InstructionSet& isa, const ptasm::Pseudo& pseudo,
+                const ptasm::Pseudo::Alternative& alternative) {
+    for (const ptasm::Form& form : pseudo.forms) {
+        for (const ptasm::Pseudo::Step& step : alternative.steps) {
+            auto const real = step.forms.find(form);
+            if (real == step.forms.end()) {
+                continue;
+            }
+            std::string fields;
+            if (const ptasm::Encoding* encoding = isa.find(step.mnemonic, real->second)) {
+                for (const auto& [field, source] : ptasm::stepBindings(step, *encoding)) {
+                    fields += fields.empty() ? " " : ", ";
+                    fields += field;
+                    fields += " <- ";
+                    fields += source;
+                }
+            }
+            std::cout << "    " << (form.empty() ? "(no operands)" : ptasm::formText(form)) << ": " << step.mnemonic
+                      << " '" << ptasm::formText(real->second) << "'" << fields << '\n';
+        }
+    }
+}
+
+void printPseudo(const ptasm::InstructionSet& isa, const std::string& mnemonic, const ptasm::Pseudo& pseudo) {
     for (const std::string& form : pseudo.formTexts) {
         std::cout << mnemonic << (form.empty() ? "" : " ") << form << '\n';
     }
@@ -108,11 +135,15 @@ void printPseudo(const std::string& mnemonic, const ptasm::Pseudo& pseudo) {
             instructions += instructions.empty() ? "" : "; ";
             instructions += line;
         }
-        std::string const when = alternative.test.empty()
-                                     ? std::string()
-                                     : " when " + alternative.test + "(" + shownOperand(pseudo, alternative) + ", " +
-                                           std::to_string(alternative.bits) + ")";
+        std::string when;
+        if (alternative.test == "constant") {
+            when = " when constant(" + pseudo.names[alternative.operand] + ")";
+        } else if (!alternative.test.empty()) {
+            when = " when " + alternative.test + "(" + shownOperand(pseudo, alternative) + ", " +
+                   std::to_string(alternative.bits) + ")";
+        }
         std::cout << "  becomes" << when << ": " << instructions << '\n';
+        printSteps(isa, pseudo, alternative);
     }
 }
 
@@ -132,7 +163,7 @@ void printSemantics(const Cpu& cpu) {
         }
     }
     for (const auto& [mnemonic, pseudo] : cpu.isa().pseudos()) {
-        printPseudo(mnemonic, pseudo);
+        printPseudo(cpu.isa(), mnemonic, pseudo);
     }
 }
 
@@ -253,14 +284,14 @@ std::string makeEscaped(const std::string& path) {
 // -MD: the output depends on the source and every machine file read (the
 // -m file and its includes). False only when the rule's file can't be
 // opened.
-bool writeDependencies(const Options& options, const std::vector<std::string>& machineFiles,
+bool writeDependencies(const Options& options, const std::vector<std::string>& files,
                        Diagnostics& diagnostics) {
     if (!options.dependencyPath.has_value()) {
         return true;
     }
     return writeTo(*options.dependencyPath, std::ios::out, "dependency file", diagnostics, [&](std::ostream& stream) {
         stream << makeEscaped(options.outputPath) << ": " << makeEscaped(options.sourcePath);
-        for (const std::string& file : machineFiles) {
+        for (const std::string& file : files) {
             stream << ' ' << makeEscaped(file);
         }
         stream << '\n';
@@ -292,9 +323,11 @@ void printVerboseSummary(const Options& options) {
 
 // Assembles the source into `bom`, all problems reported through
 // `diagnostics`.
-void assemble(std::ifstream& stream, const Cpu& cpu, Bom& bom, const Options& options, Diagnostics& diagnostics) {
+void assemble(std::ifstream& stream, const Cpu& cpu, Bom& bom, const Options& options, Diagnostics& diagnostics,
+              const std::shared_ptr<SourceMap>& sourceMap) {
     std::string const sourceText{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
     Assembler assembler(cpu, bom, diagnostics, options.syntax);
+    assembler.setIncludes(options.sourcePath, options.includeDirs, sourceMap);
     assembler.setVerbose(options.verbose);
     if (options.org.has_value()) {
         assembler.overrideOrigin(options.org.value());
@@ -342,9 +375,11 @@ int run(const Options& options, Diagnostics& diagnostics) {
 
     // A broken cpu.json would only produce a cascade of follow-on errors,
     // so stop here if it has any.
+    auto const sourceMap = std::make_shared<SourceMap>();
     std::unique_ptr<ObjectWriter> const writer = options.format->make(WriterSettings{
         .pad = options.pad, .debug = options.debug, .sourceName = options.sourcePath,
-        .directory = options.debug ? std::filesystem::current_path().string() : std::string()});
+        .directory = options.debug ? std::filesystem::current_path().string() : std::string(),
+        .sourceMap = sourceMap});
     std::optional<LoadedCpu> loaded = loadCpuFile(options.cpuPath, diagnostics);
     if (loaded.has_value()) {
         writer->checkMachine(loaded->machine, diagnostics);
@@ -358,7 +393,7 @@ int run(const Options& options, Diagnostics& diagnostics) {
     }
     // The Bom owns the Machine from here on.
     Bom bom{.machine = std::move(loaded->machine)};
-    assemble(stream, loaded->cpu, bom, options, diagnostics);
+    assemble(stream, loaded->cpu, bom, options, diagnostics, sourceMap);
     writer->check(bom, diagnostics);
     if (diagnostics.errorCount() > 0) {
         diagnostics.printFailureSummary();
@@ -372,7 +407,11 @@ int run(const Options& options, Diagnostics& diagnostics) {
     if (!writeListOutput(options.listPath, bom, diagnostics)) {
         return 1;
     }
-    if (!writeDependencies(options, loaded->files, diagnostics)) {
+    std::vector<std::string> read = loaded->files;
+    if (sourceMap->files.size() > 1) {
+        read.insert(read.end(), std::next(sourceMap->files.begin()), sourceMap->files.end());
+    }
+    if (!writeDependencies(options, read, diagnostics)) {
         return 1;
     }
     diagnostics.flush(); // any warnings, before -v's summary

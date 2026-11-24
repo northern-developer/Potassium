@@ -10,7 +10,7 @@ Encode what today's format can't: relaxed branches, small non-linear encodings, 
 
 ### A1: Branch relaxation
 
-**Status:** Assigned
+**Status:** Dropped (2026-11-20) -- promoted to E3.T2.
 
 Choosing a jump's size from a label distance known only after layout.
 
@@ -28,7 +28,7 @@ Formatted writes wider than a word.
 
 ### A4: Literals wider than 64 bits
 
-**Status:** Assigned
+**Status:** Dropped (2026-11-23) -- moved to the wish list
 
 Recommended against: nothing needs it, and it would redo how every value is stored.
 
@@ -40,13 +40,35 @@ Generic ways to handle what E7 of 0.1 solved for RV32I and OR1K alone: address p
 
 ### A6: A PC CPU's full instruction set
 
-**Status:** Assigned
+**Status:** Assigned -- after 0.2.3
 
 A complete host instruction set, so assembled programs run on the host.
 
+**Where it stands (2026-11-23).** AMD64.json is the census of clang's
+survey output: 30 mnemonics, every ModRM/SIB shape, 8/32/64-bit forms
+(`scripts/gen-amd64.py`); a linked program runs on the host
+(`link-pie-amd64`). Most of the rest is generator data, but the format
+lacks, for ptasm to assemble it (from the survey of existing CPUs'
+i386 notes, checked against AMD64.json):
+- legacy prefixes: `0x66` operand size (no 16-bit forms today), segment
+  overrides chosen by a memory operand's segment (`%fs:`, x86-64 TLS),
+  `lock`, `rep`/`repne` (string instructions);
+- VEX (and EVEX) prefixes for SSE/AVX: register bits stored inverted
+  (`~R`, `~vvvv`), and a 2- or 3-byte form chosen by value;
+- register files beyond the general ones: `xmm`/`ymm`/`zmm`, mask
+  registers, x87's `st(i)` stack, segment, control and debug registers
+  (the last in the system layer, E5.T2);
+- x86-64 TLS's suffix parts (`@tpoff`, `@gottpoff`, `@tlsgd`), data
+  only, as `@plt` is.
+
+The emulators' and LLVM's writers need more (tied and implicit
+operands, PF/AF and undefined flags, floating point in the semantics,
+segments, I/O space, interrupt gates, paging, a byte-wise decoder):
+those come with 0.3 and 0.4 and E1.A6.
+
 ### A7: Must-be-zero and don't-care bits
 
-**Status:** Assigned (from the survey of existing CPUs, 2026-11-17)
+**Status:** Dropped (2026-11-23) -- moved to 0.3:E1.A6, where its writer is.
 
 `unused` bits today encode as 0 and say nothing more. Split them into
 `zeros` (must be zero: a decoder rejects an encoding with them set) and
@@ -77,9 +99,82 @@ own?
 
 ### A10: Paired and marker relocations
 
-**Status:** Assigned (from the survey of existing CPUs, 2026-11-17)
+**Status:** Dropped (2026-11-20) -- promoted to E3.T1.
 
 A relocation that refers to another instruction's (RISC-V's
 `%pcrel_lo(1b)`, pointing at the `AUIPC` labelled `1`), and marker
 relocations that only annotate (`R_RISCV_RELAX`, which lets the linker
 shorten a sequence). E2.T1 needs the first for `CALL`.
+
+### A11: Marker relocations for TLS
+
+**Status:** Completed (0.2.3), 2026-11-23 -- moved from E3.T1, which closed without it
+
+**Done:** GCC's local-exec TLS code (`tests/compiler/tls.c`, -O0 and
+-O2) assembles to GNU as's object, strictly (`gcc-tls-rv32i`), and links
+to its executable. What both GNU as and llvm-mc do, followed:
+`%tprel_hi`/`%tprel_lo` are address parts with their own types (the
+fields' `parts`, 29, 30, 31); a relocation against a symbol in a TLS
+section names the symbol even when local (`buffer`), never the section;
+every label there is `STT_TLS`; `.tbss*`/`.tdata*` are TLS by name and
+`.section`'s `T` flag sets `SHF_TLS`. The marker is a field kind,
+`"marker": true` (an `addr` field with a `relocation` and no bits),
+taken by an explicit `ADD` form, `reg, reg, reg, %tprel_add(local|reloc)`
+-- only `add` takes it, as GNU as allows it; `maxOperands` 4. The other
+TLS models (initial-exec, the dynamic ones) aren't built.
+
+A relocation with no field, written as an extra operand: RISC-V's
+`%tprel_add(sym)` on `add` (`add a5, a5, tp, %tprel_add(x)`), and
+SPARC's TLS markers on its register-register formats. GCC writes them
+only for thread-local (`__thread`) variables, in local-exec TLS code
+(`lui %tprel_hi` / `add %tprel_add` / `addi %tprel_lo`). The marker
+names the symbol so a relaxing linker can find the sequence; with
+`-mno-relax` it is still written. Needs: a part that fills no field
+(the research's `marker` parts, E3.T1's Scope), restricted to the
+instructions that take it (`on: [ADD]`), and a GCC TLS test file
+compared with GNU as. `R_RISCV_RELAX` stays with E12 (E3.T1, decision 3).
+
+### A12: Label differences in data as ADD/SUB pairs
+
+**Status:** Assigned -- for 0.2.4; found during E3.T1, 2026-11-22
+
+A label difference in data (`.word .L4-.L3`, GCC's `-mcmodel=medany`
+jump tables, `.L3` the table's own label): GNU as and llvm-mc both
+write RISC-V's `R_RISCV_ADD32` against `.L4` and `R_RISCV_SUB32`
+against `.L3`, at the same offset. ptasm writes one `R_RISCV_32_PCREL`,
+the jump-table form it uses for AMD64 (`.long .LBB2_1-.LJTI2_0`, E2.T1);
+both link to the same bytes (`gcc-medany-rv32i-*` links them).
+
+The pairs also cover what ptasm can't do today, where both tools agree:
+- `.word t - f` with `f` in another section (an error in ptasm `-f elf`);
+- `.half f - t` (ADD16/SUB16; ptasm: "no type for 'pcrel16'");
+- `.dword f - t` (ADD64/SUB64), and `.dword` itself, an unknown
+  directive in ptasm.
+
+Inside one section (`g - f`, both in `.text`), GNU as still writes a
+pair, for its relaxing linker; llvm-mc (`-mattr=-relax`) and ptasm
+resolve it, so ptasm keeps llvm-mc's way there. To build: a machine-file
+way to say a difference is a pair (for example `elf.relocations` keys
+`"add32"`, `"sub32"`, ...), RISC-V's, with AMD64 keeping its single
+relocation as llvm-mc writes it; `.dword` as GNU as reads it; and
+`compare_elf.py` comparing the objects of `gcc-medany-rv32i-*` too, not
+only the linked executables.
+
+### A13: `lla` of a constant
+
+**Status:** Completed (0.2.3), 2026-11-22 -- found during E3.T1
+
+**Done:** `"when": "constant(sym)"`; an alternative with a `when`
+applies only to the forms where its operand is `imm` (`appliesTo`: the
+loader, `-I`'s sizes and the expansion skip it elsewhere), since a test
+passes only on a known constant. `LLA`/`LA` are `imm|local|reloc` with
+`LI`'s three alternatives first. Checked against GNU as and llvm-mc,
+which agree: `lla a0, 5` is `addi`, `0x1000` `lui` alone, `0x1234` both,
+and a constant defined later the `auipc` pair (`test_elf.cpp`, llvm-mc's
+bytes).
+
+GNU as and llvm-mc both take `lla a0, 0x1234` (an `.equ` constant too),
+writing `lui` + `addi` as `li` does, where ptasm's `LLA` had no `imm`
+form. A `becomes` alternative couldn't tell a constant from a label:
+`when` tested only a value's size. Needs a `when` for "the operand is a
+constant", and `LLA`/`LA` taking `imm` with `LI`'s alternatives.

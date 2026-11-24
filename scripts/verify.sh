@@ -59,12 +59,15 @@ if $tidy; then
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     [ -d build/clang-tidy ] || cmake --preset clang-tidy > /dev/null
-    # clang-tidy only runs on recompiled files; touch ours so all are checked.
-    touch src/*/*.cpp tests/*.cpp
+    # clang-tidy only runs on recompiled files. Drop our objects from its build
+    # alone: touching the sources would make the other builds recompile too.
+    for source in src/*/*.cpp tests/*.cpp; do
+        rm -f build/clang-tidy/CMakeFiles/*.dir/"$source".o
+    done
     cmake --build --preset clang-tidy > "$log" 2>&1
     # One count per check, each warning location counted once.
-    counts=$({ grep -E '^/.*: warning: .*\[[a-z0-9.,-]+\]$' "$log" || true; } \
-        | sed -E 's/^([^:]+:[0-9]+:[0-9]+): .*\[([a-z0-9.,-]+)\]$/\1 \2/' \
+    counts=$({ grep -E '^/.*: warning: .*\[[^][[:space:]-][^][[:space:]]*\]$' "$log" || true; } \
+        | sed -E 's/^([^:]+:[0-9]+:[0-9]+): .*\[([^][[:space:]-][^][[:space:]]*)\]$/\1 \2/' \
         | sort -u | awk '{print $2}' | sort | uniq -c | awk '{print $2, $1}')
     if $update_baseline; then
         printf '%s' "${counts:+$counts$'\n'}" > "$baseline"

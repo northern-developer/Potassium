@@ -29,7 +29,9 @@ Bom
  |           `-- unrelocatableExpressions[]
  |-- symbols        SymbolTable (labels, constants, .GLOBAL, .EXTERN)
  |-- sourceLines[]  the source as written, one per line
- `-- listingNotes[] ListingNote: labels, .EQU/.SET values, section switches
+ |-- listingNotes[] ListingNote: labels, .EQU/.SET values, section switches
+ |-- fileName, idents[]  .file and .ident
+ `-- frames[]       Frame: .cfi_*'s unwind rules; ehFrame, debugFrame
 ```
 
 - **`Section`**: a contiguous run of lines with its own location
@@ -61,9 +63,17 @@ Bom
   `aligned` is false for a field that isn't whole, byte-aligned bytes.
   An empty `symbol` is ELF symbol 0: the addend alone is the target. A
   field with its own relocation type relocates the whole instruction
-  (`offset` 0), and `fieldMask` marks its bits.
+  (`offset` 0), and `fieldMask` marks its bits. `namesSymbol` keeps
+  `symbol` itself even when it is a local label (RISC-V's `%pcrel_lo`
+  names its `%pcrel_hi`'s label, plan 0.2:E3.T1), never its section.
 - **`ListingNote`**: what the listing prints beside a line besides its
   bytes -- a label, a constant's value, a switch to a section.
+- **`Frame`** (plan 0.2:E4.T3): one `.cfi_startproc` ... `.cfi_endproc`,
+  its section (a `sections` index), its extent and each `FrameRule` --
+  an operation, a DWARF register number, a value -- at its offset, all
+  as byte offsets from the section's start, final after relaxation.
+  `ehFrame`/`debugFrame` are `.cfi_sections`'. The ELF writer encodes
+  them (`buildFrames`, `Dwarf.h`); the other formats leave them out.
 
 ## Rules writers rely on
 

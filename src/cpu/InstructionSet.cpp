@@ -1,5 +1,6 @@
 #include "ptasm/cpu/InstructionSet.h"
 #include "ptasm/cpu/Form.h"
+#include "ptasm/cpu/Machine.h"
 #include "ptasm/cpu/MachineGrammar.h"
 #include "ptasm/cpu/Problems.h"
 #include "ptasm/cpu/Semantics.h"
@@ -16,8 +17,8 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
-#include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <sstream>
 #include <string>
@@ -243,8 +244,9 @@ void readRound(const Json& json, FieldDef& field, const std::string& context, Pr
     }
     if (!json.at("round").is_boolean()) {
         report(problems, {context, R"(: "round" must be true or false)"});
-    } else if ((field.build != Build::imm && field.build != Build::addr) || lowest == 0) {
-        report(problems, {context, R"(: only an "imm" or "addr" field with a "valueLsb" can "round")"});
+    } else if ((field.build != Build::imm && field.build != Build::addr && field.build != Build::pcrel) ||
+               lowest == 0) {
+        report(problems, {context, R"(: only an "imm", "addr" or "pcrel" field with a "valueLsb" can "round")"});
     } else {
         field.round = json.at("round").get<bool>();
     }
@@ -263,6 +265,57 @@ void readRelocation(const Json& json, FieldDef& field, const std::string& contex
     }
 }
 
+// "parts": {"%pcrel_lo": {"relocation": 24, "pairedWith": "%pcrel_hi"}}
+// (plan 0.2:E3.T1): per address part, its own relocation type, and the
+// part on the instruction its label names.
+void readParts(const Json& json, FieldDef& field, const std::string& context, Problems& problems) {
+    if (!json.contains("parts")) {
+        return;
+    }
+    if (!json.at("parts").is_object() || field.build != Build::addr) {
+        report(problems, {context, R"(: "parts" is an "addr" field's {"%part": {"relocation": type, )"
+                                   R"("pairedWith": "%part"}})"});
+        return;
+    }
+    for (const auto& [part, body] : json.at("parts").items()) {
+        bool const shaped = body.is_object() && body.contains("relocation") &&
+                            body.at("relocation").is_number_integer() && body.at("relocation").get<int64_t>() >= 0 &&
+                            std::ranges::all_of(body.items(), [](const auto& item) {
+                                return item.key() == "relocation" || item.key() == "pairedWith";
+                            }) &&
+                            (!body.contains("pairedWith") || body.at("pairedWith").is_string());
+        if (!shaped) {
+            report(problems, {context, ": part '", part, R"(' is {"relocation": an ELF relocation type, )"
+                                                          R"("pairedWith": "%part"})"});
+            continue;
+        }
+        field.parts[part] = FieldDef::Part{.relocation = body.at("relocation").get<int>(),
+                                           .pairedWith = body.value("pairedWith", std::string())};
+    }
+}
+
+// "marker": true (plan 0.2:E3.A11): an addr field with no bits, only
+// relocated. False when the field isn't one, so its bits are read.
+bool readMarker(const Json& json, FieldDef& field, const std::string& context, Problems& problems) {
+    field.marker = json.contains("marker") && json.at("marker").is_boolean() && json.at("marker").get<bool>();
+    if (field.marker && (field.build != Build::addr || !json.contains("relocation") || json.contains("bits") ||
+                         json.contains("pieces"))) {
+        report(problems, {context, R"(: a "marker" is an "addr" field with a "relocation" and no bits)"});
+    }
+    return field.marker;
+}
+
+// "optional" (plan 0.2:E1.T2): a con field whose byte may be left out.
+void readOptional(const Json& json, FieldDef& field, const std::string& context, Problems& problems) {
+    if (!json.contains("optional")) {
+        return;
+    }
+    field.optional = json.at("optional").is_boolean() && json.at("optional").get<bool>();
+    if (!json.at("optional").is_boolean()) {
+        report(problems, {context, R"(: "optional" is true or false)"});
+    }
+}
+
 FieldDef readField(const std::string& name, const Json& json, Problems& problems) {
     std::string const context = "field '" + name + "'";
     FieldDef field;
@@ -270,14 +323,19 @@ FieldDef readField(const std::string& name, const Json& json, Problems& problems
         report(problems, {context, ": must be an object"});
         return field;
     }
-    checkKeys(json, {"build", "bits", "lsb", "valueLsb", "value", "pieces", "target", "signed", "round", "relocation"},
+    checkKeys(json,
+              {"build", "bits", "lsb", "valueLsb", "value", "pieces", "target", "signed", "round", "relocation",
+               "optional", "parts", "marker"},
               context, problems);
+    readOptional(json, field, context, problems);
     if (!json.contains("build") || !json.at("build").is_string() ||
         !parseBuild(json.at("build").get<std::string>(), field.build)) {
         report(problems, {context, R"(: "build" must be one of con, set, reg, imm, pcrel, addr, scl)"});
         field.build = Build::imm; // so a bad build isn't also reported as a "con" without a value
     }
-    readPieces(json, field, context, problems);
+    if (!readMarker(json, field, context, problems)) {
+        readPieces(json, field, context, problems);
+    }
     field.targetWritten = json.contains("target");
     if (json.contains("target")) {
         if (json.at("target") == "data") {
@@ -301,6 +359,7 @@ FieldDef readField(const std::string& name, const Json& json, Problems& problems
     }
     readRound(json, field, context, problems);
     readRelocation(json, field, context, problems);
+    readParts(json, field, context, problems);
     if (field.build != Build::con) {
         if (json.contains("value")) {
             report(problems, {context, R"(: only a "con" field has a "value")"});
@@ -418,33 +477,46 @@ std::vector<std::string> splitOperands(const std::string& form) {
     return operands;
 }
 
-// A mode's words, without an address part's name: "[reg + %lo(local)]"
-// -> reg, local.
+// A mode's words, without an address part's name or any width:
+// "[reg64 + %lo(local)]:32" -> reg, local.
 std::vector<std::string> modeWords(const std::string& mode) {
     std::vector<std::string> words;
     std::string word;
+    auto const finish = [&] {
+        if (!word.empty() && std::isalpha(static_cast<unsigned char>(word.front())) != 0) {
+            words.push_back(withoutWidth(word));
+        }
+        word.clear();
+    };
     for (char const character : mode) {
-        if (std::isalnum(static_cast<unsigned char>(character)) != 0) {
+        if (std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_') { // %pcrel_lo(...)
             word += character;
         } else if (character == '(') {
             word.clear();
-        } else if (!word.empty()) {
-            words.push_back(word);
-            word.clear();
+        } else {
+            finish();
         }
     }
-    if (!word.empty()) {
-        words.push_back(word);
-    }
+    finish();
     return words;
 }
 
+// A mode of the words reg, imm, local, reloc and pc, maybe with widths.
 bool isModeName(const std::string& mode) {
     static const std::set<std::string> kWords = {"reg", "imm", "local", "reloc", "pc"};
     std::vector<std::string> const words = modeWords(mode);
     return !words.empty() && std::ranges::all_of(words, [](const std::string& word) { return kWords.contains(word); }) &&
-           mode.find_first_not_of("abcdefghijklmnopqrstuvwxyz[]+-*%() ") == std::string::npos &&
+           mode.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789:[]+-*%@=() ") == std::string::npos &&
            (mode.find('(') == std::string::npos || parseForm(mode).has_value());
+}
+
+// The same, or with a register named where a word goes (plan 0.2:E1.A2:
+// "reg64, cl"), checked against the list when the instruction set is
+// loaded. Not for telling a mode from an operand set's name.
+bool isModeOrNamed(const std::string& mode) {
+    return isModeName(mode) ||
+           (mode.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_:[]+-*%@=() ") == std::string::npos &&
+            parseForm(mode).has_value());
 }
 
 bool isNumberWord(const std::string& word) {
@@ -533,9 +605,23 @@ private:
                                                      const std::vector<std::string>& modesOfForm,
                                                      std::string& error) const;
     void readBecomes(const std::string& mnemonic, const Json& value, const std::string& context);
+    bool readSequenceRelocation(const Json& value, const Pseudo& pseudo, const std::string& context,
+                                Pseudo::Alternative& alternative);
     std::optional<Pseudo::Alternative> readAlternative(const Json& value, const Pseudo& pseudo,
                                                        const std::string& context);
+    std::optional<Pseudo::Step> compileStep(const ExpansionLine& line, const Pseudo& pseudo, std::string& error) const;
+    bool resolveLabelRefs(const std::vector<ExpansionLine>& lines, Pseudo::Alternative& alternative,
+                          const std::string& context);
+    bool bindValue(const ExpansionValue& value, const Pseudo& pseudo, Pseudo::StepOperand& operand,
+                   std::string& error) const;
+    [[nodiscard]] std::optional<Pseudo::StepOperand> fixedRegister(const std::string& name) const;
     void checkPseudos();
+    void checkSteps(const std::string& mnemonic, Pseudo& pseudo);
+    [[nodiscard]] std::optional<Form> chosenForm(const std::string& real, const Form& form) const;
+    void recordStepForms(const std::string& mnemonic, const Pseudo& pseudo, Pseudo::Alternative& alternative,
+                         size_t index);
+    bool findPartFields(const Pseudo& pseudo, Pseudo::Alternative& alternative) const;
+    void addPartFields(const Pseudo::Step& step, size_t position, Pseudo::Alternative& alternative) const;
     SemLevel readSemLevel(const Json& json, const std::string& context, JsonPointer where);
     void readFacts(const Json& json, Json& into, const std::string& context);
     void applyFacts(Encoding& encoding, const struct ChosenSem& chosen,
@@ -560,12 +646,17 @@ private:
     Family readFamily(const std::string& name, const Json& json);
     bool readPatternEntry(const std::string& text, const Json& value, const std::string& context, Pattern& pattern);
     void readInstruction(const std::string& mnemonic, const Json& value, const std::string& where);
+    void readEncodedInstruction(const std::string& mnemonic, const Json& value, const std::string& where);
+    void readFormBecomes(const std::string& mnemonic, const std::string& form, const Json& body,
+                         const std::string& where);
 
     void expandFamily(const std::string& mnemonic, const Family& family, const SetValues& instructionSet,
                       const SemLevel& instructionSem, const std::set<std::string>& only,
                       const std::set<std::string>& remove, bool hasOnly);
     Encoding buildEncoding(const std::vector<std::string>& modesOfForm, const Family& family, const Pattern& pattern,
                            const SetValues& instructionSet, const std::string& context);
+    void readErrorForm(const std::string& mnemonic, const std::string& form, const Json& json,
+                       const std::string& context);
     void readOverride(const std::string& mnemonic, const std::string& form, const Json& json,
                       const SetValues& instructionSet, const SemLevel& instructionSem, const std::string& where);
     void reportUnmatched(const std::string& mnemonic, const std::set<std::string>& familyForms,
@@ -712,7 +803,7 @@ std::vector<std::string> Loader::resolveElement(const std::string& element, // N
         if (operandSets.contains(name)) {
             const std::vector<std::string>& members = operandSets.at(name);
             pending.insert(pending.end(), members.rbegin(), members.rend());
-        } else if (isModeName(name)) {
+        } else if (isModeOrNamed(name)) {
             result.push_back(name);
         } else {
             report(problems, {context, ": '", name, "' is neither an operand mode nor an operand set"});
@@ -776,7 +867,7 @@ std::map<std::string, std::string> Loader::readFormatMap(const Json& json, const
             continue;
         }
         for (const std::string& alternative : expandAlternatives(mode)) {
-            if (alternative != "default" && !isModeName(alternative)) {
+            if (alternative != "default" && !isModeOrNamed(alternative)) {
                 report(problems, {context, ": '", alternative, R"(' in "formats" isn't a mode or "default")"});
             }
             map[alternative] = name.get<std::string>();
@@ -972,10 +1063,41 @@ void Loader::validateFills(const Encoding& encoding, const std::string& context)
     }
 }
 
+// The parts a mode's named registers and value words give ("reg1" for
+// [rsp + imm], "num1" for imm=1): fixed, so a form needn't encode them.
+std::set<std::string> namedRegisterParts(const std::string& mode) {
+    std::set<std::string> named;
+    std::optional<Form> const parsed = parseForm(mode);
+    if (!parsed || parsed->size() != 1) {
+        return named;
+    }
+    int registers = 0;
+    int numbers = 0;
+    const Mode& only = parsed->front();
+    for (size_t word = 0; word < only.words.size(); ++word) {
+        if (only.words[word] == Word::reg) {
+            ++registers;
+            if (!namedOf(only, word).empty()) {
+                named.insert(cat({"reg", std::to_string(registers)}));
+            }
+        } else if (only.words[word] != Word::pc) {
+            ++numbers;
+            if (valueOf(only, word)) {
+                named.insert(cat({"num", std::to_string(numbers)}));
+            }
+        }
+    }
+    return named;
+}
+
 void Loader::validateOperands(const Encoding& encoding, const std::vector<std::string>& modesOfForm,
                               const std::string& context) {
     for (size_t position = 0; position < modesOfForm.size(); ++position) {
+        std::set<std::string> const named = namedRegisterParts(modesOfForm[position]);
         for (const std::string& part : partNames(modesOfForm[position])) {
+            if (named.contains(part)) {
+                continue;
+            }
             auto const used = std::ranges::find_if(encoding.operandFields, [&](const auto& entry) {
                 return std::cmp_equal(entry.second.position, position) && entry.second.part == part;
             });
@@ -1079,15 +1201,32 @@ bool parseOperandPart(const std::string& text, OperandPart& out) {
     return out.position >= 0;
 }
 
+// A form that isn't allowed, reported at a line that takes it (plan
+// 0.2:E1.A2): {"error": "message"}, and nothing else.
+void Loader::readErrorForm(const std::string& mnemonic, const std::string& form, const Json& json,
+                           const std::string& context) {
+    if (!json.at("error").is_string() || json.size() != 1) {
+        report(problems, {context, R"(: an "error" form has only "error", its message)"});
+        return;
+    }
+    Encoding encoding;
+    encoding.error = json.at("error").get<std::string>();
+    encodings[mnemonic][form] = std::move(encoding);
+}
+
 void Loader::readOverride(const std::string& mnemonic, const std::string& form, const Json& json,
                           const SetValues& instructionSet, const SemLevel& instructionSem, const std::string& where) {
     std::string const context = "instruction '" + mnemonic + "' override '" + form + "'";
-    checkKeys(json, {"format", "size", "fields", "unused", "set", "from", "bytes", "sem", "semArgs"}, context,
+    checkKeys(json, {"format", "size", "fields", "unused", "set", "from", "bytes", "sem", "semArgs", "error"}, context,
               problems);
     Encoding encoding;
     std::vector<std::string> const modesOfForm = splitOperands(form);
-    if (!std::ranges::all_of(modesOfForm, isModeName)) {
-        report(problems, {context, ": every operand must be a mode (words: reg, imm, local, reloc, pc)"});
+    if (!std::ranges::all_of(modesOfForm, isModeOrNamed)) {
+        report(problems, {context, ": every operand must be a mode (words: reg, imm, local, reloc, pc, or a register)"});
+        return;
+    }
+    if (json.contains("error")) {
+        readErrorForm(mnemonic, form, json, context);
         return;
     }
     if (json.contains("bytes")) {
@@ -1148,7 +1287,69 @@ void Loader::readInstructions(const Json& json) {
     }
 }
 
+// A form written {"becomes": ...} is taken out before the encodings are
+// read: a pseudo-instruction for that form only (Pseudo::partial).
 void Loader::readInstruction(const std::string& mnemonic, const Json& value, const std::string& where) {
+    if (!value.is_object() || !value.contains("forms") || !value.at("forms").is_object()) {
+        readEncodedInstruction(mnemonic, value, where);
+        return;
+    }
+    Json encoded = value;
+    std::vector<std::pair<std::string, Json>> written;
+    for (const auto& [form, body] : value.at("forms").items()) {
+        if (body.is_object() && body.contains("becomes")) {
+            written.emplace_back(form, body);
+            encoded.at("forms").erase(form);
+        }
+    }
+    readEncodedInstruction(mnemonic, encoded, where);
+    if (written.size() > 1) {
+        report(problems, {"instruction '", mnemonic, R"(': only one form may be written as "becomes")"});
+        return;
+    }
+    for (const auto& [form, body] : written) {
+        std::string pointer = where;
+        pointer += "/forms/";
+        pointer += form;
+        readFormBecomes(mnemonic, form, body, pointer);
+    }
+}
+
+// {"becomes": "JALR R1, [op1 + 0]"} on the form "reg": its operands are
+// named op1, op2, ... in order.
+void Loader::readFormBecomes(const std::string& mnemonic, const std::string& form, const Json& body,
+                             const std::string& where) {
+    std::string const context = "instruction '" + mnemonic + "' form '" + form + "'";
+    checkKeys(body, {"becomes"}, context, problems);
+    std::string operands;
+    int depth = 0;
+    size_t position = 1;
+    operands = "op1:";
+    for (char const character : form) {
+        if (character == '[') {
+            ++depth;
+        } else if (character == ']') {
+            --depth;
+        }
+        if (character == ',' && depth == 0) {
+            operands += ", op" + std::to_string(++position) + ":";
+            continue;
+        }
+        if (character != ' ' || operands.back() != ':') {
+            operands += character;
+        }
+    }
+    if (form.empty()) {
+        operands.clear();
+    }
+    pseudoPointers[mnemonic] = where;
+    readBecomes(mnemonic, Json{{"operands", operands}, {"becomes", body.at("becomes")}}, context);
+    if (auto const read = pseudos.find(mnemonic); read != pseudos.end()) {
+        read->second.partial = true;
+    }
+}
+
+void Loader::readEncodedInstruction(const std::string& mnemonic, const Json& value, const std::string& where) {
     std::string const context = "instruction '" + mnemonic + "'";
     checkKeys(value,
               {"modeSet", "set", "only", "remove", "forms", "sem", "semArgs", "delaySlot", "target", "commutes",
@@ -1243,14 +1444,16 @@ void placeField(const FieldDef& field, uint64_t value, std::vector<uint8_t>& byt
     placeBits(field, value, bytes);
 }
 
+// A register named in a mode (plan 0.2:E1.A2) is a register part too, so
+// regN counts the line's register entries in order; it needn't be encoded.
 ModeParts partsOf(const std::string& mode) {
     ModeParts parts;
     std::vector<std::string> const words = modeWords(mode);
     for (const std::string& word : words) {
-        if (word == "reg") {
-            ++parts.registers;
-        } else if (isNumberWord(word)) {
+        if (isNumberWord(word)) {
             ++parts.numbers;
+        } else if (word != "pc") {
+            ++parts.registers;
         }
     }
     return parts;
@@ -1323,9 +1526,11 @@ void Loader::readBecomes(const std::string& mnemonic, const Json& value, const s
     }
     Json const alternatives = value.at("becomes").is_array() ? value.at("becomes") : Json::array({value.at("becomes")});
     for (const Json& alternative : alternatives) {
-        if (std::optional<Pseudo::Alternative> read = readAlternative(alternative, pseudo, context)) {
-            pseudo.alternatives.push_back(std::move(*read));
+        std::optional<Pseudo::Alternative> read = readAlternative(alternative, pseudo, context);
+        if (!read) {
+            return; // reported
         }
+        pseudo.alternatives.push_back(std::move(*read));
     }
     if (pseudo.alternatives.empty() || !pseudo.alternatives.back().test.empty()) {
         report(problems, {context, R"(: the last of "becomes" must have no "when": it is used when pass 1 can't )"
@@ -1334,37 +1539,120 @@ void Loader::readBecomes(const std::string& mnemonic, const Json& value, const s
     pseudos[mnemonic] = std::move(pseudo);
 }
 
+// "relocation": {"type": "sequence:call", "of": "target"}: one relocation
+// for the whole expansion, against that operand (plan 0.2:E3.T1).
+bool Loader::readSequenceRelocation(const Json& value, const Pseudo& pseudo, const std::string& context,
+                                    Pseudo::Alternative& alternative) {
+    bool const shaped = value.is_object() && value.contains("type") && value.at("type").is_string() &&
+                        value.contains("of") && value.at("of").is_string() && value.size() == 2;
+    auto const named = shaped ? std::ranges::find(pseudo.names, value.at("of").get<std::string>()) : pseudo.names.end();
+    if (named == pseudo.names.end()) {
+        report(problems, {context, R"(: "relocation" is {"type": an elf.relocations key, "of": an operand's name})"});
+        return false;
+    }
+    alternative.relocation = value.at("type").get<std::string>();
+    alternative.relocationOperand = static_cast<size_t>(named - pseudo.names.begin());
+    return true;
+}
+
+namespace {
+// The step "1b"/"1f" at step `index` names: the nearest one labelled 1 at
+// or before it, or after it (GNU as's numbered labels).
+std::optional<size_t> labelledStep(const std::vector<ExpansionLine>& lines, size_t index, const std::string& ref) {
+    std::string const number = ref.substr(0, ref.size() - 1);
+    if (ref.back() == 'b') {
+        for (size_t step = index + 1; step-- > 0;) {
+            if (lines[step].label == number) {
+                return step;
+            }
+        }
+        return std::nullopt;
+    }
+    for (size_t step = index + 1; step < lines.size(); ++step) {
+        if (lines[step].label == number) {
+            return step;
+        }
+    }
+    return std::nullopt;
+}
+} // namespace
+
+// Each "1b"/"1f" in an expansion, as the step it names.
+bool Loader::resolveLabelRefs(const std::vector<ExpansionLine>& lines, Pseudo::Alternative& alternative,
+                              const std::string& context) {
+    for (size_t index = 0; index < alternative.steps.size(); ++index) {
+        for (Pseudo::StepOperand& operand : alternative.steps[index].operands) {
+            for (Pseudo::StepTerm& term : operand.terms) {
+                if (term.labelRef.empty()) {
+                    continue;
+                }
+                std::optional<size_t> const found = labelledStep(lines, index, term.labelRef);
+                if (!found) {
+                    report(problems, {context, ": \"becomes\" '", lines[index].text, "': no step is labelled ",
+                                      term.labelRef.substr(0, term.labelRef.size() - 1),
+                                      term.labelRef.back() == 'b' ? " at or before it" : " after it"});
+                    return false;
+                }
+                term.step = *found;
+            }
+        }
+    }
+    return true;
+}
+
 std::optional<Pseudo::Alternative> Loader::readAlternative(const Json& value, const Pseudo& pseudo,
                                                            const std::string& context) {
     Pseudo::Alternative alternative;
     Json const text = value.is_object() ? value.value("do", Json()) : value;
     if (!text.is_string() || (value.is_object() && !std::ranges::all_of(value.items(), [](const auto& item) {
-            return item.key() == "do" || item.key() == "when";
+            return item.key() == "do" || item.key() == "when" || item.key() == "relocation";
         }))) {
-        report(problems, {context, R"(: each of "becomes" is assembly text, or {"when": ..., "do": ...})"});
+        report(problems, {context, R"(: each of "becomes" is assembly text, or {"when": ..., "do": ..., )"
+                                   R"("relocation": ...})"});
+        return std::nullopt;
+    }
+    if (value.is_object() && value.contains("relocation") && !readSequenceRelocation(value.at("relocation"), pseudo,
+                                                                                     context, alternative)) {
         return std::nullopt;
     }
     std::string error;
-    if (!checkMachineString(MachineLanguage::expansion, text.get<std::string>(), error)) {
+    std::optional<std::vector<ExpansionLine>> const lines = parseExpansion(text.get<std::string>(), error);
+    if (!lines) {
         report(problems, {context, ": \"becomes\" ", text.dump(), " isn't instructions separated by ';' (", error, ")"});
         return std::nullopt;
     }
-    std::stringstream lines(text.get<std::string>());
-    for (std::string line; std::getline(lines, line, ';');) {
-        if (std::string const trimmed = trim(line); !trimmed.empty()) {
-            alternative.lines.push_back(trimmed);
+    for (const ExpansionLine& line : *lines) {
+        std::optional<Pseudo::Step> step = compileStep(line, pseudo, error);
+        if (!step) {
+            report(problems, {context, ": \"becomes\" '", line.text, "': ", error});
+            return std::nullopt;
         }
+        step->labelled = !line.label.empty();
+        alternative.lines.push_back(line.text);
+        alternative.steps.push_back(std::move(*step));
+    }
+    if (!resolveLabelRefs(*lines, alternative, context)) {
+        return std::nullopt;
     }
     if (value.is_object() && value.contains("when")) {
         std::string const when = value.at("when").is_string() ? value.at("when").get<std::string>() : "";
         // fits(name, bits), fitsu(name, bits), or of a part: fitsu(%lo(name), 0).
         static const std::regex kTest(
             R"(^\s*(fits|fitsu)\s*\(\s*(?:(%?\w+)\s*\(\s*(\w+)\s*\)|(\w+))\s*,\s*(\d+)\s*\)\s*$)");
+        // constant(name) (plan 0.2:E3.A13): the operand is a number known in pass 1, not an address.
+        static const std::regex kConstant(R"(^\s*constant\s*\(\s*(\w+)\s*\)\s*$)");
         std::smatch match;
+        if (std::regex_match(when, match, kConstant) &&
+            std::ranges::find(pseudo.names, match[1].str()) != pseudo.names.end()) {
+            alternative.test = "constant";
+            alternative.operand =
+                static_cast<size_t>(std::ranges::find(pseudo.names, match[1].str()) - pseudo.names.begin());
+            return alternative;
+        }
         std::string const name = std::regex_match(when, match, kTest) ? match[3].str() + match[4].str() : "";
         if (name.empty() || std::ranges::find(pseudo.names, name) == pseudo.names.end()) {
-            report(problems, {context, R"(: "when" is fits(name, bits) or fitsu(name, bits), name one of "operands" )"
-                                       "or an address part of one, %lo(name)"});
+            report(problems, {context, R"(: "when" is fits(name, bits), fitsu(name, bits) or constant(name), )"
+                                       R"(name one of "operands" or, for fits, an address part of one, %lo(name))"});
             return std::nullopt;
         }
         alternative.test = match[1].str();
@@ -1376,39 +1664,352 @@ std::optional<Pseudo::Alternative> Loader::readAlternative(const Json& value, co
     return alternative;
 }
 
-// Each expansion's instructions are real ones: no pseudo-instruction
-// inside another, so there is no recursion. A "when" on a part needs an
-// expansion that uses that part, for its field.
-void Loader::checkPseudos() {
-    for (const auto& [mnemonic, pseudo] : pseudos) {
-        ProblemsAt const scope(problems, pseudoPointers[mnemonic]);
-        for (const Pseudo::Alternative& alternative : pseudo.alternatives) {
-            if (alternative.part.empty()) {
-                continue;
+namespace {
+
+enum class OperandKind : std::uint8_t { reg, value, other };
+
+// What a pseudo-instruction's operand is in every form it accepts: a
+// register, a number (imm, local or reloc), or something else (memory,
+// or different kinds in different forms).
+OperandKind kindOf(const Pseudo& pseudo, size_t operand) {
+    std::optional<OperandKind> kind;
+    for (const Form& form : pseudo.forms) {
+        const Mode& mode = form[operand];
+        OperandKind seen = OperandKind::other;
+        if (mode.depth == 0 && mode.words.size() == 1 && mode.part.empty()) {
+            seen = mode.words.front() == Word::reg ? OperandKind::reg : OperandKind::value;
+        }
+        if (kind && *kind != seen) {
+            return OperandKind::other;
+        }
+        kind = seen;
+    }
+    return kind.value_or(OperandKind::other);
+}
+
+std::optional<size_t> operandNamed(const Pseudo& pseudo, const std::string& name) {
+    for (size_t index = 0; index < pseudo.names.size(); ++index) {
+        if (upper(pseudo.names[index]) == upper(name)) {
+            return index;
+        }
+    }
+    return std::nullopt;
+}
+
+// The widest of two number classes: an address elsewhere over one here
+// over a constant.
+Word widerClass(Word one, Word other) {
+    auto const rank = [](Word word) {
+        if (word == Word::reloc) {
+            return 2;
+        }
+        return word == Word::local ? 1 : 0;
+    };
+    return rank(one) >= rank(other) ? one : other;
+}
+
+// A step's operand's mode, for one form of the pseudo-instruction.
+std::optional<Mode> stepMode(const Pseudo::StepOperand& operand, const Form& form) {
+    if (operand.whole) {
+        Mode mode = form[*operand.whole];
+        if (!operand.part.empty()) {
+            if (mode.depth != 0) {
+                return std::nullopt;
             }
-            std::string const use = alternative.part + "(" + pseudo.names[alternative.operand] + ")";
-            bool const used = std::ranges::any_of(pseudo.alternatives, [&](const Pseudo::Alternative& other) {
-                return std::ranges::any_of(other.lines, [&](const std::string& line) {
-                    std::string compact;
-                    std::ranges::copy_if(line, std::back_inserter(compact), [](char letter) { return letter != ' '; });
-                    return compact.find(use) != std::string::npos;
-                });
-            });
-            if (!used) {
-                report(problems, {"instruction '", mnemonic, "': \"when\" tests ", use,
-                                  ", which none of its expansions uses, so its field is unknown"});
+            mode.part = operand.part;
+        }
+        return mode;
+    }
+    Mode mode{.depth = operand.depth, .words = {}, .part = operand.part};
+    if (operand.pc) {
+        mode.words.push_back(Word::pc);
+    } else if (operand.reg || operand.regOperand) {
+        mode.words.push_back(Word::reg);
+    }
+    if (!operand.terms.empty()) {
+        Word number = Word::imm;
+        for (const Pseudo::StepTerm& term : operand.terms) {
+            if (term.operand) {
+                number = widerClass(number, form[*term.operand].words.front());
+            } else if (!term.labelRef.empty()) {
+                number = widerClass(number, Word::local);
             }
         }
-        for (const Pseudo::Alternative& alternative : pseudo.alternatives) {
-            for (const std::string& line : alternative.lines) {
-                std::string const name = upper(line.substr(0, line.find_first_of(" \t")));
-                if (pseudos.contains(name)) {
-                    report(problems, {"instruction '", mnemonic, "': \"becomes\" uses '", name,
-                                      "', another pseudo-instruction; an expansion uses real instructions only"});
-                } else if (!encodings.contains(name)) {
-                    report(problems, {"instruction '", mnemonic, "': \"becomes\" uses '", name,
-                                      "', which isn't an instruction"});
+        mode.words.push_back(number);
+    }
+    return mode;
+}
+
+std::optional<Form> stepForm(const Pseudo::Step& step, const Form& form) {
+    Form result;
+    for (const Pseudo::StepOperand& operand : step.operands) {
+        std::optional<Mode> mode = stepMode(operand, form);
+        if (!mode) {
+            return std::nullopt;
+        }
+        result.push_back(std::move(*mode));
+    }
+    return result;
+}
+
+// Whether a step's operand carries `part` of the pseudo-instruction's
+// operand `operand`.
+bool carriesPart(const Pseudo::StepOperand& step, size_t operand, const std::string& part) {
+    if (step.part != part) {
+        return false;
+    }
+    return step.whole == operand || (step.terms.size() == 1 && step.terms.front().operand == operand);
+}
+
+} // namespace
+
+// A register written into an expansion, R<n> or a register-list name, as
+// a step's operand; the PC too.
+std::optional<Pseudo::StepOperand> Loader::fixedRegister(const std::string& name) const {
+    std::string const text = upper(name);
+    Pseudo::StepOperand operand;
+    operand.regText = name;
+    if (text.size() > 1 && text.front() == 'R' &&
+        std::ranges::all_of(text.substr(1), [](char digit) { return digit >= '0' && digit <= '9'; })) {
+        constexpr size_t kMostDigits = 6;
+        if (text.size() - 1 > kMostDigits) {
+            return std::nullopt;
+        }
+        operand.reg = std::stoi(text.substr(1));
+        return operand;
+    }
+    if (names != nullptr && names->registers != nullptr) {
+        for (size_t index = 0; index < names->registers->size(); ++index) {
+            const Register& entry = (*names->registers)[index];
+            if (upper(entry.name) != text) {
+                continue;
+            }
+            if (entry.role == "pc") {
+                operand.pc = true;
+            } else if (!entry.number || !entry.space.empty()) {
+                return std::nullopt;
+            } else {
+                operand.reg = entry.number;
+                operand.regEntry = static_cast<uint16_t>(index);
+            }
+            return operand;
+        }
+    }
+    if (text == "PC") {
+        operand.pc = true;
+        return operand;
+    }
+    return std::nullopt;
+}
+
+// One value inside an expansion's brackets, added to `operand`.
+bool Loader::bindValue(const ExpansionValue& value, const Pseudo& pseudo, Pseudo::StepOperand& operand,
+                       std::string& error) const {
+    if (value.scale) {
+        error = "an index register's scale isn't supported in an expansion yet";
+        return false;
+    }
+    if (!value.part.empty()) {
+        if (!operand.part.empty()) {
+            error = "two address parts in one operand";
+            return false;
+        }
+        operand.part = value.part;
+    }
+    if (value.number) {
+        operand.terms.push_back({.operand = std::nullopt, .value = *value.number, .negated = value.negated});
+        return true;
+    }
+    if (!value.labelRef.empty()) {
+        operand.terms.push_back({.operand = std::nullopt, .negated = value.negated, .labelRef = value.labelRef});
+        return true;
+    }
+    bool const hasRegister = operand.pc || operand.reg || operand.regOperand;
+    if (std::optional<size_t> const named = operandNamed(pseudo, value.name)) {
+        switch (kindOf(pseudo, *named)) {
+            case OperandKind::value:
+                operand.terms.push_back({.operand = named, .value = 0, .negated = value.negated});
+                return true;
+            case OperandKind::reg:
+                if (hasRegister || value.negated || !value.part.empty()) {
+                    error = "'" + value.name + "' is a register: one per operand, added, with no address part";
+                    return false;
                 }
+                operand.regOperand = named;
+                return true;
+            case OperandKind::other:
+                error = "'" + value.name + "' isn't a register or a number in every form; it can only be used whole";
+                return false;
+        }
+    }
+    std::optional<Pseudo::StepOperand> const fixed = fixedRegister(value.name);
+    if (!fixed) {
+        error = "'" + value.name + "' is neither one of \"operands\" nor a register";
+        return false;
+    }
+    if (hasRegister || value.negated || !value.part.empty()) {
+        error = "'" + value.name + "' is a register: one per operand, added, with no address part";
+        return false;
+    }
+    operand.pc = fixed->pc;
+    operand.reg = fixed->reg;
+    operand.regEntry = fixed->regEntry;
+    operand.regText = fixed->regText;
+    return true;
+}
+
+// One instruction of an expansion, its operands bound to the
+// pseudo-instruction's (plan 0.2:E5.T4).
+std::optional<Pseudo::Step> Loader::compileStep(const ExpansionLine& line, const Pseudo& pseudo,
+                                                std::string& error) const {
+    Pseudo::Step step{.mnemonic = upper(line.mnemonic), .operands = {}};
+    for (const ExpansionOperand& written : line.operands) {
+        Pseudo::StepOperand operand;
+        operand.depth = written.depth;
+        if (written.depth == 0) {
+            const ExpansionValue& value = written.values.front();
+            if (value.number) {
+                operand.terms.push_back({.operand = std::nullopt, .value = *value.number, .negated = false});
+                operand.part = value.part;
+            } else if (!value.labelRef.empty()) {
+                operand.terms.push_back({.operand = std::nullopt, .labelRef = value.labelRef});
+                operand.part = value.part;
+            } else if (std::optional<size_t> const named = operandNamed(pseudo, value.name)) {
+                operand.whole = named;
+                operand.part = value.part;
+            } else if (std::optional<Pseudo::StepOperand> const fixed = fixedRegister(value.name);
+                       fixed && !fixed->pc && value.part.empty()) {
+                operand = *fixed;
+            } else {
+                error = "'" + value.name + "' is neither one of \"operands\" nor a general register";
+                return std::nullopt;
+            }
+            step.operands.push_back(std::move(operand));
+            continue;
+        }
+        for (const ExpansionValue& value : written.values) {
+            if (!bindValue(value, pseudo, operand, error)) {
+                return std::nullopt;
+            }
+        }
+        if (!operand.part.empty() && operand.terms.size() > 1) {
+            error = "an address part can't be added to other numbers in one operand";
+            return std::nullopt;
+        }
+        if (operand.pc && operand.terms.empty()) {
+            error = "the PC needs a distance: [pc + 0]";
+            return std::nullopt;
+        }
+        if (written.depth == 2 && !operand.pc && !operand.reg && !operand.regOperand) {
+            error = "[[...]] needs a register or PC inside";
+            return std::nullopt;
+        }
+        step.operands.push_back(std::move(operand));
+    }
+    return step;
+}
+
+// Each expansion's instructions are real ones: no pseudo-instruction
+// inside another, so there is no recursion. Each step has a form for
+// every form of the pseudo-instruction. A "when" on a part needs a step
+// that uses that part, whose field keeps it.
+void Loader::checkPseudos() {
+    for (auto& [mnemonic, pseudo] : pseudos) {
+        ProblemsAt const scope(problems, pseudoPointers[mnemonic]);
+        bool real = true;
+        for (const Pseudo::Alternative& alternative : pseudo.alternatives) {
+            for (const Pseudo::Step& step : alternative.steps) {
+                if (pseudos.contains(step.mnemonic) && !pseudos.at(step.mnemonic).partial) {
+                    report(problems, {"instruction '", mnemonic, "': \"becomes\" uses '", step.mnemonic,
+                                      "', another pseudo-instruction; an expansion uses real instructions only"});
+                    real = false;
+                } else if (!encodings.contains(step.mnemonic)) {
+                    report(problems, {"instruction '", mnemonic, "': \"becomes\" uses '", step.mnemonic,
+                                      "', which isn't an instruction"});
+                    real = false;
+                }
+            }
+        }
+        if (real) {
+            checkSteps(mnemonic, pseudo);
+        }
+    }
+}
+
+// The form the encoder would choose for `form` of `real`: as written,
+// else with "local" as "reloc".
+std::optional<Form> Loader::chosenForm(const std::string& real, const Form& form) const {
+    const std::map<std::string, Encoding>& forms = encodings.at(real);
+    for (const Form& tried : {form, replaceWord(form, Word::local, Word::reloc)}) {
+        if (forms.contains(formText(tried))) {
+            return tried;
+        }
+    }
+    return std::nullopt;
+}
+
+void Loader::checkSteps(const std::string& mnemonic, Pseudo& pseudo) {
+    for (Pseudo::Alternative& alternative : pseudo.alternatives) {
+        for (size_t index = 0; index < alternative.steps.size(); ++index) {
+            recordStepForms(mnemonic, pseudo, alternative, index);
+        }
+    }
+    for (Pseudo::Alternative& alternative : pseudo.alternatives) {
+        if (!alternative.part.empty() && !findPartFields(pseudo, alternative)) {
+            report(problems, {"instruction '", mnemonic, "': \"when\" tests ", alternative.part, "(",
+                              pseudo.names[alternative.operand],
+                              "), which none of its expansions uses, so its field is unknown"});
+        }
+    }
+}
+
+// Each form of the pseudo-instruction's real form for `step`; none is
+// a problem.
+void Loader::recordStepForms(const std::string& mnemonic, const Pseudo& pseudo, Pseudo::Alternative& alternative,
+                             size_t index) {
+    Pseudo::Step& step = alternative.steps[index];
+    const std::string& text = alternative.lines[index];
+    for (const Form& form : pseudo.forms) {
+        if (!appliesTo(alternative, form)) {
+            continue;
+        }
+        std::optional<Form> const real = stepForm(step, form);
+        std::optional<Form> const chosen = real ? chosenForm(step.mnemonic, *real) : std::nullopt;
+        if (chosen) {
+            step.forms.emplace(form, *chosen);
+            continue;
+        }
+        std::string const tried = real ? " (" + step.mnemonic + " '" + formText(*real) + "')" : std::string();
+        report(problems, {"instruction '", mnemonic, "': \"becomes\" '", text, "' has no form for ", mnemonic, " '",
+                          formText(form), "'", tried});
+    }
+}
+
+// For a "when" on a part: per form, the field that keeps that part in a
+// step that carries it. False when no step carries it.
+bool Loader::findPartFields(const Pseudo& pseudo, Pseudo::Alternative& alternative) const {
+    bool used = false;
+    for (const Pseudo::Alternative& other : pseudo.alternatives) {
+        for (const Pseudo::Step& step : other.steps) {
+            for (size_t position = 0; position < step.operands.size(); ++position) {
+                if (!carriesPart(step.operands[position], alternative.operand, alternative.part)) {
+                    continue;
+                }
+                used = true;
+                addPartFields(step, position, alternative);
+            }
+        }
+    }
+    return used;
+}
+
+// Per form, the number field of `step`'s operand at `position`.
+void Loader::addPartFields(const Pseudo::Step& step, size_t position, Pseudo::Alternative& alternative) const {
+    for (const auto& [form, real] : step.forms) {
+        const Encoding& encoding = encodings.at(step.mnemonic).at(formText(real));
+        for (const auto& [field, where] : encoding.operandFields) {
+            if (std::cmp_equal(where.position, position) && where.part.starts_with("num")) {
+                alternative.partField.try_emplace(form, field);
             }
         }
     }
@@ -1423,8 +2024,10 @@ std::string modeKey(const std::string& mode) {
     if (!pattern || pattern->size() != 1) {
         return mode;
     }
+    pattern->front().width = 0;
     for (PatternWord& word : pattern->front().words) {
         for (std::string& name : word.names) {
+            name = withoutWidth(name);
             if (isNumberWord(name)) {
                 name = "imm";
             }
@@ -1850,10 +2453,131 @@ void Loader::applyFact(const ChosenSem& chosen, const std::string& key, const Js
     }
 }
 
+namespace {
+
+constexpr int kByteBits = 8;
+
+// A field as it is without byte `dropped`: its pieces there gone, those
+// after it 8 bits lower. False if a piece straddles that byte.
+bool withoutByte(const FieldDef& field, int dropped, FieldDef& result) {
+    result = field;
+    result.pieces.clear();
+    int const low = dropped * kByteBits;
+    int const high = low + kByteBits;
+    for (FieldPiece piece : field.pieces) {
+        int const top = piece.lsb + piece.bits;
+        if (piece.lsb >= low && top <= high) {
+            continue;
+        }
+        if (piece.lsb < high && top > low) {
+            return false;
+        }
+        if (piece.lsb >= high) {
+            piece.lsb -= kByteBits;
+        }
+        result.pieces.push_back(piece);
+    }
+    return true;
+}
+
+} // namespace
+
+// An encoding with an optional field gets its version without that
+// field's byte (plan 0.2:E1.T2), each field changed by it a copy named
+// "<field>~short", so either can be written with the encoder's usual code.
+void InstructionSet::addShortForm(Encoding& encoding, const std::string& context, Problems& problems) {
+    auto const optional = std::ranges::find_if(encoding.format.fields, [&](const std::string& name) {
+        auto const found = fields.find(name);
+        return found != fields.end() && found->second.optional;
+    });
+    if (optional == encoding.format.fields.end() || !encoding.bytes.empty()) {
+        return;
+    }
+    const FieldDef& marker = fields.at(*optional);
+    if (marker.build != Build::con || marker.pieces.size() != 1 ||
+        marker.pieces.front().lsb / kByteBits != (marker.pieces.front().lsb + marker.pieces.front().bits - 1) / kByteBits) {
+        report(problems, {context, R"(: an "optional" field is a "con" field within one byte)"});
+        return;
+    }
+    int const dropped = marker.pieces.front().lsb / kByteBits;
+    Encoding shorter = encoding;
+    shorter.format.size -= 1;
+    shorter.format.fields.clear();
+    shorter.operandFields.clear();
+    shorter.setValues.clear();
+    for (const std::string& name : encoding.format.fields) {
+        FieldDef changed;
+        if (!withoutByte(fields.at(name), dropped, changed)) {
+            report(problems, {context, ": field '", name, "' crosses the optional byte's edge"});
+            return;
+        }
+        if (changed.pieces.empty()) {
+            continue;
+        }
+        std::string renamed = name;
+        if (changed.pieces.size() != fields.at(name).pieces.size() ||
+            changed.pieces.front().lsb != fields.at(name).pieces.front().lsb) {
+            renamed = name + "~short";
+            fields.try_emplace(renamed, changed);
+        }
+        shorter.format.fields.push_back(renamed);
+        if (auto const part = encoding.operandFields.find(name); part != encoding.operandFields.end()) {
+            shorter.operandFields[renamed] = part->second;
+        }
+        if (auto const set = encoding.setValues.find(name); set != encoding.setValues.end()) {
+            shorter.setValues[renamed] = set->second;
+        }
+        if (auto const target = encoding.targets.find(name); target != encoding.targets.end()) {
+            shorter.targets[renamed] = target->second;
+        }
+    }
+    std::erase_if(shorter.format.unused, [&](const std::pair<int, int>& range) {
+        return range.first / kByteBits == dropped;
+    });
+    for (std::pair<int, int>& range : shorter.format.unused) {
+        if (range.first / kByteBits > dropped) {
+            range.first -= kByteBits;
+            range.second -= kByteBits;
+        }
+    }
+    encoding.optionalField = *optional;
+    encoding.withoutOptional = std::make_shared<const Encoding>(std::move(shorter));
+}
+
+namespace {
+
+// A register a form names is R<n> or in the register list.
+void checkNamedRegisters(const std::string& mnemonic, const std::string& text, const Form& form,
+                         const SemanticsScope* names, Problems& problems) {
+    for (const Mode& mode : form) {
+        for (const std::string& name : mode.named) {
+            if (name.empty()) {
+                continue;
+            }
+            bool const numbered = name.size() > 1 && name.front() == 'r' &&
+                                  name.find_first_not_of("0123456789", 1) == std::string::npos;
+            bool const listed = names != nullptr && names->registers != nullptr &&
+                                std::ranges::any_of(*names->registers, [&](const Register& entry) {
+                                    std::string lowered = entry.name;
+                                    std::ranges::transform(lowered, lowered.begin(),
+                                                           [](unsigned char letter) { return std::tolower(letter); });
+                                    return lowered == name;
+                                });
+            if (!numbered && !listed) {
+                report(problems, {"instruction '", mnemonic, "' form '", text, "': '", name,
+                                  "' isn't a mode word (reg, imm, local, reloc, pc) or a register in the list"});
+            }
+        }
+    }
+}
+
+} // namespace
+
 void InstructionSet::load(const nlohmann::json& json, Problems& problems, const SemanticsScope* names) {
     fields.clear();
     encodings.clear();
     pseudoMap.clear();
+    anyWidths = false;
     if (!json.is_object()) {
         problems.emplace_back("the top level must be an object");
         return;
@@ -1862,16 +2586,76 @@ void InstructionSet::load(const nlohmann::json& json, Problems& problems, const 
     loader.run(json);
     std::map<std::string, std::map<std::string, Encoding>> byText;
     loader.take(fields, byText, pseudoMap, problems);
+    for (auto& [mnemonic, forms] : byText) {
+        for (auto& [text, encoding] : forms) {
+            addShortForm(encoding, cat({"instruction '", mnemonic, "' form '", text, "'"}), problems);
+        }
+    }
     // The loader checks forms as text; lookups use their values. A form the
     // loader accepted always parses.
     for (auto& [mnemonic, forms] : byText) {
         std::map<Form, Encoding>& byForm = encodings[mnemonic];
         for (auto& [text, encoding] : forms) {
             if (std::optional<Form> const form = parseForm(text)) {
+                anyWidths = anyWidths || std::ranges::any_of(*form, [](const Mode& mode) {
+                    return !mode.bits.empty() || mode.width != 0 || !mode.named.empty() || !mode.values.empty();
+                });
+                checkNamedRegisters(mnemonic, text, *form, names, problems);
                 byForm.emplace(*form, std::move(encoding));
             }
         }
     }
+}
+
+namespace {
+
+std::string operandName(size_t operand) { return "op" + std::to_string(operand + 1); }
+
+// What fills a step's operand's `part` ("reg1", "num1").
+std::string bindingOf(const Pseudo::StepOperand& operand, const std::string& part) {
+    if (operand.whole) {
+        std::string const source = operandName(*operand.whole) + "." + part;
+        return operand.part.empty() ? source : operand.part + "(" + source + ")";
+    }
+    if (part.starts_with("reg")) {
+        if (operand.regOperand) {
+            return operandName(*operand.regOperand) + ".reg1";
+        }
+        return operand.regText;
+    }
+    std::string text;
+    for (const Pseudo::StepTerm& term : operand.terms) {
+        std::string item = term.operand ? operandName(*term.operand) + ".num1" : std::to_string(term.value);
+        if (!term.labelRef.empty()) {
+            item = term.labelRef;
+        }
+        if (text.empty()) {
+            text = term.negated ? "-" + item : item;
+        } else {
+            text += (term.negated ? " - " : " + ") + item;
+        }
+    }
+    return operand.part.empty() ? text : operand.part + "(" + text + ")";
+}
+
+} // namespace
+
+bool appliesTo(const Pseudo::Alternative& alternative, const Form& form) {
+    if (alternative.test.empty() || alternative.operand >= form.size()) {
+        return true;
+    }
+    const Mode& mode = form[alternative.operand];
+    return mode.depth == 0 && mode.part.empty() && mode.words.size() == 1 && mode.words.front() == Word::imm;
+}
+
+std::map<std::string, std::string> stepBindings(const Pseudo::Step& step, const Encoding& encoding) {
+    std::map<std::string, std::string> bindings;
+    for (const auto& [field, where] : encoding.operandFields) {
+        if (where.position >= 0 && std::cmp_less(where.position, step.operands.size())) {
+            bindings[field] = bindingOf(step.operands[static_cast<size_t>(where.position)], where.part);
+        }
+    }
+    return bindings;
 }
 
 const Encoding* InstructionSet::find(const std::string& mnemonic, const Form& form) const {
@@ -1886,6 +2670,11 @@ const Encoding* InstructionSet::find(const std::string& mnemonic, const Form& fo
 const Encoding* InstructionSet::find(const std::string& mnemonic, std::string_view form) const {
     std::optional<Form> const parsed = parseForm(form);
     return parsed ? find(mnemonic, *parsed) : nullptr;
+}
+
+const std::map<Form, Encoding>* InstructionSet::formsMap(const std::string& mnemonic) const {
+    auto const instruction = encodings.find(mnemonic);
+    return instruction == encodings.end() ? nullptr : &instruction->second;
 }
 
 const Pseudo* InstructionSet::pseudo(const std::string& mnemonic) const {

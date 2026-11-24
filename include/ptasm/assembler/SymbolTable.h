@@ -5,12 +5,20 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "ptasm/assembler/Diagnostics.h"
 
 struct Term;
+
+// The constant AsmParser defines for each formula: a name no source can
+// write (a name can't hold '@'), dropped from the Bom's symbols.
+inline bool isFormulaName(const std::string& name) {
+    constexpr std::string_view kPrefix = "formula@";
+    return name.size() > kPrefix.size() && (name.starts_with(kPrefix) || name.starts_with("FORMULA@"));
+}
 
 // Every name the source defines or declares: labels (an address in a
 // section), .EQU constants, .SET's redefinable constants, and which names
@@ -41,6 +49,28 @@ public:
 	void markExtern(const std::string& name) { externNames.insert(key(name)); }
 	[[nodiscard]] bool isExtern(const std::string& name) const { return externNames.contains(key(name)); }
 
+	// GAS's .type, .size, .local and .comm (plan 0.2:E2.T1).
+	void setType(const std::string& name, const std::string& type) { typeByKey[key(name)] = type; }
+	void setSize(const std::string& name, int64_t size) { sizeByKey[key(name)] = size; }
+	void markLocal(const std::string& name) { localNames.insert(key(name)); }
+	[[nodiscard]] bool isLocal(const std::string& name) const { return localNames.contains(key(name)); }
+	// A name used but defined nowhere in the file: external, as GAS and
+	// llvm-mc make it, for a linker (only -f elf can leave it for one).
+	void markImplicitExtern(const std::string& name);
+	[[nodiscard]] bool isImplicitExtern(const std::string& name) const { return implicitNames.contains(key(name)); }
+	// Whether a name is defined, or declared, in any way.
+	[[nodiscard]] bool isKnown(const std::string& name) const;
+	// A common symbol: a linker allocates `size` bytes, aligned, unless
+	// another file defines it. Its spelling is kept as for a label.
+	struct Common {
+		int64_t size{};
+		int64_t align{};
+	};
+	void addCommon(const std::string& name, Common common);
+	[[nodiscard]] const std::map<std::string, std::string>& types() const { return typeByKey; }
+	[[nodiscard]] const std::map<std::string, int64_t>& sizes() const { return sizeByKey; }
+	[[nodiscard]] const std::map<std::string, Common>& commons() const { return commonByKey; }
+
 	// A label, or an .EXTERN name: a value the linker decides.
 	[[nodiscard]] bool isAddress(const std::string& name) const;
 	// An .EQU or .SET constant (not a label or .EXTERN name).
@@ -61,6 +91,20 @@ public:
 	int64_t evaluate(const std::vector<Term>& terms, size_t line, std::vector<std::string>* externs,
 	                 Diagnostics& diagnostics) const;
 
+	// A label moves to `address` (relaxation's reflow, plan 0.2:E3.T2).
+	void moveLabel(const std::string& name, int64_t address) { valueByKey[key(name)] = address; }
+	// An .EQU constant whose value isn't known yet (it names something
+	// defined later, plan 0.2:E2.A2): a constant to every check, its value
+	// unknown to sizing until setDeferred gives it.
+	void markDeferred(const std::string& name) { deferredNames.insert(key(name)); }
+	[[nodiscard]] bool isDeferred(const std::string& name) const { return deferredNames.contains(key(name)); }
+	void setDeferred(const std::string& name, int64_t value) {
+		valueByKey[key(name)] = value;
+		deferredNames.erase(key(name));
+	}
+	// The formulas' constants (plan 0.2:E2.A1) leave, once assembled: no
+	// output shows them.
+	void dropFormulas();
 	// Every label in `section` moves by `offset` (a named section laid out).
 	void shiftSection(size_t block, int64_t offset);
 	// Section indices renumbered after empty sections are dropped: section i is
@@ -84,4 +128,10 @@ private:
 	std::map<std::string, std::vector<std::pair<size_t, int64_t>>> redefinableByKey;
 	std::set<std::string> globalNames;
 	std::set<std::string> externNames;
+	std::map<std::string, std::string> typeByKey;
+	std::map<std::string, int64_t> sizeByKey;
+	std::set<std::string> localNames;
+	std::set<std::string> implicitNames;
+	std::set<std::string> deferredNames;
+	std::map<std::string, Common> commonByKey;
 };

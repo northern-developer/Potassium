@@ -13,12 +13,16 @@ class  ptasmLexer : public antlr4::Lexer {
 public:
   enum {
     T__0 = 1, T__1 = 2, T__2 = 3, T__3 = 4, T__4 = 5, T__5 = 6, T__6 = 7, 
-    T__7 = 8, T__8 = 9, T__9 = 10, T__10 = 11, ORG = 12, EQU = 13, SET = 14, 
-    GLOBAL = 15, ALIGN = 16, EXTERN = 17, SECTION = 18, TEXT = 19, DATA = 20, 
-    BSS = 21, SPACE = 22, PC = 23, DATA_BYTE = 24, DATA_STRING = 25, DATA_STRINGZ = 26, 
-    DATA_WORD = 27, DATA_LONG = 28, DATA_QUAD = 29, DATA_ADDR = 30, SECTION_NAME = 31, 
-    REG = 32, NAME = 33, NUMBER = 34, BYTE = 35, HEX = 36, COMMENT = 37, 
-    STRING = 38, EOL = 39, WS = 40
+    T__7 = 8, T__8 = 9, T__9 = 10, T__10 = 11, T__11 = 12, T__12 = 13, T__13 = 14, 
+    T__14 = 15, T__15 = 16, T__16 = 17, T__17 = 18, T__18 = 19, T__19 = 20, 
+    T__20 = 21, T__21 = 22, T__22 = 23, T__23 = 24, T__24 = 25, T__25 = 26, 
+    T__26 = 27, T__27 = 28, T__28 = 29, T__29 = 30, ORG = 31, EQU = 32, 
+    SET = 33, GLOBAL = 34, ALIGN = 35, EXTERN = 36, SECTION = 37, TEXT = 38, 
+    DATA = 39, BSS = 40, SPACE = 41, PTR = 42, PC = 43, DATA_BYTE = 44, 
+    DATA_STRING = 45, DATA_STRINGZ = 46, DATA_WORD = 47, DATA_SHORT = 48, 
+    DATA_LONG = 49, DATA_QUAD = 50, DATA_ADDR = 51, SECTION_NAME = 52, REG = 53, 
+    NAME = 54, LABEL_REF = 55, NUMBER = 56, BYTE = 57, HEX = 58, COMMENT = 59, 
+    STRING = 60, EOL = 61, WS = 62
   };
 
   explicit ptasmLexer(antlr4::CharStream *input);

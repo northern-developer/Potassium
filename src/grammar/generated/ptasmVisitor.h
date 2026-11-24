@@ -39,11 +39,21 @@ public:
 
     virtual std::any visitSectionName(ptasmParser::SectionNameContext *context) = 0;
 
+    virtual std::any visitSectionWord(ptasmParser::SectionWordContext *context) = 0;
+
+    virtual std::any visitDottedDirective(ptasmParser::DottedDirectiveContext *context) = 0;
+
+    virtual std::any visitDirectiveArgs(ptasmParser::DirectiveArgsContext *context) = 0;
+
+    virtual std::any visitDirectiveArg(ptasmParser::DirectiveArgContext *context) = 0;
+
     virtual std::any visitLabel(ptasmParser::LabelContext *context) = 0;
 
     virtual std::any visitOperandList(ptasmParser::OperandListContext *context) = 0;
 
     virtual std::any visitOperand(ptasmParser::OperandContext *context) = 0;
+
+    virtual std::any visitBaseMemory(ptasmParser::BaseMemoryContext *context) = 0;
 
     virtual std::any visitMemory(ptasmParser::MemoryContext *context) = 0;
 
@@ -53,7 +63,15 @@ public:
 
     virtual std::any visitAddressTerm(ptasmParser::AddressTermContext *context) = 0;
 
+    virtual std::any visitAddressFormula(ptasmParser::AddressFormulaContext *context) = 0;
+
+    virtual std::any visitNameSuffix(ptasmParser::NameSuffixContext *context) = 0;
+
+    virtual std::any visitScaledTerm(ptasmParser::ScaledTermContext *context) = 0;
+
     virtual std::any visitValue(ptasmParser::ValueContext *context) = 0;
+
+    virtual std::any visitSuffixPart(ptasmParser::SuffixPartContext *context) = 0;
 
     virtual std::any visitAddressPart(ptasmParser::AddressPartContext *context) = 0;
 
@@ -90,8 +108,6 @@ public:
     virtual std::any visitMnemonic(ptasmParser::MnemonicContext *context) = 0;
 
     virtual std::any visitDataDirective(ptasmParser::DataDirectiveContext *context) = 0;
-
-    virtual std::any visitByteList(ptasmParser::ByteListContext *context) = 0;
 
     virtual std::any visitExpressionList(ptasmParser::ExpressionListContext *context) = 0;
 

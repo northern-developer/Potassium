@@ -289,8 +289,10 @@ TEST_CASE("AMD64-negative.asm with -w: two errors become warnings, and the absol
     const std::string source = readFile(base + "/examples/AMD64-negative.asm");
     const Bom bom = assembleText(source, base + "/machines/AMD64.json", diagnosticsText, {.warnOnly = true, .format = "elf"});
     CHECK(diagnosticsText.find("test.asm:39: warning: 'XCHG' isn't an instruction of AMD64") != std::string::npos);
-    CHECK(diagnosticsText.find("test.asm:40: warning: PUSH has no 'imm' form; PUSH accepts: reg\n") != std::string::npos);
-    CHECK(diagnosticsText.find("test.asm:15: warning: 'msg' is an absolute address in code") != std::string::npos);
+    CHECK(diagnosticsText.find("test.asm:40: warning: PUSH has no 'imm' form; PUSH accepts: reg64\n") != std::string::npos);
+    // MOV R6, msg takes the 32-bit sign-extended form, as GAS's mov $msg, %rsi does (R_X86_64_32S).
+    CHECK(diagnosticsText.find("test.asm:15: warning: 'msg' is a 32-bit absolute address; a PIE can't load it") !=
+          std::string::npos);
     CHECK(bom.sections.size() == 5); // the .ORG section, funcs_a, funcs_b, data and .text
 }
 
@@ -340,7 +342,7 @@ TEST_CASE("OR1K-negative.asm with -w: two errors become warnings; hi/lo and an .
     std::string diagnosticsText;
     const std::string source = readFile(base + "/examples/OR1K-negative.asm");
     const Bom bom = assembleText(source, base + "/machines/OR1K.json", diagnosticsText, {.warnOnly = true, .format = "elf"});
-    CHECK(diagnosticsText.find("test.asm:14: warning: 'L.MUL' isn't an instruction of OR1K") != std::string::npos);
+    CHECK(diagnosticsText.find("test.asm:14: warning: 'L.DIV' isn't an instruction of OR1K") != std::string::npos);
     CHECK(diagnosticsText.find("test.asm:15: warning: L.MOVHI has no 'reg, lo(local)' form") != std::string::npos);
     const std::vector<Relocation> relocations = sectionRelocations(bom.sections.front());
     REQUIRE(relocations.size() == 3);

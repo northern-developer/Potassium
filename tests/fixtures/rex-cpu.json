@@ -1,0 +1,236 @@
+{
+  "cpuName": "REX (test fixture: x86's optional REX prefix, plan 0.2:E1.T2)",
+  "description": {
+    "regCount": 16,
+    "regBits": 64,
+    "addressBits": 64,
+    "byteOrder": "little",
+    "relOffset": "after"
+  },
+  "elf": {
+    "eMachine": 62,
+    "elfClass": 64,
+    "relocations": {}
+  },
+  "registers": {
+    "rcx": {
+      "number": 1,
+      "bits": 64
+    },
+    "r8": {
+      "number": 8,
+      "bits": 64
+    },
+    "r9": {
+      "number": 9,
+      "bits": 64
+    },
+    "ecx": {
+      "number": 1,
+      "bits": 32
+    },
+    "r8d": {
+      "number": 8,
+      "bits": 32
+    },
+    "cl": {
+      "number": 1,
+      "bits": 8
+    },
+    "sil": {
+      "number": 6,
+      "bits": 8,
+      "requires": "rex"
+    },
+    "r8b": {
+      "number": 8,
+      "bits": 8
+    }
+  },
+  "syntaxes": {
+    "att": {
+      "suffixes": {
+        "b": 8,
+        "w": 16,
+        "l": 32,
+        "q": 64
+      }
+    }
+  },
+  "fields": {
+    "rex": {
+      "build": "con",
+      "value": "0x4",
+      "bits": 4,
+      "lsb": 4,
+      "optional": true
+    },
+    "rex_w1": {
+      "build": "con",
+      "value": "0x1",
+      "bits": 1,
+      "lsb": 3
+    },
+    "rex_w0": {
+      "build": "con",
+      "value": "0x0",
+      "bits": 1,
+      "lsb": 3
+    },
+    "rex_r0": {
+      "build": "con",
+      "value": "0x0",
+      "bits": 1,
+      "lsb": 2
+    },
+    "rex_x0": {
+      "build": "con",
+      "value": "0x0",
+      "bits": 1,
+      "lsb": 1
+    },
+    "op83": {
+      "build": "con",
+      "value": "0x83",
+      "bits": 8,
+      "lsb": 8
+    },
+    "op80": {
+      "build": "con",
+      "value": "0x80",
+      "bits": 8,
+      "lsb": 8
+    },
+    "mod11": {
+      "build": "con",
+      "value": "0x3",
+      "bits": 2,
+      "lsb": 22
+    },
+    "mod01": {
+      "build": "con",
+      "value": "0x1",
+      "bits": 2,
+      "lsb": 22
+    },
+    "reg000": {
+      "build": "con",
+      "value": "0x0",
+      "bits": 3,
+      "lsb": 19
+    },
+    "rm": {
+      "build": "reg",
+      "pieces": [
+        {
+          "bits": 3,
+          "lsb": 16,
+          "valueLsb": 0
+        },
+        {
+          "bits": 1,
+          "lsb": 0,
+          "valueLsb": 3
+        }
+      ]
+    },
+    "imm8_24": {
+      "build": "imm",
+      "bits": 8,
+      "lsb": 24,
+      "signed": true
+    },
+    "disp8_24": {
+      "build": "imm",
+      "bits": 8,
+      "lsb": 24,
+      "signed": true
+    },
+    "imm8_32": {
+      "build": "imm",
+      "bits": 8,
+      "lsb": 32,
+      "signed": true
+    }
+  },
+  "instructions": {
+    "ADD": {
+      "forms": {
+        "reg64, imm8": {
+          "size": 4,
+          "fields": [
+            "rex",
+            "rex_w1",
+            "rex_r0",
+            "rex_x0",
+            "op83",
+            "mod11",
+            "reg000",
+            "rm",
+            "imm8_24"
+          ],
+          "from": {
+            "rm": "op1.reg1",
+            "imm8_24": "op2.num1"
+          }
+        },
+        "reg32, imm8": {
+          "size": 4,
+          "fields": [
+            "rex",
+            "rex_w0",
+            "rex_r0",
+            "rex_x0",
+            "op83",
+            "mod11",
+            "reg000",
+            "rm",
+            "imm8_24"
+          ],
+          "from": {
+            "rm": "op1.reg1",
+            "imm8_24": "op2.num1"
+          }
+        },
+        "reg8, imm8": {
+          "size": 4,
+          "fields": [
+            "rex",
+            "rex_w0",
+            "rex_r0",
+            "rex_x0",
+            "op80",
+            "mod11",
+            "reg000",
+            "rm",
+            "imm8_24"
+          ],
+          "from": {
+            "rm": "op1.reg1",
+            "imm8_24": "op2.num1"
+          }
+        },
+        "[reg + imm8]:32, imm8": {
+          "size": 5,
+          "fields": [
+            "rex",
+            "rex_w0",
+            "rex_r0",
+            "rex_x0",
+            "op83",
+            "mod01",
+            "reg000",
+            "rm",
+            "disp8_24",
+            "imm8_32"
+          ],
+          "from": {
+            "rm": "op1.reg1",
+            "disp8_24": "op1.num1",
+            "imm8_32": "op2.num1"
+          }
+        }
+      }
+    }
+  }
+}

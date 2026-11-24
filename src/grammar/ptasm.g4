@@ -73,28 +73,67 @@ attInstruction
     : (WS? label)? WS? mnemonic WS? attOperandList
     ;
 
+// GAS's spelling too: .equ name, expr and .set name, expr.
 directive
     : name WS EQU WS expression
     | name WS SET WS expression
+    | EQU WS name WS? ',' WS? expression
+    | SET WS name WS? ',' WS? expression
     | ORG WS expression
     | GLOBAL WS name
     | ALIGN WS expression
     | EXTERN WS name
-    | SECTION WS sectionName
+    | SECTION WS sectionName (WS? ',' WS? directiveArgs)?
     | TEXT
     | DATA
     | BSS
+    | dottedDirective
     ;
 
-// A section name may be conventional and dotted (.data) or plain (data).
+// A section name may be dotted (.data), plain (data) or quoted
+// (".note.GNU-stack"), as GAS writes it.
+// GCC's names include ptasm's keywords (.section .text) and '-'
+// (.note.GNU-stack), written without spaces.
 sectionName
+    : sectionWord ('-' sectionWord)*
+    | STRING
+    ;
+
+sectionWord
     : name
-    | SECTION_NAME
+    | TEXT
+    | DATA
+    | BSS
+    | NUMBER
+    ;
+
+// Any other directive, by its dotted name: GAS's .type, .size, .p2align,
+// .file, .ident, .cfi_*, ... (plan 0.2:E2.T1). Its arguments are read
+// generically; AsmParser knows which directives there are, and what each
+// takes, so an unknown one gets a message naming it.
+dottedDirective
+    : SECTION_NAME (WS directiveArgs)?
+    ;
+
+directiveArgs
+    : directiveArg (WS? ',' WS? directiveArg)*
+    ;
+
+// "aMS", @progbits, %rbx (a register, as .cfi_offset names one), or an
+// expression (a number, a name, .Lfunc_end0 - main).
+directiveArg
+    : STRING
+    | '@' name
+    | attReg
+    | expression
     ;
 
 
+// 1: -- a numbered label, as GNU as writes it (plan 0.2:E3.T1): defined
+// any number of times, named by the nearest one before (1b) or after (1f).
 label
     : name ':'
+    | NUMBER ':'
     ;
 
 operandList
@@ -106,13 +145,23 @@ operandList
 // so an operand is a value, or a bracketed address with its terms in any
 // order; AsmParser sets its mode from which terms are registers.
 operand
-    : value
+    : baseMemory
+    | value
     | memory
     | memoryIndirect
     ;
 
+// GNU as's base-and-displacement shape (plan 0.2:E2.T2): 8(sp),
+// %lo(x)(a0), lo(x)(r3), (sp) -- [base + displacement]. Only a register
+// inside makes it one; AsmParser reads lo(x) and (x) as before.
+baseMemory
+    : value? WS? '(' WS? (registerTerm | name) WS? ')'
+    ;
+
+// Intel's width word before a memory operand: dword ptr [rbp - 4]
+// (plan 0.2:E1.T2); the machine file says which words there are.
 memory
-    : '[' WS? address WS? ']'
+    : (name WS PTR WS?)? '[' WS? address WS? ']'
     ;
 
 memoryIndirect
@@ -125,16 +174,48 @@ address
     : addressTerm (WS? ('+' | '-') WS? addressTerm)*
     ;
 
+// An index register with its scale, either way round: [rdi + 4*rcx],
+// [rdi + rcx*4] (plan 0.2:E1.T2).
+// Inside brackets a part after the symbol takes the one name before it:
+// [rip + sym@GOTPCREL].
 addressTerm
-    : '-'? WS? (addressPart | registerTerm | name | number)
+    : '-'? WS? (addressPart | nameSuffix | scaledTerm | registerTerm | addressFormula)
+    ;
+
+// A name, a number, or a formula above + and - (plan 0.2:E2.A1):
+// [rbp - 2*4], [rbp + (1+2)*4]; inside parentheses, any expression.
+addressFormula
+    : '(' WS? expression WS? ')'
+    | ('~' | '!') WS? addressFormula
+    | addressFormula WS? ('*' | '/' | '%' | '<<' | '>>') WS? addressFormula
+    | addressFormula WS? ('|' | '&' | '^' | '!') WS? addressFormula
+    | name
+    | number
+    ;
+
+nameSuffix
+    : name WS? '@' WS? name
+    ;
+
+scaledTerm
+    : (registerTerm | name) WS? '*' WS? number
+    | number WS? '*' WS? (registerTerm | name)
     ;
 
 // An operand's number, or one part of an address written PART(expr):
 // %hi(msg) and %lo(msg) (RISC-V), hi(msg), ha(msg) and lo(msg) (OR1K).
 // Which parts exist is up to the cpu.json's forms.
+// sym@PLT, sym@GOTPCREL: an address part written after the symbol
+// (plan 0.2:E2.T1, decision 6), kept as "@plt"; which exist is up to the
+// machine file's forms, as for %hi.
 value
     : addressPart
+    | suffixPart
     | expression
+    ;
+
+suffixPart
+    : expression WS? '@' WS? name
     ;
 
 addressPart
@@ -151,9 +232,23 @@ registerTerm
 // A sum of names and numbers; the first may be negated (`-16`, `-msg + 4`).
 // A register here is a register operand when it stands alone, and an
 // error anywhere else (registers aren't values).
+// GNU as's expressions (plan 0.2:E2.A1), its levels highest first:
+// the unary operators, then * / % << >>, then | & ^ ! (or not), then +
+// - and the comparisons, then && ||; each level left to right. A sum of
+// names and numbers is the operand's terms; any other part is a formula
+// (AsmParser).
 expression
-    : '-'? WS? (name | number | registerTerm)
-    | expression WS? ( '+'| '-') WS? (name | number | registerTerm)
+    : '(' WS? expression WS? ')'
+    | ('-' | '+' | '~' | '!') WS? expression
+    | expression WS? ('*' | '/' | '%' | '<<' | '>>') WS? expression
+    | expression WS? ('|' | '&' | '^' | '!') WS? expression
+    | expression WS? ('+' | '-' | '==' | '!=' | '<>' | '<=' | '>=' | '<' | '>') WS? expression
+    | expression WS? ('&&' | '||') WS? expression
+    | name
+    | number
+    | registerTerm
+    | '.'
+    | LABEL_REF
     ;
 
 // AT&T addressing modes (ROADMAP.md's Ticket 4 "addressing-mode
@@ -215,24 +310,31 @@ attIndexed
 // not implemented yet -- this is the grammar shape alone, matching the
 // real AT&T form exactly (displacement, base register, index register,
 // and a constant scale, in that order).
+// The displacement and the scale may be left out, as GAS allows:
+// (%rdi,%rcx,4), (%rdi,%rcx) (plan 0.2:E1.T2).
 attScaledIndex
-    : attDisplacement WS? '(' WS? attReg WS? ',' WS? attReg WS? ',' WS? number WS? ')'
+    : attDisplacement? WS? '(' WS? attReg WS? ',' WS? attReg WS? (',' WS? number WS?)? ')'
     ;
 
 // `*%reg`: AT&T's explicit indirect jump/call target marker -- not its
 // own ArgType, resolves to the same `regindex` meaning as a bare
 // `(%reg)` (see the reference table) once the Visitor-side mapping for
 // it exists.
+// `*%reg` (the register's value) and `*mem` (a jump through memory), as
+// GAS reads them.
 attIndirectTarget
-    : '*' WS? attReg
+    : '*' WS? (attScaledIndex | attIndexed | attRegisterIndirect | attReg)
     ;
 
 string_
     : STRING
     ;
 
+// A dotted name (.LBB0_2, .L.str.1) is a name too; a line starting with
+// one is a label when a ':' follows it, else a directive.
 name
     : NAME
+    | SECTION_NAME
     ;
 
 number
@@ -246,18 +348,15 @@ mnemonic
     ;
     
 dataDirective
-    : DATA_BYTE WS byteList
+    : DATA_BYTE WS expressionList
     | DATA_STRING WS STRING
     | DATA_STRINGZ WS STRING
     | DATA_WORD WS expressionList
+    | DATA_SHORT WS expressionList
     | DATA_LONG WS expressionList
     | DATA_QUAD WS expressionList
     | DATA_ADDR WS expressionList
-    | SPACE WS expression
-    ;
-
-byteList
-    : BYTE ( WS? ',' WS? BYTE )*
+    | SPACE WS expression (WS? ',' WS? expression)? // .space size, fill (plan 0.2:E2.A9)
     ;
 
 // .WORD/.LONG/.INT/.QUAD/.ADDR's items: expressions, labels included
@@ -320,6 +419,12 @@ BSS
 // Reserves n zero bytes (no file bytes in a .bss section).
 SPACE
     : '.SPACE'
+    | '.ZERO'
+    ;
+
+// Intel's `dword ptr`: a keyword, as it is in GAS's Intel syntax.
+PTR
+    : 'PTR'
     ;
 
 // The program counter on every CPU (E1.T1 decision 17). Other spellings
@@ -344,10 +449,18 @@ DATA_STRING
 // terminator" vs. "a raw ASCII string, no terminator").
 DATA_STRINGZ
     : '.ASCIZ'
+    | '.STRING'
     ;
 
+// .WORD's size is the machine file's (syntaxes.gas.word: 4 bytes on
+// RISC-V and OR1K, plan 0.2:E2.T2); .SHORT and .HALF are always 2.
 DATA_WORD
     : '.WORD'
+    ;
+
+DATA_SHORT
+    : '.SHORT'
+    | '.HALF'
     ;
 
 DATA_LONG
@@ -386,6 +499,11 @@ NAME
     : [_A-Z] [_A-Z0-9.]*
     ;
 
+// 1b, 1f: a numbered label's nearest definition before or after.
+LABEL_REF
+    : [0-9]+ [BF]
+    ;
+
 NUMBER
     : [0-9]+
     ;
@@ -405,8 +523,9 @@ COMMENT
     : (';' | '--' | '#') ~ [\r\n]*
     ;
 
+// GAS's escapes: \n, \t, \", \\, \NNN (octal), \xHH, ...
 STRING
-    : '"' ~ ["]* '"'
+    : '"' (~ ["\\\r\n] | '\\' ~ [\r\n])* '"'
     ;
 
 EOL

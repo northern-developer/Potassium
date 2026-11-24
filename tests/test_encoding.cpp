@@ -2,13 +2,16 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #include "ptasm/assembler/Bom.h"
+#include "ptasm/cpu/Form.h"
 #include "ptasm/cpu/Machine.h"
 #include "ptasm/assembler/Syntax.h"
 
@@ -183,3 +186,164 @@ TEST_CASE("Address parts in AT&T syntax: $%hi(x) and %lo(x)(%reg)") {
     CHECK(allBytes(bom) ==
           std::vector<std::uint8_t>{0x37, 0x65, 0x34, 0x12, 0x13, 0x05, 0xf5, 0xff, 0x23, 0x2c, 0xb5, 0x66});
 }
+
+TEST_CASE("A form chosen by operand width and value range, as llvm-mc chooses (plan 0.2:E1.T2)") {
+    const std::string machine = std::string(PTASM_SOURCE_DIR) + "/tests/fixtures/widths-cpu.json";
+    auto const bytesOf = [&](const std::string& source, Syntax syntax, std::string& diagnosticsText) {
+        Bom const bom = assembleText(source, machine, diagnosticsText, {.syntax = syntax});
+        std::vector<std::uint8_t> bytes;
+        for (const Section& section : bom.sections) {
+            for (const Statement& line : section.lines) {
+                bytes.insert(bytes.end(), line.bytes.begin(), line.bytes.end());
+            }
+        }
+        return bytes;
+    };
+    std::string diagnosticsText;
+    // llvm-mc 21's bytes for the same lines.
+    std::vector<std::uint8_t> const expected = {
+        0x48, 0x83, 0xc1, 0x08,                                     // addq $8, %rcx: imm8
+        0x48, 0x81, 0xc1, 0xe8, 0x03, 0x00, 0x00,                   // addq $1000, %rcx: imm32
+        0x83, 0xc1, 0x08,                                           // addl $8, %ecx
+        0x81, 0xc1, 0xc8, 0x00, 0x00, 0x00,                         // addl $200, %ecx: 200 isn't a signed 8 bits
+        0x83, 0x41, 0x08, 0xff,                                     // addl $-1, 8(%rcx): disp8, imm8
+        0x83, 0x81, 0xe8, 0x03, 0x00, 0x00, 0x01,                   // addl $1, 1000(%rcx): disp32
+        0x81, 0x41, 0x08, 0xe8, 0x03, 0x00, 0x00,                   // addl $1000, 8(%rcx)
+        0x81, 0x81, 0xe8, 0x03, 0x00, 0x00, 0xe8, 0x03, 0x00, 0x00, // addl $1000, 1000(%rcx)
+    };
+    CHECK(bytesOf("addq $8, %rcx\naddq $1000, %rcx\naddl $8, %ecx\naddl $200, %ecx\naddl $-1, 8(%rcx)\n"
+                  "addl $1, 1000(%rcx)\naddl $1000, 8(%rcx)\naddl $1000, 1000(%rcx)\n",
+                  Syntax::att, diagnosticsText) == expected);
+    CHECK(diagnosticsText.empty());
+    // Intel: the width from the registers, or `dword ptr`; a constant from .EQU.
+    CHECK(bytesOf("N .EQU 8\nadd rcx, N\nadd dword ptr [rcx + 8], -1\n", Syntax::intel, diagnosticsText) ==
+          std::vector<std::uint8_t>{0x48, 0x83, 0xc1, 0x08, 0x83, 0x41, 0x08, 0xff});
+    // An alias gives a memory operand's width.
+    CHECK(bytesOf("addlong $-1, 8(%rcx)\n", Syntax::att, diagnosticsText) ==
+          std::vector<std::uint8_t>{0x83, 0x41, 0x08, 0xff});
+
+    bytesOf("addl $1, %rcx\n", Syntax::att, diagnosticsText);
+    CHECK(diagnosticsText.find("the suffix says 32 bits, and no register operand is 32-bit") != std::string::npos);
+    bytesOf("add [rcx + 8], 1\n", Syntax::intel, diagnosticsText);
+    CHECK(diagnosticsText.find("ADD has no '[reg64 + imm], imm' form (the memory operand's width isn't given") !=
+          std::string::npos);
+    bytesOf("add rcx, eax\n", Syntax::intel, diagnosticsText);
+    CHECK(diagnosticsText.find("ADD has no 'reg64, reg32' form") != std::string::npos);
+    bytesOf("add tbyte ptr [rcx + 8], 1\n", Syntax::intel, diagnosticsText);
+    CHECK(diagnosticsText.find("'tbyte ptr' isn't a width this machine file names") != std::string::npos);
+}
+
+TEST_CASE("A form naming a register beats the general ones; an error form is reported (plan 0.2:E1.A2)") {
+    const std::string machine = std::string(PTASM_SOURCE_DIR) + "/tests/fixtures/widths-cpu.json";
+    std::string diagnosticsText;
+    auto const bytesOf = [&](const std::string& source) {
+        Bom const bom = assembleText(source, machine, diagnosticsText, {.syntax = Syntax::att});
+        std::vector<std::uint8_t> bytes;
+        for (const Section& section : bom.sections) {
+            for (const Statement& line : section.lines) {
+                bytes.insert(bytes.end(), line.bytes.begin(), line.bytes.end());
+            }
+        }
+        return bytes;
+    };
+    // llvm-mc 21's bytes: the accumulator's short form, its general imm8
+    // form (smaller still), [rsp] with a SIB byte, and [rcx] without.
+    CHECK(bytesOf("addq $1000, %rax\naddq $8, %rax\naddl $1, 8(%rsp)\naddl $1, 8(%rcx)\n") ==
+          std::vector<std::uint8_t>{0x48, 0x05, 0xe8, 0x03, 0x00, 0x00, 0x48, 0x83, 0xc0, 0x08, 0x83, 0x44, 0x24,
+                                    0x08, 0x01, 0x83, 0x41, 0x08, 0x01});
+    CHECK(diagnosticsText.empty());
+    // The general [reg + imm] form would encode %rsp wrongly; the named one is an error.
+    bytesOf("addl $1, 1000(%rsp)\n");
+    CHECK(diagnosticsText.find("ADD: the test fixture has no [rsp + disp32] form") != std::string::npos);
+    // A name that is no register is the machine file's error.
+    nlohmann::json bad = nlohmann::json::parse(readFile(machine));
+    bad["instructions"]["ADD"]["forms"]["rbx, imm8"] = bad["instructions"]["ADD"]["forms"]["rax, imm8"];
+    std::vector<std::string> const problems = loadProblems(bad);
+    CHECK(std::ranges::any_of(problems, [](const std::string& problem) {
+        return problem.find("'rbx' isn't a mode word (reg, imm, local, reloc, pc) or a register in the list") !=
+               std::string::npos;
+    }));
+}
+
+TEST_CASE("An optional prefix byte, left out when it holds only its fixed bits (x86's REX, plan 0.2:E1.T2)") {
+    const std::string machine = std::string(PTASM_SOURCE_DIR) + "/tests/fixtures/rex-cpu.json";
+    std::string diagnosticsText;
+    Bom const bom = assembleText("addq $8, %r8\naddl $8, %r8d\naddl $8, %ecx\naddq $8, %rcx\naddl $1, 8(%r9)\n"
+                                 "addl $1, 8(%rcx)\naddb $1, %sil\naddb $1, %cl\naddb $1, %r8b\n",
+                                 machine, diagnosticsText, {.syntax = Syntax::att});
+    REQUIRE(diagnosticsText.empty());
+    std::vector<std::uint8_t> bytes;
+    for (const Section& section : bom.sections) {
+        for (const Statement& line : section.lines) {
+            bytes.insert(bytes.end(), line.bytes.begin(), line.bytes.end());
+        }
+    }
+    // llvm-mc 21's bytes: REX.W, REX.B from a register's fourth bit, no REX
+    // at all for %ecx, %cl and 8(%rcx), and a bare REX for %sil.
+    std::vector<std::uint8_t> const expected = {
+        0x49, 0x83, 0xc0, 0x08, 0x41, 0x83, 0xc0, 0x08, 0x83, 0xc1, 0x08, 0x48, 0x83, 0xc1, 0x08,
+        0x41, 0x83, 0x41, 0x08, 0x01, 0x83, 0x41, 0x08, 0x01, 0x40, 0x80, 0xc6, 0x01, 0x80, 0xc1, 0x01,
+        0x41, 0x80, 0xc0, 0x01,
+    };
+    CHECK(bytes == expected);
+
+    nlohmann::json bad = nlohmann::json::parse(readFile(machine));
+    bad["fields"]["rex"]["build"] = "imm";
+    CHECK(std::ranges::any_of(loadProblems(bad), [](const std::string& problem) {
+        return problem.find("an \"optional\" field is a \"con\" field within one byte") != std::string::npos;
+    }));
+    bad = nlohmann::json::parse(readFile(machine));
+    constexpr int kNotAName = 5;
+    bad["registers"]["sil"]["requires"] = kNotAName;
+    CHECK(std::ranges::any_of(loadProblems(bad), [](const std::string& problem) {
+        return problem.find("\"requires\" names an optional field, as a string") != std::string::npos;
+    }));
+}
+
+TEST_CASE("A scaled index with no displacement or scale, *%reg, and Intel's [base + index*scale], as llvm-mc") {
+    const std::string machine = std::string(PTASM_SOURCE_DIR) + "/machines/AMD64.json";
+    auto const bytesOf = [&](const std::string& source, Syntax syntax) {
+        std::string diagnosticsText;
+        Bom const bom = assembleText(source, machine, diagnosticsText, {.syntax = syntax});
+        CHECK_MESSAGE(diagnosticsText.empty(), diagnosticsText);
+        std::vector<std::uint8_t> bytes;
+        for (const Section& section : bom.sections) {
+            for (const Statement& line : section.lines) {
+                bytes.insert(bytes.end(), line.bytes.begin(), line.bytes.end());
+            }
+        }
+        return bytes;
+    };
+    // llvm-mc 21's bytes, for both syntaxes.
+    std::vector<std::uint8_t> const expected = {0x03, 0x04, 0x8f, 0x48, 0x8d, 0x04, 0x0f, 0xff, 0xe0,
+                                                0x03, 0x44, 0x8f, 0x08, 0x8b, 0x44, 0x4d, 0x00};
+    CHECK(bytesOf("addl (%rdi,%rcx,4), %eax\nleaq (%rdi,%rcx), %rax\njmpq *%rax\naddl 8(%rdi,%rcx,4), %eax\n"
+                  "movl (%rbp,%rcx,2), %eax\n",
+                  Syntax::att) == expected);
+    CHECK(bytesOf("add eax, dword ptr [rdi + rcx*4]\nlea rax, [rdi + rcx]\njmp rax\n"
+                  "add eax, dword ptr [rdi + 4*rcx + 8]\nmov eax, dword ptr [rbp + rcx*2]\n",
+                  Syntax::intel) == expected);
+}
+
+TEST_CASE("A value word, imm=1, takes only that constant and beats the general forms (plan 0.2:E1.T2)") {
+    const std::string machine = std::string(PTASM_SOURCE_DIR) + "/machines/AMD64.json";
+    std::string diagnosticsText;
+    Bom const bom = assembleText("shrl $1, %eax\nshrq $1, %r9\nshrl $2, %eax\nshll $1, 8(%rbx)\nN .EQU 1\nshrl $N, %eax\n",
+                                 machine, diagnosticsText, {.syntax = Syntax::att});
+    REQUIRE(diagnosticsText.empty());
+    std::vector<std::uint8_t> bytes;
+    for (const Section& section : bom.sections) {
+        for (const Statement& line : section.lines) {
+            bytes.insert(bytes.end(), line.bytes.begin(), line.bytes.end());
+        }
+    }
+    // llvm-mc 21's bytes: D1 for a shift by 1, C1 with the count otherwise.
+    CHECK(bytes == std::vector<std::uint8_t>{0xd1, 0xe8, 0x49, 0xd1, 0xe9, 0xc1, 0xe8, 0x02, 0xd1, 0x63, 0x08, 0xd1, 0xe8});
+    std::optional<ptasm::Form> const form = ptasm::parseForm("reg32, imm=1");
+    REQUIRE(form.has_value());
+    if (form) {
+        CHECK(ptasm::formText(*form) == "reg32, imm=1");
+        CHECK(ptasm::valueOf((*form)[1], 0) == 1);
+    }
+}
+

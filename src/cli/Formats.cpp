@@ -36,7 +36,8 @@ constexpr std::array kFormats{
 		             }
 		             return std::make_unique<ElfWriter>(DebugSource{.name = settings.sourceName,
 		                                                            .directory = settings.directory,
-		                                                            .producer = std::string("ptasm ") + PTASM_VERSION});
+		                                                            .producer = std::string("ptasm ") + PTASM_VERSION,
+		                                                            .sourceMap = settings.sourceMap});
 	             }},
 };
 

@@ -22,8 +22,31 @@ struct Mode {
     // The address part its number is ("%hi" in "%hi(local)"); empty for a
     // whole number.
     std::string part;
+    // Each word's width (plan 0.2:E1.T2): `reg32`, `imm8`; 0 for any.
+    // Empty when no word has one, so a form without widths compares as
+    // before.
+    std::vector<int> bits;
+    // A memory operand's width, after its brackets: `[reg + imm]:32`; 0 for any.
+    int width = 0;
+    // A register word that names one register (plan 0.2:E1.A2): "rsp" in
+    // `[rsp + imm8]`, lower case; "" for any. Empty when none does.
+    std::vector<std::string> named;
+    // A number word that takes one constant only (plan 0.2:E1.T2):
+    // `imm=1`. Empty when none does.
+    std::vector<std::optional<int64_t>> values;
     friend auto operator<=>(const Mode&, const Mode&) = default;
 };
+
+// A word's width, 0 for any.
+inline int bitsOf(const Mode& mode, size_t word) { return word < mode.bits.size() ? mode.bits[word] : 0; }
+// The constant a number word takes, if only one.
+inline std::optional<int64_t> valueOf(const Mode& mode, size_t word) {
+    return word < mode.values.size() ? mode.values[word] : std::nullopt;
+}
+// The register a word names, "" for any.
+inline std::string namedOf(const Mode& mode, size_t word) {
+    return word < mode.named.size() ? mode.named[word] : std::string();
+}
 
 // One mode per operand, in Intel order: what an instruction's encoding
 // is looked up by. Empty for no operands.
@@ -40,5 +63,10 @@ std::string modeText(const Mode& mode);
 // Every `from` word in the form becomes `to` (the "local" -> "reloc"
 // fallback).
 Form replaceWord(Form form, Word from, Word to);
+
+// "reg32" -> "reg", "imm8" -> "imm": a pattern word without its width.
+std::string withoutWidth(const std::string& word);
+// The width a pattern word carries: 32 for "reg32", 0 for "reg".
+int widthOf(const std::string& word);
 
 } // namespace ptasm

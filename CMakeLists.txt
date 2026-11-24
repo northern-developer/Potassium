@@ -7,7 +7,7 @@ include(${cpp-library_SOURCE_DIR}/cpp-library.cmake)
 
 cpp_library_enable_dependency_tracking()
 # The release version, set here; ptasm --version reports it.
-set(PTASM_VERSION 0.2.2)
+set(PTASM_VERSION 0.2.3)
 project(ptasm-core VERSION ${PTASM_VERSION} LANGUAGES CXX)
 # cpp-library otherwise takes its version from the latest git tag.
 set(CPP_LIBRARY_VERSION ${PTASM_VERSION})
@@ -38,9 +38,9 @@ cpp_library_setup(
     HEADERS assembler/Assembler.h assembler/Encoder.h cpu/Form.h assembler/SourceStatement.h assembler/SymbolTable.h assembler/Layout.h assembler/OperandClassifier.h assembler/AsmParser.h assembler/Bom.h writers/ObjectWriter.h writers/BinWriter.h writers/IntelHexWriter.h writers/SRecordWriter.h
             assembler/Diagnostics.h assembler/SyntaxErrorListener.h cpu/InstructionSet.h
             writers/ListingWriter.h writers/ElfWriter.h writers/RecordWriter.h cpu/Machine.h cpu/Cpu.h assembler/Syntax.h cli/Formats.h cli/Cli.h
-    SOURCES assembler/Assembler.cpp assembler/Encoder.cpp assembler/SymbolTable.cpp assembler/Layout.cpp assembler/OperandClassifier.cpp assembler/AsmParser.cpp writers/BinWriter.cpp writers/IntelHexWriter.cpp writers/SRecordWriter.cpp writers/RecordWriter.cpp writers/ListingWriter.cpp
+    SOURCES assembler/Assembler.cpp assembler/Encoder.cpp assembler/SymbolTable.cpp assembler/Layout.cpp assembler/OperandClassifier.cpp assembler/AsmParser.cpp assembler/GasDirectives.cpp assembler/Includes.cpp writers/BinWriter.cpp writers/IntelHexWriter.cpp writers/SRecordWriter.cpp writers/RecordWriter.cpp writers/ListingWriter.cpp
             writers/ElfWriter.cpp writers/DwarfWriter.cpp cli/Formats.cpp cli/Cli.cpp writers/ObjectWriter.cpp
-    TESTS test_examples.cpp test_source.cpp test_encoding.cpp test_elf.cpp test_errors.cpp
+    TESTS test_examples.cpp test_source.cpp test_encoding.cpp test_elf.cpp test_errors.cpp test_frames.cpp
           test_instruction_set.cpp test_cli.cpp test_diagnostics.cpp test_machine_file.cpp test_semantics.cpp
     REQUIRES_CPP_VERSION 20
 )
@@ -78,7 +78,7 @@ if(BUILD_TESTING)
     target_compile_definitions(test_cli PRIVATE PTASM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
                                                 PTASM_VERSION="${PTASM_VERSION}")
     # The pipeline tests, one per area, all through tests/harness.h.
-    foreach(pipelineTest test_examples test_source test_encoding test_elf test_errors)
+    foreach(pipelineTest test_examples test_source test_encoding test_elf test_errors test_frames)
         target_link_libraries(${pipelineTest} PRIVATE nlohmann_json::nlohmann_json)
         target_compile_definitions(${pipelineTest} PRIVATE PTASM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     endforeach()
@@ -124,6 +124,8 @@ find_program(PTASM_LLDB NAMES lldb)
 find_program(PTASM_RISCV_AS NAMES riscv64-unknown-elf-as riscv32-unknown-elf-as)
 find_program(PTASM_RISCV_OBJCOPY NAMES riscv64-unknown-elf-objcopy riscv32-unknown-elf-objcopy)
 find_program(PTASM_RISCV_OBJDUMP NAMES riscv64-unknown-elf-objdump riscv32-unknown-elf-objdump)
+# 0.2:E2.T1's reference for clang's output: llvm-mc.
+find_program(PTASM_LLVM_MC NAMES llvm-mc llvm-mc-21)
 find_package(Python3 COMPONENTS Interpreter)
 set(PTASM_ON_X86_64 OFF)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
@@ -314,6 +316,251 @@ if(BUILD_TESTING)
         set_tests_properties(abi-or1k PROPERTIES LABELS abi)
     endif()
 
+    # Compiler input (0.2:E2.T1): the same source through ptasm and
+    # llvm-mc, the objects compared as the Ticket's decision 3 defines.
+    if(Python3_FOUND AND PTASM_LLVM_MC)
+        add_test(NAME compiler-directives-amd64
+                 COMMAND ${CMAKE_COMMAND}
+                         -DPTASM=$<TARGET_FILE:ptasm>
+                         -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/AMD64.json
+                         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/directives.s
+                         -DLLVM_MC=${PTASM_LLVM_MC}
+                         -DTRIPLE=x86_64-linux-gnu
+                         -DPYTHON=${Python3_EXECUTABLE}
+                         -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/compiler-directives-amd64
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
+        set_tests_properties(compiler-directives-amd64 PROPERTIES LABELS compiler)
+        # Branch relaxation (0.2:E3.T2): jumps at the edge of rel8's reach.
+        add_test(NAME compiler-relaxation-amd64
+                 COMMAND ${CMAKE_COMMAND}
+                         -DPTASM=$<TARGET_FILE:ptasm>
+                         -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/AMD64.json
+                         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/relaxation.s
+                         -DLLVM_MC=${PTASM_LLVM_MC}
+                         -DTRIPLE=x86_64-linux-gnu
+                         -DPYTHON=${Python3_EXECUTABLE}
+                         -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/compiler-relaxation-amd64
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
+        set_tests_properties(compiler-relaxation-amd64 PROPERTIES LABELS compiler)
+        # Formulas (0.2:E2.A1), in both syntaxes.
+        foreach(stem formulas formulas-intel)
+            set(syntax att)
+            if(stem STREQUAL "formulas-intel")
+                set(syntax intel)
+            endif()
+            add_test(NAME compiler-${stem}-amd64
+                     COMMAND ${CMAKE_COMMAND}
+                             -DPTASM=$<TARGET_FILE:ptasm>
+                             -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/AMD64.json
+                             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/${stem}.s
+                             -DSYNTAX=${syntax}
+                             -DLLVM_MC=${PTASM_LLVM_MC}
+                             -DTRIPLE=x86_64-linux-gnu
+                             -DPYTHON=${Python3_EXECUTABLE}
+                             -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/compiler-${stem}-amd64
+                             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
+            set_tests_properties(compiler-${stem}-amd64 PROPERTIES LABELS compiler)
+        endforeach()
+        # Unwind information (0.2:E4.T3).
+        add_test(NAME compiler-frames-amd64
+                 COMMAND ${CMAKE_COMMAND}
+                         -DPTASM=$<TARGET_FILE:ptasm>
+                         -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/AMD64.json
+                         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/frames.s
+                         -DLLVM_MC=${PTASM_LLVM_MC}
+                         -DTRIPLE=x86_64-linux-gnu
+                         -DPYTHON=${Python3_EXECUTABLE}
+                         -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/compiler-frames-amd64
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
+        set_tests_properties(compiler-frames-amd64 PROPERTIES LABELS compiler)
+        # Values known only later (0.2:E2.A2).
+        add_test(NAME compiler-deferred-amd64
+                 COMMAND ${CMAKE_COMMAND}
+                         -DPTASM=$<TARGET_FILE:ptasm>
+                         -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/AMD64.json
+                         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/deferred.s
+                         -DLLVM_MC=${PTASM_LLVM_MC}
+                         -DTRIPLE=x86_64-linux-gnu
+                         -DPYTHON=${Python3_EXECUTABLE}
+                         -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/compiler-deferred-amd64
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
+        set_tests_properties(compiler-deferred-amd64 PROPERTIES LABELS compiler)
+        # Every form of AMD64.json, one line each, from scripts/gen-amd64.py.
+        add_test(NAME compiler-forms-amd64
+                 COMMAND ${CMAKE_COMMAND}
+                         -DPTASM=$<TARGET_FILE:ptasm>
+                         -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/AMD64.json
+                         -DFORMS_GENERATOR=${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen-amd64.py
+                         -DLLVM_MC=${PTASM_LLVM_MC}
+                         -DTRIPLE=x86_64-linux-gnu
+                         -DPYTHON=${Python3_EXECUTABLE}
+                         -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/compiler-forms-amd64
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
+        set_tests_properties(compiler-forms-amd64 PROPERTIES LABELS compiler)
+    endif()
+    # E2.T1's survey: clang's own output for these C files, unmodified, must
+    # match llvm-mc's object; regenerated each run, as the link tests' is.
+    if(Python3_FOUND AND PTASM_LLVM_MC AND PTASM_CLANG)
+        foreach(csource IN ITEMS link/program compiler/loops compiler/data compiler/calls)
+            get_filename_component(stem ${csource} NAME)
+            add_test(NAME compiler-survey-${stem}
+                     COMMAND ${CMAKE_COMMAND}
+                             -DPTASM=$<TARGET_FILE:ptasm>
+                             -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/AMD64.json
+                             -DCSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/${csource}.c
+                             -DCLANG=${PTASM_CLANG}
+                             -DLLVM_MC=${PTASM_LLVM_MC}
+                             -DTRIPLE=x86_64-linux-gnu
+                             -DPYTHON=${Python3_EXECUTABLE}
+                             -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/compiler-survey-${stem}
+                             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
+            set_tests_properties(compiler-survey-${stem} PROPERTIES LABELS compiler)
+        endforeach()
+    endif()
+    # E2.T2's survey for OR1K: GCC's own output for the same C files,
+    # unmodified, must match GNU as's object.
+    if(Python3_FOUND AND PTASM_OR1K_GCC AND PTASM_OR1K_AS)
+        foreach(csource IN ITEMS link/program compiler/loops compiler/data compiler/calls)
+            get_filename_component(stem ${csource} NAME)
+            add_test(NAME gcc-survey-or1k-${stem}
+                     COMMAND ${CMAKE_COMMAND}
+                             -DPTASM=$<TARGET_FILE:ptasm>
+                             -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/OR1K.json
+                             -DCSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/${csource}.c
+                             -DGCC=${PTASM_OR1K_GCC}
+                             -DAS=${PTASM_OR1K_AS}
+                             -DPYTHON=${Python3_EXECUTABLE}
+                             -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/gcc-survey-or1k-${stem}
+                             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/gcc_reference.cmake)
+            set_tests_properties(gcc-survey-or1k-${stem} PROPERTIES LABELS compiler)
+        endforeach()
+    endif()
+    # And for RV32I: GNU as with -mno-relax, as ptasm asks for no linker
+    # relaxation; its relocations against local labels read as against
+    # their sections (the known deviation, plan 0.2:E2.T2).
+    if(Python3_FOUND AND PTASM_RISCV_GCC AND PTASM_RISCV_AS)
+        foreach(csource IN ITEMS link/program compiler/loops compiler/data compiler/calls)
+            get_filename_component(stem ${csource} NAME)
+            add_test(NAME gcc-survey-rv32i-${stem}
+                     COMMAND ${CMAKE_COMMAND}
+                             -DPTASM=$<TARGET_FILE:ptasm>
+                             -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
+                             -DCSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/${csource}.c
+                             -DGCC=${PTASM_RISCV_GCC}
+                             "-DGCC_FLAGS=-march=rv32i|-mabi=ilp32"
+                             -DAS=${PTASM_RISCV_AS}
+                             "-DAS_FLAGS=-march=rv32i|-mabi=ilp32|-mno-relax"
+                             -DCOMPARE_FLAGS=--local-as-section
+                             -DPYTHON=${Python3_EXECUTABLE}
+                             -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/gcc-survey-rv32i-${stem}
+                             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/gcc_reference.cmake)
+            set_tests_properties(gcc-survey-rv32i-${stem} PROPERTIES LABELS compiler)
+        endforeach()
+    endif()
+    # GCC's RV32I thread-local variables (plan 0.2:E3.A11): local-exec TLS,
+    # its %tprel_add markers, .tbss and .tdata; the object is GNU as's.
+    if(Python3_FOUND AND PTASM_RISCV_GCC AND PTASM_RISCV_AS)
+        add_test(NAME gcc-tls-rv32i
+                 COMMAND ${CMAKE_COMMAND}
+                         -DPTASM=$<TARGET_FILE:ptasm>
+                         -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
+                         -DCSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/tls.c
+                         -DGCC=${PTASM_RISCV_GCC}
+                         "-DGCC_FLAGS=-march=rv32i|-mabi=ilp32|-ftls-model=local-exec"
+                         -DAS=${PTASM_RISCV_AS}
+                         "-DAS_FLAGS=-march=rv32i|-mabi=ilp32|-mno-relax"
+                         -DPYTHON=${Python3_EXECUTABLE}
+                         -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/gcc-tls-rv32i
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/gcc_reference.cmake)
+        set_tests_properties(gcc-tls-rv32i PROPERTIES LABELS compiler)
+    endif()
+    # GCC's RV32I code for -mcmodel=medany (plan 0.2:E3.T1): lla, and loads
+    # and stores of a symbol, as %pcrel_hi/%pcrel_lo pairs. Linked by GNU
+    # ld, ptasm's object makes GNU as's executable; the objects differ
+    # where GNU as relocates and llvm-mc (and ptasm) resolve.
+    if(Python3_FOUND AND PTASM_RISCV_GCC AND PTASM_RISCV_AS AND PTASM_RISCV_LD)
+        foreach(csource IN ITEMS link/program compiler/loops compiler/data compiler/calls)
+            get_filename_component(stem ${csource} NAME)
+            add_test(NAME gcc-medany-rv32i-${stem}
+                     COMMAND ${CMAKE_COMMAND}
+                             -DPTASM=$<TARGET_FILE:ptasm>
+                             -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
+                             -DCSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/${csource}.c
+                             -DGCC=${PTASM_RISCV_GCC}
+                             "-DGCC_FLAGS=-march=rv32i|-mabi=ilp32|-mcmodel=medany"
+                             -DAS=${PTASM_RISCV_AS}
+                             "-DAS_FLAGS=-march=rv32i|-mabi=ilp32|-mno-relax"
+                             -DLINKER=${PTASM_RISCV_LD}
+                             -DLD_FLAGS=-melf32lriscv
+                             -DCOMPARE_FLAGS=--local-as-section
+                             -DPYTHON=${Python3_EXECUTABLE}
+                             -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/gcc-medany-rv32i-${stem}
+                             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/gcc_reference.cmake)
+            set_tests_properties(gcc-medany-rv32i-${stem} PROPERTIES LABELS compiler)
+        endforeach()
+    endif()
+    # GCC's unwind information for RV32I and OR1K (plan 0.2:E2.T2, from
+    # E4.T3): it assembles, the rest of the object matches GNU as's, and
+    # the frames verify. .eh_frame itself is llvm-mc's form (E4.T3), where
+    # GNU as's RISC-V port writes CIE version 3 and ADD32/SUB32 ranges and
+    # its OR1K port def_cfa_register.
+    if(Python3_FOUND AND PTASM_LLVM_DWARFDUMP)
+        foreach(target IN ITEMS rv32i or1k)
+            if(target STREQUAL "rv32i")
+                if(NOT (PTASM_RISCV_GCC AND PTASM_RISCV_AS))
+                    continue()
+                endif()
+                set(arguments -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json -DGCC=${PTASM_RISCV_GCC}
+                    "-DGCC_FLAGS=-march=rv32i|-mabi=ilp32|-fasynchronous-unwind-tables" -DAS=${PTASM_RISCV_AS}
+                    "-DAS_FLAGS=-march=rv32i|-mabi=ilp32|-mno-relax" "-DCOMPARE_FLAGS=--local-as-section|--without|.eh_frame")
+            else()
+                if(NOT (PTASM_OR1K_GCC AND PTASM_OR1K_AS))
+                    continue()
+                endif()
+                set(arguments -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/OR1K.json -DGCC=${PTASM_OR1K_GCC}
+                    -DGCC_FLAGS=-fasynchronous-unwind-tables -DAS=${PTASM_OR1K_AS} "-DCOMPARE_FLAGS=--without|.eh_frame")
+            endif()
+            add_test(NAME gcc-unwind-${target}
+                     COMMAND ${CMAKE_COMMAND}
+                             -DPTASM=$<TARGET_FILE:ptasm> ${arguments}
+                             -DCSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/calls.c
+                             -DDWARFDUMP=${PTASM_LLVM_DWARFDUMP}
+                             -DPYTHON=${Python3_EXECUTABLE}
+                             -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/gcc-unwind-${target}
+                             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/gcc_reference.cmake)
+            set_tests_properties(gcc-unwind-${target} PROPERTIES LABELS compiler)
+        endforeach()
+    endif()
+    # The man page is what scripts/gen-man.py writes from SPEC section 1
+    # (plan 0.2:E4.A8), and groff reads it without a warning.
+    if(Python3_FOUND)
+        add_test(NAME man-page-generated
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen-man.py --check)
+    endif()
+    find_program(PTASM_GROFF groff)
+    if(PTASM_GROFF)
+        add_test(NAME man-page-lint
+                 COMMAND ${PTASM_GROFF} -man -ww -z ${CMAKE_CURRENT_SOURCE_DIR}/docs/ptasm.1)
+        set_tests_properties(man-page-lint PROPERTIES FAIL_REGULAR_EXPRESSION "warning|error")
+    endif()
+    # AMD64.json is what scripts/gen-amd64.py writes.
+    if(Python3_FOUND)
+        add_test(NAME amd64-json-generated
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen-amd64.py --check)
+    endif()
+
     # Randomized encoder tests (0.2:E9.T2): every form of RV32I and OR1K,
     # random operands and each field's edges, against GNU as. A fixed
     # seed here; fresh seeds in the release tier.
@@ -414,6 +661,18 @@ if(BUILD_TESTING)
                              --ptasm $<TARGET_FILE:ptasm> --ld ${PTASM_RISCV_LD} --lldb ${PTASM_LLDB}
                              --${emulator} ${tool} --work ${CMAKE_CURRENT_BINARY_DIR}/debug-lldb-${emulator})
             set_tests_properties(debug-lldb-${emulator} PROPERTIES LABELS debug TIMEOUT 300)
+            # A backtrace through a call chain, by ptasm's .eh_frame (plan
+            # 0.2:E2.T2): under QEMU only. Under Renode, LLDB doesn't unwind
+            # past frame 0 even for GNU as's object of the same source.
+            if(NOT emulator STREQUAL "qemu")
+                continue()
+            endif()
+            add_test(NAME debug-lldb-backtrace-${emulator}
+                     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/debug/debug_session.py
+                             --ptasm $<TARGET_FILE:ptasm> --ld ${PTASM_RISCV_LD} --lldb ${PTASM_LLDB}
+                             --${emulator} ${tool} --scenario backtrace
+                             --work ${CMAKE_CURRENT_BINARY_DIR}/debug-lldb-backtrace-${emulator})
+            set_tests_properties(debug-lldb-backtrace-${emulator} PROPERTIES LABELS debug TIMEOUT 300)
         endforeach()
     endif()
 
@@ -456,7 +715,8 @@ if(BUILD_TESTING)
         endfunction()
         ptasm_roundtrip(rv32i RV32I "${PTASM_RISCV_OBJDUMP}" RV32I-all.asm)
         ptasm_roundtrip(or1k OR1K "${PTASM_OR1K_OBJDUMP}" OR1K-class1.asm)
-        ptasm_roundtrip(amd64 AMD64 "${PTASM_OBJDUMP}")
+        # AMD64 (plan 0.2:E1.T2): every form is checked byte for byte against
+        # llvm-mc instead, by compiler-forms-amd64.
         ptasm_roundtrip(i386 I386 "${PTASM_OBJDUMP}")
         ptasm_roundtrip(msp430 MSP430 "${PTASM_LLVM_OBJDUMP}")
     endif()
@@ -673,6 +933,7 @@ install(TARGETS ptasm RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ptas
 install(DIRECTORY machines/ DESTINATION ${CMAKE_INSTALL_DATADIR}/ptasm/machines COMPONENT ptasm
         FILES_MATCHING PATTERN "*.json")
 install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ptasm COMPONENT ptasm)
+install(FILES docs/ptasm.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1 COMPONENT ptasm)
 if(BUILD_TESTING)
     add_test(NAME install-finds-machines
              COMMAND ${CMAKE_COMMAND}
@@ -703,5 +964,5 @@ add_custom_target(run-my-source
 # apply to every target in the whole build tree, which is exactly that
 # mistake; setting the property only on these targets avoids it.
 if(DEFINED PTASM_CLANG_TIDY)
-    set_target_properties(ptasm-lib ptasm-core ptasm test_examples test_source test_encoding test_elf test_errors test_machine_file test_semantics PROPERTIES CXX_CLANG_TIDY "${PTASM_CLANG_TIDY}")
+    set_target_properties(ptasm-lib ptasm-core ptasm test_examples test_source test_encoding test_elf test_errors test_frames test_machine_file test_semantics PROPERTIES CXX_CLANG_TIDY "${PTASM_CLANG_TIDY}")
 endif()

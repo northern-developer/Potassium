@@ -16,13 +16,13 @@ One well-specified instruction set in all three of the project's planned forms -
 
 ### A1: RV32I and OR1K in every form
 
-**Status:** Assigned -- the machine-file half done in 0.2.2 (2026-11-19, E5.T1): both have semantics for every instruction, an `abi` block checked against GCC, and programs checked against QEMU. TableGen and TCG come with 0.4's and 0.3's writers.
+**Status:** Completed (0.2.2), 2026-11-19 -- the machine-file half (E5.T1): both have semantics for every instruction, an `abi` block checked against GCC, and programs checked against QEMU. The TCG half moved to 0.3:E1.A10, the TableGen half to 0.4:E1.A7.
 
 Both targets of E7 of 0.1, expressed as cpu.json, TableGen and TCG.
 
 ### A2: `--model NAME`
 
-**Status:** Unassigned
+**Status:** Unassigned -- polish, after 0.2.4
 
 Proposed with E5.T2: by default ptasm accepts
 every instruction of a merged machine file; `--model NAME` makes an
@@ -54,7 +54,7 @@ object writers stay `ptasm`'s. No change in behavior.
 
 ### A4: The ABI's compiler detail
 
-**Status:** Assigned (from the survey of existing CPUs, 2026-11-17)
+**Status:** Dropped (2026-11-23) -- moved to 0.4:E1.A6, where its writer is.
 
 What a compiler's calling convention needs beyond E5.T1's `abi`
 block, each checked against GCC's output: C types' sizes and alignments
@@ -67,7 +67,7 @@ file content for 0.4's `ptllvm`.
 
 ### A5: Atomics in the vocabulary
 
-**Status:** Assigned (from the survey of existing CPUs, 2026-11-17)
+**Status:** Dropped (2026-11-23) -- moved to 0.3:E1.A7, where its writer is.
 
 Load-linked and store-conditional (OR1K's `l.lwa`/`l.swa`, RISC-V's
 `LR`/`SC`) and fences as operations of their own, in place of E5.T1's
@@ -76,7 +76,7 @@ semantics.
 
 ### A6: Delay-slot annulment
 
-**Status:** Assigned (from the survey of existing CPUs, 2026-11-17)
+**Status:** Dropped (2026-11-23) -- moved to 0.3:E1.A8, where its writer is.
 
 A branch whose delay-slot instruction runs only when it's taken
 (SPARC's `be,a`), beside E5.T1's `delaySlot`: written on the
@@ -84,7 +84,7 @@ instruction, and in the semantics' control flow.
 
 ### A7: Misaligned access per model
 
-**Status:** Assigned (from the survey of existing CPUs, 2026-11-17)
+**Status:** Dropped (2026-11-23) -- moved to 0.3:E1.A9, where its writer is.
 
 Whether a model traps on a misaligned load or store, or performs it
 (slowly or not), on E5.T2's models: a compiler emits misaligned
@@ -93,10 +93,40 @@ chip does.
 
 ### A8: Pretty-printing a machine file
 
-**Status:** Unassigned (2026-11-18)
+**Status:** Unassigned -- polish, after 0.2.4
 
 `ptasm --tidy-machine FILE`: the file as written, with every pattern and
 string in its standard spelling and the JSON laid out one way, to
 stdout, never over the file. The loader's untidy-spelling warnings
 (E5.T3) then have a fix to point at.
+
+### A9: Pseudo-instructions in `-I`, checked against GNU as
+
+**Status:** Completed (0.2.3), 2026-11-20: `-I`'s marked rows
+(`Cpu.cpp`, `pseudoSizes`); `tests/isa_random.py --pseudos` (the
+`Pseudo` class reads `--dump-forms`' bindings and tests, for each
+operand's field edges and the line's size), on in
+`isa_reference.cmake` only, not in the round trip (its disassembler
+names pseudo-instructions its own way). RV32I's seed-1 source has 192
+pseudo-instruction lines; a deliberately wrong `LI` (`fits(value, 11)`)
+fails at `li r1, -0x800`. Values are written in the signed 32-bit
+range, so both assemblers read the same number; none needed skipping.
+The comparison's first-difference search, a walk of minutes on
+megabytes, is now a binary search, under a second. Originally E5.T4's
+point 5, the user, 2026-11-20.
+
+E5.T4 compiles each expansion into a macro and knows each
+pseudo-instruction form's size and real forms, but plain `-I` lists
+only real forms.
+
+1. `-I` lists each pseudo-instruction form as a row of its own, marked
+   (`LI reg, imm  -> becomes`), with its sizes per alternative. That
+   changes `-I`'s output, which `tests/isa_random.py` and
+   `tests/isa_roundtrip.py` read, so both learn to skip or use the
+   marked rows.
+2. `tests/isa_random.py` generates random operands for RV32I's
+   pseudo-instructions (`LI` at the 12-bit and `%lo` = 0 edges, `MV`,
+   `J`, `JR`, `NOP`, `RET`) and compares ptasm's bytes with GNU as's.
+   Expected differences, each skipped by name: GNU as's `LI` with a
+   value outside 32 bits; `J`'s relaxation if GNU as compresses.
 

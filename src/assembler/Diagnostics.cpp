@@ -1,4 +1,5 @@
 #include "ptasm/assembler/Diagnostics.h"
+#include "ptasm/assembler/SourceMap.h"
 
 #include <nlohmann/json.hpp>
 
@@ -38,7 +39,7 @@ std::string Diagnostics::location(const Diagnostic& diagnostic) const {
         default:
             break;
     }
-    std::string text = sourceName;
+    std::string text = diagnostic.file.empty() ? sourceName : diagnostic.file;
     if (diagnostic.line > 0) {
         text += ":" + std::to_string(diagnostic.line);
         if (diagnostic.column > 0) {
@@ -60,7 +61,7 @@ std::string Diagnostics::fileOf(const Diagnostic& diagnostic) const {
         case Category::system:
             return "";
         default:
-            return sourceName;
+            return diagnostic.file.empty() ? sourceName : diagnostic.file;
     }
 }
 
@@ -163,6 +164,18 @@ void Diagnostics::flush() {
         };
         return key(left.first) < key(right.first);
     });
+    for (auto& [diagnostic, asError] : held) {
+        bool const aboutSource = diagnostic.category != Category::config && diagnostic.category != Category::fatal &&
+                                 diagnostic.category != Category::configAdvice &&
+                                 diagnostic.category != Category::system;
+        if (sourceMap && aboutSource && diagnostic.line > 0 && diagnostic.file.empty()) {
+            SourceMap::Origin const origin = originOf(*sourceMap, diagnostic.line);
+            if (origin.file > 0) {
+                diagnostic.file = sourceMap->files.at(origin.file);
+            }
+            diagnostic.line = origin.line;
+        }
+    }
     for (const auto& [diagnostic, asError] : held) {
         switch (format) {
             case DiagnosticsFormat::json:

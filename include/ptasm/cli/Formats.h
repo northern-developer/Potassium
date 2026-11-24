@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 
+#include "ptasm/assembler/SourceMap.h"
 #include "ptasm/writers/ObjectWriter.h"
 
 // The values a writer may need beyond the Bom; each writer reads only its
@@ -13,6 +14,9 @@ struct WriterSettings {
 	bool debug = false; // -g: -f elf adds DWARF source-line information
 	std::string sourceName; // -g: the source, as given
 	std::string directory;  // -g: where it was assembled
+	// -g: each line's file, once .include has run (plan 0.2:E2.A7); filled
+	// by assembling, after the writer is made.
+	std::shared_ptr<const SourceMap> sourceMap;
 };
 
 // One -f output format. The table below is the only place a format is

@@ -1,7 +1,7 @@
 {
   "$schema": "./cpu_schema.json",
   "cpuName": "RV32I",
-  "maxOperands": 3,
+  "maxOperands": 4,
   "description": {
     "regCount": 32,
     "regBits": 32,
@@ -13,11 +13,85 @@
     "eMachine": 243,
     "elfClass": 32,
     "relocations": {
-      "addr32": 1
+      "addr32": 1,
+      "pcrel32": 57,
+      "sequence:call": 19
+    },
+    "defaultSections": true,
+    "mappingSymbols": { "code": "$x", "suffixAttribute": "arch" },
+    "attributes": {
+      "section": ".riscv.attributes", "type": 1879048195, "vendor": "riscv",
+      "tags": { "stack_align": 4, "arch": 5, "unaligned_access": 6, "priv_spec": 8, "priv_spec_minor": 10,
+                "priv_spec_revision": 12 }
     }
   },
+  "syntaxes": { "gas": { "word": 32, "align": "power" } },
   "registers": {
-    "x0": { "number": 0, "const": 0 }
+    "x0": { "number": 0, "const": 0 },
+    "x1": 1,
+    "x2": 2,
+    "x3": 3,
+    "x4": 4,
+    "x5": 5,
+    "x6": 6,
+    "x7": 7,
+    "x8": 8,
+    "x9": 9,
+    "x10": 10,
+    "x11": 11,
+    "x12": 12,
+    "x13": 13,
+    "x14": 14,
+    "x15": 15,
+    "x16": 16,
+    "x17": 17,
+    "x18": 18,
+    "x19": 19,
+    "x20": 20,
+    "x21": 21,
+    "x22": 22,
+    "x23": 23,
+    "x24": 24,
+    "x25": 25,
+    "x26": 26,
+    "x27": 27,
+    "x28": 28,
+    "x29": 29,
+    "x30": 30,
+    "x31": 31,
+    "zero": { "alias": "x0" },
+    "ra": { "alias": "x1" },
+    "sp": { "alias": "x2" },
+    "gp": { "alias": "x3" },
+    "tp": { "alias": "x4" },
+    "t0": { "alias": "x5" },
+    "t1": { "alias": "x6" },
+    "t2": { "alias": "x7" },
+    "s0": { "alias": "x8" },
+    "s1": { "alias": "x9" },
+    "a0": { "alias": "x10" },
+    "a1": { "alias": "x11" },
+    "a2": { "alias": "x12" },
+    "a3": { "alias": "x13" },
+    "a4": { "alias": "x14" },
+    "a5": { "alias": "x15" },
+    "a6": { "alias": "x16" },
+    "a7": { "alias": "x17" },
+    "s2": { "alias": "x18" },
+    "s3": { "alias": "x19" },
+    "s4": { "alias": "x20" },
+    "s5": { "alias": "x21" },
+    "s6": { "alias": "x22" },
+    "s7": { "alias": "x23" },
+    "s8": { "alias": "x24" },
+    "s9": { "alias": "x25" },
+    "s10": { "alias": "x26" },
+    "s11": { "alias": "x27" },
+    "t3": { "alias": "x28" },
+    "t4": { "alias": "x29" },
+    "t5": { "alias": "x30" },
+    "t6": { "alias": "x31" },
+    "fp": { "alias": "x8" }
   },
   "abi": {
     "stack": { "register": "R2", "grows": "down", "align": 16, "redZone": 0 },
@@ -76,7 +150,8 @@
       "signed": true,
       "bits": 12,
       "lsb": 20,
-      "relocation": 27
+      "relocation": 27,
+      "parts": { "%pcrel_lo": { "relocation": 24, "pairedWith": "%pcrel_hi" }, "%tprel_lo": { "relocation": 30 } }
     },
     "shamt": {
       "build": "imm",
@@ -87,6 +162,7 @@
       "build": "addr",
       "signed": true,
       "relocation": 28,
+      "parts": { "%pcrel_lo": { "relocation": 25, "pairedWith": "%pcrel_hi" }, "%tprel_lo": { "relocation": 31 } },
       "pieces": [
         {
           "bits": 5,
@@ -137,7 +213,21 @@
       "lsb": 12,
       "valueLsb": 12,
       "round": true,
-      "relocation": 26
+      "relocation": 26,
+      "parts": { "%tprel_hi": { "relocation": 29 } }
+    },
+    "tprel_add": {
+      "build": "addr",
+      "marker": true,
+      "relocation": 32
+    },
+    "u_pcrel_hi": {
+      "build": "pcrel",
+      "bits": 20,
+      "lsb": 12,
+      "valueLsb": 12,
+      "round": true,
+      "relocation": 23
     },
     "j_off": {
       "build": "pcrel",
@@ -211,6 +301,18 @@
         "opcode"
       ]
     },
+    "Rtprel": {
+      "size": 4,
+      "fields": [
+        "funct7",
+        "rs2",
+        "rs1",
+        "funct3",
+        "rd",
+        "opcode",
+        "tprel_add"
+      ]
+    },
     "I": {
       "size": 4,
       "fields": [
@@ -264,6 +366,14 @@
       "size": 4,
       "fields": [
         "u_hi",
+        "rd",
+        "opcode"
+      ]
+    },
+    "Upcrel": {
+      "size": 4,
+      "fields": [
+        "u_pcrel_hi",
         "rd",
         "opcode"
       ]
@@ -324,7 +434,9 @@
       },
       "patterns": {
         "reg, reg, imm": {},
-        "reg, reg, %lo(imm|local|reloc)": {}
+        "reg, reg, %lo(imm|local|reloc)": {},
+        "reg, reg, %pcrel_lo(local)": {},
+        "reg, reg, %tprel_lo(local|reloc)": {}
       }
     },
     "shift": {
@@ -358,7 +470,9 @@
       },
       "patterns": {
         "reg, [reg + imm]": {},
-        "reg, [reg + %lo(imm|local|reloc)]": {}
+        "reg, [reg + %lo(imm|local|reloc)]": {},
+        "reg, [reg + %pcrel_lo(local)]": {},
+        "reg, [reg + %tprel_lo(local|reloc)]": {}
       }
     },
     "store": {
@@ -374,7 +488,9 @@
       },
       "patterns": {
         "reg, [reg + imm]": {},
-        "reg, [reg + %lo(imm|local|reloc)]": {}
+        "reg, [reg + %lo(imm|local|reloc)]": {},
+        "reg, [reg + %pcrel_lo(local)]": {},
+        "reg, [reg + %tprel_lo(local|reloc)]": {}
       }
     },
     "branch": {
@@ -404,6 +520,18 @@
         "opcode": "0x33",
         "funct3": 0,
         "funct7": 0
+      },
+      "forms": {
+        "reg, reg, reg, %tprel_add(local|reloc)": {
+          "sem": "set(rd, add(rs1, rs2))",
+          "format": "Rtprel",
+          "from": {
+            "rd": "op1.reg1",
+            "rs1": "op2.reg1",
+            "rs2": "op3.reg1",
+            "tprel_add": "op4.num1"
+          }
+        }
       }
     },
     "SUB": {
@@ -563,6 +691,7 @@
       }
     },
     "LB": {
+      "forms": { "reg, local|reloc": { "becomes": "1: AUIPC op1, %pcrel_hi(op2); LB op1, [op1 + %pcrel_lo(1b)]" } },
       "sem": "set(rd, load.s8(add(rs1, i_imm)))",
       "modeSet": "load",
       "set": {
@@ -571,6 +700,7 @@
       }
     },
     "LH": {
+      "forms": { "reg, local|reloc": { "becomes": "1: AUIPC op1, %pcrel_hi(op2); LH op1, [op1 + %pcrel_lo(1b)]" } },
       "sem": "set(rd, load.s16(add(rs1, i_imm)))",
       "modeSet": "load",
       "set": {
@@ -579,6 +709,7 @@
       }
     },
     "LW": {
+      "forms": { "reg, local|reloc": { "becomes": "1: AUIPC op1, %pcrel_hi(op2); LW op1, [op1 + %pcrel_lo(1b)]" } },
       "sem": "set(rd, load.s32(add(rs1, i_imm)))",
       "modeSet": "load",
       "set": {
@@ -587,6 +718,7 @@
       }
     },
     "LBU": {
+      "forms": { "reg, local|reloc": { "becomes": "1: AUIPC op1, %pcrel_hi(op2); LBU op1, [op1 + %pcrel_lo(1b)]" } },
       "sem": "set(rd, load.u8(add(rs1, i_imm)))",
       "modeSet": "load",
       "set": {
@@ -595,6 +727,7 @@
       }
     },
     "LHU": {
+      "forms": { "reg, local|reloc": { "becomes": "1: AUIPC op1, %pcrel_hi(op2); LHU op1, [op1 + %pcrel_lo(1b)]" } },
       "sem": "set(rd, load.u16(add(rs1, i_imm)))",
       "modeSet": "load",
       "set": {
@@ -603,6 +736,7 @@
       }
     },
     "SB": {
+      "forms": { "reg, local|reloc, reg": { "becomes": "1: AUIPC op3, %pcrel_hi(op2); SB op1, [op3 + %pcrel_lo(1b)]" } },
       "sem": "store.8(add(rs1, s_imm), rs2)",
       "modeSet": "store",
       "set": {
@@ -611,6 +745,7 @@
       }
     },
     "SH": {
+      "forms": { "reg, local|reloc, reg": { "becomes": "1: AUIPC op3, %pcrel_hi(op2); SH op1, [op3 + %pcrel_lo(1b)]" } },
       "sem": "store.16(add(rs1, s_imm), rs2)",
       "modeSet": "store",
       "set": {
@@ -619,6 +754,7 @@
       }
     },
     "SW": {
+      "forms": { "reg, local|reloc, reg": { "becomes": "1: AUIPC op3, %pcrel_hi(op2); SW op1, [op3 + %pcrel_lo(1b)]" } },
       "sem": "store.32(add(rs1, s_imm), rs2)",
       "modeSet": "store",
       "set": {
@@ -697,6 +833,17 @@
             "rd": "op1.reg1",
             "u_hi": "op2.num1"
           }
+        },
+        "reg, %tprel_hi(local|reloc)": {
+          "sem": "set(rd, u_hi)",
+          "format": "Uhi",
+          "set": {
+            "opcode": "0x37"
+          },
+          "from": {
+            "rd": "op1.reg1",
+            "u_hi": "op2.num1"
+          }
         }
       }
     },
@@ -711,6 +858,17 @@
           "from": {
             "rd": "op1.reg1",
             "u_imm": "op2.num1"
+          }
+        },
+        "reg, %pcrel_hi(imm|local|reloc)": {
+          "sem": "set(rd, u_pcrel_hi)",
+          "format": "Upcrel",
+          "set": {
+            "opcode": "0x17"
+          },
+          "from": {
+            "rd": "op1.reg1",
+            "u_pcrel_hi": "op2.num1"
           }
         }
       }
@@ -749,7 +907,8 @@
             "rs1": "op2.reg1",
             "i_imm": "op2.num1"
           }
-        }
+        },
+        "reg": { "becomes": "JALR R1, [op1 + 0]" }
       }
     },
     "FENCE": {
@@ -817,6 +976,24 @@
         { "do": "LUI rd, %hi(value); ADDI rd, rd, %lo(value)" }
       ]
     },
+    "LLA": {
+      "operands": "rd:reg, sym:imm|local|reloc",
+      "becomes": [
+        { "when": "fits(sym, 12)", "do": "ADDI rd, R0, sym" },
+        { "when": "fitsu(%lo(sym), 0)", "do": "LUI rd, %hi(sym)" },
+        { "when": "constant(sym)", "do": "LUI rd, %hi(sym); ADDI rd, rd, %lo(sym)" },
+        { "do": "1: AUIPC rd, %pcrel_hi(sym); ADDI rd, rd, %pcrel_lo(1b)" }
+      ]
+    },
+    "LA": {
+      "operands": "rd:reg, sym:imm|local|reloc",
+      "becomes": [
+        { "when": "fits(sym, 12)", "do": "ADDI rd, R0, sym" },
+        { "when": "fitsu(%lo(sym), 0)", "do": "LUI rd, %hi(sym)" },
+        { "when": "constant(sym)", "do": "LUI rd, %hi(sym); ADDI rd, rd, %lo(sym)" },
+        { "do": "1: AUIPC rd, %pcrel_hi(sym); ADDI rd, rd, %pcrel_lo(1b)" }
+      ]
+    },
     "J": {
       "operands": "target:imm|local|reloc",
       "becomes": "JAL R0, target"
@@ -824,6 +1001,30 @@
     "JR": {
       "operands": "rs:reg",
       "becomes": "JALR R0, rs, 0"
+    },
+    "CALL": {
+      "operands": "target:imm|local|reloc",
+      "becomes": { "do": "AUIPC R1, 0; JALR R1, [R1 + 0]", "relocation": { "type": "sequence:call", "of": "target" } }
+    },
+    "TAIL": {
+      "operands": "target:imm|local|reloc",
+      "becomes": { "do": "AUIPC R6, 0; JALR R0, [R6 + 0]", "relocation": { "type": "sequence:call", "of": "target" } }
+    },
+    "BGT": {
+      "operands": "rs:reg, rt:reg, target:imm|local|reloc",
+      "becomes": "BLT rt, rs, target"
+    },
+    "BLE": {
+      "operands": "rs:reg, rt:reg, target:imm|local|reloc",
+      "becomes": "BGE rt, rs, target"
+    },
+    "BGTU": {
+      "operands": "rs:reg, rt:reg, target:imm|local|reloc",
+      "becomes": "BLTU rt, rs, target"
+    },
+    "BLEU": {
+      "operands": "rs:reg, rt:reg, target:imm|local|reloc",
+      "becomes": "BGEU rt, rs, target"
     }
   }
 }

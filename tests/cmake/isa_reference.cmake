@@ -7,14 +7,15 @@
 # -D PTASM, CONFIG, SOURCE, AS, AS_FLAGS (a ;-list), OBJCOPY, WORK; and
 # REGISTER_PREFIX, optional. With GENERATOR (tests/isa_random.py),
 # PYTHON and SEED (a number, or "random"), SOURCE is generated first
-# (0.2:E9.T2), and a failure names the seed and the offset map.
+# (0.2:E9.T2), with the pseudo-instructions (0.2:E5.A9), and a failure
+# names the seed and the offset map.
 
 file(MAKE_DIRECTORY "${WORK}")
 
 set(context "")
 if(GENERATOR)
     set(SOURCE "${WORK}/random.asm")
-    execute_process(COMMAND "${PYTHON}" -I "${GENERATOR}" --ptasm "${PTASM}" --machine "${CONFIG}"
+    execute_process(COMMAND "${PYTHON}" -I "${GENERATOR}" --ptasm "${PTASM}" --machine "${CONFIG}" --pseudos
                             --seed "${SEED}" --out "${SOURCE}"
                     RESULT_VARIABLE result OUTPUT_VARIABLE generated ERROR_VARIABLE errors
                     OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -53,15 +54,28 @@ file(READ "${WORK}/ptasm.bin" actual HEX)
 if(NOT expected STREQUAL actual)
     string(LENGTH "${expected}" expectedLength)
     string(LENGTH "${actual}" actualLength)
-    set(at 0)
-    while(at LESS expectedLength AND at LESS actualLength)
-        string(SUBSTRING "${expected}" ${at} 8 want)
-        string(SUBSTRING "${actual}" ${at} 8 got)
-        if(NOT want STREQUAL got)
-            break()
+    # The first differing 4-byte word, by halving: the longest equal
+    # prefix, in whole words (a word-by-word walk takes minutes on
+    # megabytes of output).
+    set(low 0)
+    set(high ${expectedLength})
+    if(actualLength LESS high)
+        set(high ${actualLength})
+    endif()
+    math(EXPR high "${high} / 8 * 8")
+    while(low LESS high)
+        math(EXPR middle "(${low} + ${high} + 8) / 16 * 8")
+        string(SUBSTRING "${expected}" 0 ${middle} wantPrefix)
+        string(SUBSTRING "${actual}" 0 ${middle} gotPrefix)
+        if(wantPrefix STREQUAL gotPrefix)
+            set(low ${middle})
+        else()
+            math(EXPR high "${middle} - 8")
         endif()
-        math(EXPR at "${at} + 8")
     endwhile()
+    set(at ${low})
+    string(SUBSTRING "${expected}" ${at} 8 want)
+    string(SUBSTRING "${actual}" ${at} 8 got)
     math(EXPR offset "${at} / 2" OUTPUT_FORMAT HEXADECIMAL)
     message(FATAL_ERROR "${context}ptasm's bytes differ from GNU as's at .text offset ${offset}: "
                         "GNU as ${want}, ptasm ${got} (${expectedLength} vs ${actualLength} hex digits)")

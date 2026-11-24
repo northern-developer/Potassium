@@ -150,7 +150,9 @@ TEST_CASE("Semantics problems are reported with the column and a clear message")
     CHECK(anyHas(one("AND", "set(rd, and(rs1, rs3))"), "'rs3' isn't a field of this form"));
     CHECK(anyHas(one("AND", "set(rd, and(rs1, rs2)); set(rd, 0)"), "'rd' is written twice"));
     CHECK(anyHas(one("ADDI", "set(i_imm, rs1)"), "field 'i_imm' is a number, not a register"));
-    CHECK(anyHas(one("ADDI", "set(rd, add(t0, i_imm))"), "temporary 't0' is read before it is set"));
+    // RISC-V's t0 is a register: as a temporary's name, an error (plan 0.2:E2.T2).
+    CHECK(anyHas(one("ADDI", "set(rd, add(t0, i_imm))"), "'t0' is both a register and a temporary's name"));
+    CHECK(anyHas(one("ADDI", "set(rd, add(t7, i_imm))"), "temporary 't7' is read before it is set"));
     CHECK(anyHas(one("SLT", "if(setcc(rs1, rs2, lt), set(rd, 1))"), "if(...) guards only side effects"));
     CHECK(anyHas(one("SLTU", "set(rd, setcc(rs1, rs2, below))"), "setcc's condition is one of"));
     CHECK(anyHas(one("LBU", "set(rd, load(add(rs1, i_imm)))"), "a load gives its width and extension"));
@@ -177,7 +179,7 @@ TEST_CASE("Semantics problems are reported with the column and a clear message")
 
 TEST_CASE("A branch writes PC under if, and a write to PC beside it isn't a double write") {
     CHECK(problemsOf(withSem("BEQ", "if(setcc(rs1, rs2, eq), set(PC, b_off), store.32(rs1, rs2))")).empty());
-    CHECK(problemsOf(withSem("JALR", "set(t0, and(add(rs1, i_imm), -2)); set(rd, pc.next); set(PC, t0)")).empty());
+    CHECK(problemsOf(withSem("JALR", "set(t7, and(add(rs1, i_imm), -2)); set(rd, pc.next); set(PC, t7)")).empty());
 }
 
 TEST_CASE("Flags on the register list, and helpers, are names semantics may use") {
@@ -419,9 +421,47 @@ TEST_CASE("becomes: problems in a pseudo-instruction's definition") {
     CHECK(anyHas(with({{"operands", "v:imm"}, {"becomes", {{{"when", "fits(v, 12)"}, {"do", "ADDI R1, R0, v"}}}}}),
                  "the last of \"becomes\" must have no \"when\""));
     CHECK(anyHas(with({{"operands", "v:imm"}, {"becomes", {{{"when", "small(v)"}, {"do", "ADDI R1, R0, v"}}, "NOP"}}}),
-                 "\"when\" is fits(name, bits) or fitsu(name, bits)"));
+                 "\"when\" is fits(name, bits), fitsu(name, bits) or constant(name)"));
     CHECK(anyHas(with({{"operands", "rd:reg"}, {"becomes", "ADDI rd,, 0"}}), "isn't instructions separated by ';'"));
     CHECK(anyHas(with({{"operands", "rd:reg"}, {"becomes", "ADDI rd, rd, 0"}, {"modeSet", "r"}}),
                  "is for a pseudo-instruction, with no encoding"));
     CHECK(anyHas(with({{"becomes", "ADDI R0, R0, 0"}}), "needs \"operands\""));
+}
+
+TEST_CASE("becomes: each expansion is compiled and checked against every form when the file loads") {
+    auto const with = [](const nlohmann::json& entry) {
+        nlohmann::json cpu = rv32iFile();
+        cpu["instructions"]["PSEUDO"] = entry;
+        return problemsOf(cpu);
+    };
+    // A form of the pseudo-instruction no real form matches: found with no
+    // source using it.
+    std::vector<std::string> const badForm = with({{"operands", "rd:reg, v:imm|local"}, {"becomes", "ADDI rd, R0, v"}});
+    CHECK(anyHas(badForm, "\"becomes\" 'ADDI rd, R0, v' has no form for PSEUDO 'reg, local' (ADDI 'reg, reg, local')"));
+    CHECK(badForm.size() == 1);
+    CHECK(anyHas(with({{"operands", "rd:reg"}, {"becomes", "ADDI rd, rq, 0"}}),
+                 "'rq' is neither one of \"operands\" nor a general register"));
+    CHECK(anyHas(with({{"operands", "rd:reg, m:[reg + imm]"}, {"becomes", "LW rd, [m + 4]"}}),
+                 "'m' isn't a register or a number in every form; it can only be used whole"));
+    CHECK(anyHas(with({{"operands", "rd:reg, rs:reg"}, {"becomes", "LW rd, [rs + rd]"}}),
+                 "'rd' is a register: one per operand"));
+    CHECK(anyHas(with({{"operands", "rd:reg"}, {"becomes", "LW rd, [rd + 4 * 2]"}}), "scale isn't supported"));
+    CHECK(anyHas(with({{"operands", "rd:reg"}, {"becomes", "ADDI rd, PC, 0"}}), "nor a general register"));
+    CHECK(anyHas(with({{"operands", "rd:reg, v:imm"}, {"becomes", "LW rd, [rd + %lo(v) + 4]"}}),
+                 "an address part can't be added to other numbers"));
+    // Register-list names, a bound displacement subtracted, a number with
+    // a part: all accepted.
+    CHECK(with({{"operands", "rd:reg, rs:reg, off:imm"}, {"becomes", "LW rd, [rs - off]; ADDI rd, x0, %lo(4)"}})
+              .empty());
+}
+
+TEST_CASE("becomes: a bound displacement keeps its sign") {
+    nlohmann::json cpu = rv32iFile();
+    cpu["instructions"]["PEEK"] = {{"operands", "rd:reg, rs:reg, off:imm"},
+                                   {"becomes", "LW rd, [rs - off]; ADDI rd, x0, 1"}};
+    std::string const minus8 = assembled(cpu, "LW R10, [R11 - 8]\nADDI R10, R0, 1\n");
+    REQUIRE(minus8.size() == 8);
+    CHECK(assembled(cpu, "PEEK R10, R11, 8\n") == minus8);
+    CHECK(assembled(cpu, "PEEK R10, R11, -8\n") == assembled(cpu, "LW R10, [R11 + 8]\nADDI R10, R0, 1\n"));
+    CHECK(assembled(cpu, "K .EQU 4\nPEEK R10, R11, K + 4\n") == minus8);
 }

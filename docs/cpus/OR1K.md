@@ -31,6 +31,10 @@ register, and `r3`-`r8` the arguments, with the result in `r11`.
 `"before"`: a jump or branch offset counts from the instruction itself,
 in words (`valueLsb: 2`).
 
+GNU as's syntax is read in Intel syntax (plan 0.2:E2.T2): `l.sw 12(r1),
+r9`, `l.lwz r3, lo(x)(r3)`; `.word` is 4 bytes (`syntaxes.gas`), `.align
+n` n bytes, as OR1K's GNU as reads them.
+
 `l.j`, `l.jal`, `l.jr`, `l.jalr`, `l.bf` and `l.bnf` have a delay slot
 (`"delaySlot": 1` on their mode sets `n` and `jr`): the next
 instruction runs before the jump takes effect, and `l.jal`/`l.jalr`
@@ -57,6 +61,15 @@ relocation covers the whole instruction:
 | `store_imm` (`lo()` in a store's split field) | `R_OR1K_SLO16` (39) |
 | `n26` (`l.j`, `l.jal`, `l.bf`, `l.bnf`) | `R_OR1K_INSN_REL_26` (6) |
 | a `.LONG` slot | `R_OR1K_32` (1), from `"addr32"` |
+| `.eh_frame`'s pointer to the code | `R_OR1K_32_PCREL` (9), from `"pcrel32"` |
+
+Unwind information (`.cfi_*`, plan 0.2:E4.T3): the CIE follows from
+`abi` -- the CFA `r1` at offset 0, the return address in `r9`'s column
+(9), data alignment -4 -- but for the code alignment, 4 in
+`abi.unwind`, as GNU as writes it. The frame bytes are GNU as's for the
+same function (`test_frames.cpp`) but for one: GNU as writes the CIE's
+rule as `DW_CFA_def_cfa_register r1`, ptasm as `DW_CFA_def_cfa r1, 0`,
+the same rule and size (RISC-V's llvm-mc writes the latter).
 
 ## 3. Instructions
 
@@ -99,11 +112,21 @@ sign-extended, so it pairs with `hi`.
 
 ## 5. Known gaps
 
-- Class II (`l.mul`, `l.div`, `l.cmov`, `l.ext*`, `l.ror`, the `l.sf*i`
+- Class II but `l.mul`, the one GCC writes (`l.div`, `l.cmov`, `l.ext*`, `l.ror`, the `l.sf*i`
   set, `l.lwa`/`l.swa`, `l.mac*`, ...) isn't in `machines/OR1K.json`.
-- No GAS-style memory operands (`lo(x)(r19)`); that's 0.2:E2.T1.
+- GCC's output for the survey assembles, and matches GNU as's object,
+  with each section padded to its alignment (`elf.padSections`) and an
+  empty `.data` and `.bss` (`elf.defaultSections`), as OR1K's GNU as
+  writes them.
 
 ## 6. How it's tested
+
+- `ctest`'s `gcc-survey-or1k-*` (`tests/cmake/gcc_reference.cmake`): the
+  survey's C files compiled by `or1k-elf-gcc` at -O0 and -O2, the output
+  assembled unmodified by ptasm and by `or1k-elf-as`, the objects
+  compared (`tests/compiler/compare_elf.py`); `gcc-unwind-or1k` the same
+  with `-fasynchronous-unwind-tables`, `.eh_frame` left out and checked
+  by `llvm-dwarfdump --verify`.
 
 - `ctest`'s `link-or1k` (`tests/cmake/link_check.cmake` mode `or1k`): GCC's
   `-S` output is regenerated, and the example must follow it
