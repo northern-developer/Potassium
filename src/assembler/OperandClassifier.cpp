@@ -1,6 +1,7 @@
 #include "ptasm/assembler/OperandClassifier.h"
 #include "ptasm/assembler/Bom.h"
 #include "ptasm/assembler/Diagnostics.h"
+#include "ptasm/assembler/Encoder.h"
 #include "ptasm/cpu/Form.h"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 void OperandClassifier::resolveOperands(std::vector<Section>& sections, Diagnostics& diagnostics) const {
@@ -144,6 +146,9 @@ ptasm::Form OperandClassifier::modesOf(const Statement& line, bool resolved, boo
             }
             form.push_back(modeOf(parts[0]->type, number, bareIsTarget));
             form.back().part = parts[0]->part;
+            if (std::string space = encoder->registerSpace(*parts[0]); !space.empty()) {
+                form.back().spaces = {std::move(space)};
+            }
         }
         if (encoder->usesWidths()) {
             addWidths(line, form);
@@ -337,6 +342,36 @@ bool OperandClassifier::fromHere(int64_t value, Operand& arg, size_t block) cons
         return true;
     }
 
+// "A - B" in a data item, A and B in different sections or undefined, for
+// a machine file that writes it as two relocations, "add" against A and
+// "sub" against B, as GNU as and llvm-mc write RISC-V's (plan 0.2:E3.A12).
+// False, changing nothing, for any other shape or machine file.
+bool OperandClassifier::pairedDifference(int64_t value, Operand& arg, int slotBytes) const {
+        if (!encoder->pairsDifferences(slotBytes * kBitsPerByte)) {
+            return false;
+        }
+        Term const* added = nullptr;
+        Term const* subtracted = nullptr;
+        for (Term const& term : arg.terms) {
+            if (term.label.empty() || !symbols->isAddress(term.label)) {
+                continue;
+            }
+            Term const*& slot = term.negated ? subtracted : added;
+            if (slot != nullptr) {
+                return false;
+            }
+            slot = &term;
+        }
+        if (added == nullptr || subtracted == nullptr) {
+            return false;
+        }
+        arg.symbolRef = SymbolRef{.symbol = symbols->displayName(added->label),
+                                  .addend = value - symbols->value(added->label).value_or(0) +
+                                            symbols->value(subtracted->label).value_or(0),
+                                  .subtracted = symbols->displayName(subtracted->label)};
+        return true;
+    }
+
 // Labels of one section cancel in pairs (end - start is a constant).
 // Returns how many sections are left with a nonzero count; `added` is
 // the label to relocate against when exactly one is left, added once.
@@ -371,7 +406,8 @@ void OperandClassifier::classifyRelocation(int64_t value, Operand& arg, Statemen
         if (remaining == 0) {
             return;
         }
-        if (remaining == 2 && dataOf(line) != nullptr && fromHere(value, arg, block)) {
+        if (remaining == 2 && dataOf(line) != nullptr &&
+            (pairedDifference(value, arg, dataOf(line)->slotBytes) || fromHere(value, arg, block))) {
             return;
         }
         if (remaining > 1 || symbolTerm == nullptr) {

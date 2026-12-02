@@ -38,6 +38,8 @@ struct MachineFile {
 	// The file's models, and the one applied ("" for its globals alone).
 	std::vector<std::string> models;
 	std::string model;
+	// The models applied, in order: the model's bases, then the model.
+	std::vector<std::string> applied;
 };
 
 // Reads `path` and everything it includes, then applies a model: `model`

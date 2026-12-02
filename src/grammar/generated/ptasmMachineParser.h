@@ -21,10 +21,10 @@ public:
   enum {
     RuleOperandPattern = 0, RuleSemantics = 1, RuleCondition = 2, RuleExpansion = 3, 
     RulePatternOperand = 4, RulePatternMode = 5, RulePatternAddress = 6, 
-    RulePatternWord = 7, RuleAlternatives = 8, RuleValueName = 9, RuleAddressPart = 10, 
-    RuleStatement = 11, RuleCall = 12, RuleCallee = 13, RuleValue = 14, 
-    RulePlaceholder = 15, RuleDottedName = 16, RuleAsmInstruction = 17, 
-    RuleMnemonic = 18, RuleAsmOperand = 19, RuleAsmAddress = 20, RuleAsmValue = 21
+    RulePatternWord = 7, RuleWordChoice = 8, RuleAlternatives = 9, RuleValueName = 10, 
+    RuleAddressPart = 11, RuleStatement = 12, RuleCall = 13, RuleCallee = 14, 
+    RuleValue = 15, RulePlaceholder = 16, RuleDottedName = 17, RuleAsmInstruction = 18, 
+    RuleMnemonic = 19, RuleAsmOperand = 20, RuleAsmAddress = 21, RuleAsmValue = 22
   };
 
   explicit ptasmMachineParser(antlr4::TokenStream *input);
@@ -52,6 +52,7 @@ public:
   class PatternModeContext;
   class PatternAddressContext;
   class PatternWordContext;
+  class WordChoiceContext;
   class AlternativesContext;
   class ValueNameContext;
   class AddressPartContext;
@@ -173,8 +174,8 @@ public:
   public:
     PatternWordContext(antlr4::ParserRuleContext *parent, size_t invokingState);
     virtual size_t getRuleIndex() const override;
-    AddressPartContext *addressPart();
-    AlternativesContext *alternatives();
+    std::vector<WordChoiceContext *> wordChoice();
+    WordChoiceContext* wordChoice(size_t i);
 
 
     virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
@@ -182,6 +183,20 @@ public:
   };
 
   PatternWordContext* patternWord();
+
+  class  WordChoiceContext : public antlr4::ParserRuleContext {
+  public:
+    WordChoiceContext(antlr4::ParserRuleContext *parent, size_t invokingState);
+    virtual size_t getRuleIndex() const override;
+    AddressPartContext *addressPart();
+    ValueNameContext *valueName();
+
+
+    virtual std::any accept(antlr4::tree::ParseTreeVisitor *visitor) override;
+   
+  };
+
+  WordChoiceContext* wordChoice();
 
   class  AlternativesContext : public antlr4::ParserRuleContext {
   public:

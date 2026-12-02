@@ -18,6 +18,7 @@ struct Options {
 	std::string sourcePath;
 	std::string cpuPath;        // the cpu.json -m resolved to
 	std::string cpuDisplayName; // how messages name it: "-m SAP-1 (.../machines/SAP-1.json)"
+	std::optional<std::string> model; // --model: applied in place of the file's "defaultModel"
 	const OutputFormat* format = nullptr; // never null once parsed
 	std::string outputPath;
 	// -l: nothing without it, "" for a bare -l (stdout), else the file.
@@ -32,8 +33,10 @@ struct Options {
 	bool semantics = false;   // -I --semantics: each form's semantics and worked-out facts
 	bool dumpMachine = false; // --dump-machine: the machine file as loaded, as JSON
 	bool dumpForms = false;   // --dump-forms: every form as expanded, as JSON
+	std::string tidyMachinePath; // --tidy-machine: the machine file to print tidied; empty without it
 	bool pad = false;
 	bool debug = false; // -g
+	bool pic = false;   // --pic: position-independent code (plan 0.2:E2.A5)
 	// --defsym NAME=value, in the order given.
 	std::vector<std::pair<std::string, int64_t>> defsyms;
 	std::vector<std::string> includeDirs; // --include-dir, in order

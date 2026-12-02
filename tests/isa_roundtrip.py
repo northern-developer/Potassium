@@ -52,9 +52,20 @@ def number(text):
     return -value if negative else value
 
 
+# Each disassembled instruction's bytes, by address, as objdump shows them.
+ROW_BYTES = {}
+
+
 def parse_riscv(mnemonic, operands, address):
     result = []
-    for operand in operands:
+    csr = None
+    if mnemonic.startswith("csrr") and len(operands) == 3:
+        # objdump names a CSR by its own table; its number is bits 31-20 (0.2:E1.A5).
+        csr = int("".join(reversed(ROW_BYTES[address].split())), 16) >> 20
+    for index, operand in enumerate(operands):
+        if csr is not None and index == 1:
+            result.append(("i", csr))
+            continue
         memory = re.fullmatch(r"(-?(?:0x)?[0-9a-f]+)\(x(\d+)\)", operand)
         target = re.fullmatch(r"([0-9a-f]+) <.*>", operand)
         if memory:
@@ -146,6 +157,19 @@ def source_riscv(mnemonic, operands):
         return "jalr", [zero, ("m", 1, 0, 12)]
     if mnemonic == "nop":
         return "addi", [zero, zero, ("i", 0, 12)]
+    if mnemonic in ("csrrw", "csrrs", "csrrc") and operands[2][0] == "i":
+        return mnemonic + "i", operands
+    if mnemonic == "csrr":
+        return "csrrs", [operands[0], operands[1], zero]
+    if mnemonic in ("csrw", "csrs", "csrc", "csrwi", "csrsi", "csrci"):
+        real = "csrr" + mnemonic[3:]
+        if operands[1][0] == "i" and not real.endswith("i"):
+            real += "i"  # csrw mstatus, 8 is csrwi
+        return real, [zero, operands[0], operands[1]]
+    counters = {"rdcycle": 0xC00, "rdtime": 0xC01, "rdinstret": 0xC02,
+                "rdcycleh": 0xC80, "rdtimeh": 0xC81, "rdinstreth": 0xC82}
+    if mnemonic in counters:
+        return "csrrs", [operands[0], ("i", counters[mnemonic], 12), zero]
     if mnemonic == "fence" and not operands:
         return "fence", [("s", "iorw"), ("s", "iorw")]
     if mnemonic == "jalr" and len(operands) == 3:
@@ -219,9 +243,16 @@ def evaluate(term, symbols):
     return number(term), "number"
 
 
+# Each space register's name: (its space, its index) (0.2:E1.A5), set by main.
+SPACE_NAMES = {}
+
+
 def source_operand(text, symbols, field):
     """(canonical operand, ptasm -I word for the form)"""
     width = field.width if field else 64
+    if text.lower() in SPACE_NAMES:
+        space, index = SPACE_NAMES[text.lower()]
+        return ("i", index, width), space
     part = re.fullmatch(r"(%?[a-z]+)\((.*)\)", text)
     if part:
         value, _ = evaluate(part.group(2), symbols)
@@ -286,6 +317,7 @@ def disassemble(tool, options, obj, runs):
             match = OBJDUMP_ROW.match(row)
             if match and match.group(3).strip():
                 rows[int(match.group(1), 16)] = match.group(3).strip()
+                ROW_BYTES[int(match.group(1), 16)] = match.group(2)
     return rows
 
 
@@ -331,15 +363,15 @@ def main():
     if result.returncode != 0 or result.stderr:
         fail(f"ptasm failed or warned:\n{result.stderr}")
 
-    import json
-    with open(args.machine, encoding="utf-8") as file:
-        machine = json.load(file)
+    machine = isa_random.load_machine(args.ptasm, args.machine)
     fields = {}
     for name, spec in machine["fields"].items():
         field = isa_random.Field(name, spec)
         field.spec = spec
         fields[name] = field
     table = isa_random.operand_fields(machine)
+    for space, registers in isa_random.space_registers(machine).items():
+        SPACE_NAMES.update({name: (space, index) for name, index in registers})
 
     instructions, symbols = read_listing(listing)
     runs = []

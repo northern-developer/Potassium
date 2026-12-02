@@ -15,9 +15,15 @@ CPU-specific register names (`RAX`, `SP`) from the cpu.json, with one grammar fo
 
 ### A1: A better register display layout
 
-**Status:** Assigned -- polish, after 0.2.4
+**Status:** Completed (0.2.4), 2026-12-01 -- polish
 
 `-I` and the CPU header list registers as T1 decided: `PC(RIP), R0(AH, AL, AX, EAX), R1(), ...`.
+
+**Done:** the general registers keep that order and grouping, wrapped
+at 80 columns under the first entry. Each register space (A5) gets
+lines of its own, by index in hex, padded to the space's widest:
+`Space csr: 0x001(fflags), 0x002(frm), ...`; OR1K's `Space spr:`. A
+register's names stay together on one line. SPEC §6.2.
 
 ### A2: Registers as operands of their own
 
@@ -73,12 +79,65 @@ takes a pair rejects an odd one.
 
 ### A5: Registers outside the general ones as operands
 
-**Status:** Assigned -- for 0.2.4; from the survey of existing CPUs, 2026-11-17
+**Status:** Completed (0.2.4), 2026-11-30 -- the design below, decided by the user 2026-11-30; for 0.2.4; from the survey of existing CPUs, 2026-11-17
 
 After E5.T1's `space`/`index` entries: such a register's name as an
 operand where the instruction takes its number, as OR1K's
 `l.mfspr r3, r0, SR` (SR's index ORed with `rA`) and RISC-V's
 `csrr a0, mstatus`.
+
+**The references (2026-11-30).** GNU as and llvm-mc agree on RISC-V's
+CSRs: a CSR's name in a CSR operand is that CSR, even when a label has
+the same name; an absolute symbol or a number is its index too
+(`csrr a0, 0x300`); a CSR's name anywhere else is an error (`addi a0,
+a0, mstatus`); and a CSR's name may be a label (`mstatus:`). They differ
+on whether Zicsr is in RV32I: llvm-mc's riscv32 takes `csrr` with no
+flag, GNU as only with `-march=rv32i_zicsr` (or `-misa-spec=2.2`). OR1K's
+GNU as has no SPR names (`l.mfspr r3, r0, SR` is "unresolved
+expression"), and llvm-mc has no OR1K; there, the names are ptasm's.
+
+**Design.**
+
+1. **A form names the space**: the space's name is a word, a number
+   word that is written as the name of a register in that space, and
+   whose number is its `index`. With `|` (E2.A5's lists): `l.mfspr`
+   takes `"reg, reg, imm|spr"`, a number or an SPR's name; RISC-V's
+   `CSRRS` `"reg, imm|csr, reg"`. A name that is both a register's and
+   a space's is an error in the machine file.
+2. **Not reserved**: unlike a general register's (E1.T1 decision 2), a
+   name in a space may be a label or a value. It is the register only
+   where the instruction (or pseudo-instruction) has a form taking that
+   space at that position; anywhere else it is a symbol, as in both
+   references. (`addi a0, a0, mstatus` is then a symbol `mstatus`, left
+   to the linker, where both references reject it.)
+3. **Zicsr is a model**: RV32I.json gains a `zicsr` model (the CSR
+   instructions, their pseudo-instructions and the CSRs), applied by
+   default (`defaultModel`), so `-m RV32I` takes `csrr` as llvm-mc does,
+   and a file can still apply the globals alone for a pure RV32I.
+
+**Done (2026-11-30).**
+
+- The loader reads a space's name in a form as a number word marked
+  with its space (`Mode::spaces`); matching is strict both ways, so a
+  space's word takes only a register's name and `imm` only a number.
+  Before a line is sized, a bare name that is a register of a space the
+  mnemonic (or its pseudo-instruction) takes at that position becomes
+  that register's index (`Assembler::nameSpaceRegisters`); the parser
+  no longer reserves those names.
+- OR1K: `l.mfspr`/`l.mtspr` take `imm|spr`. Its GNU as has no SPR names,
+  so the random test defines each name it uses with `.set` for GNU as
+  (both then read the same number).
+- RV32I: the `zicsr` model. The CSR list is the 442 names GNU as and
+  llvm-mc both accept, each at the same number in both, found by
+  assembling every name either disassembler prints with each assembler.
+  They differ on 13 (docs/cpus/RV32I.md); ptasm takes neither side's
+  extras. `csrw csr, uimm` is `csrwi` in both, so `CSRRW`, `CSRRS` and
+  `CSRRC` have the immediate encoding as a second form, which `CSRW`
+  and the others expand to. The ISA tests now run GNU as with
+  `-march=rv32i_zicsr`; GCC's comparisons stay at `rv32i`.
+- The test scripts read a machine file as ptasm loads it (`--dump-machine`;
+  the harness's `readJson` through `readMachineFile`), so a model's
+  instructions are tested too.
 
 ### A6: Register classes and tied operands
 

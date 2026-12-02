@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,13 +26,16 @@ public:
         int addressSlotBytes{}; // a .ADDR slot's width
         int wordSlotBytes = 2;  // a .WORD slot's (the machine file's syntaxes.gas.word)
         bool alignPower = false; // .ALIGN takes a power of two (syntaxes.gas.align)
+        int dwordSlotBytes = 0;  // a .dword slot's (syntaxes.gas.dword); 0: no .dword
         bool verbose = false;   // the list carries -v's echo of each line (directive::Trace)
         const std::vector<Register>* registers = nullptr; // the machine file's register list
+        const std::map<std::string, Elf::Flag>* elfFlags = nullptr; // elf.flags: the directives that set one
     };
     AsmParser(Diagnostics& diagnostics, Settings settings)
         : diagnostics(&diagnostics), maxOperands(settings.maxOperands), addressSlotBytes(settings.addressSlotBytes),
-          wordSlotBytes(settings.wordSlotBytes), alignPower(settings.alignPower), verbose(settings.verbose),
-          registers(settings.registers) {}
+          wordSlotBytes(settings.wordSlotBytes), alignPower(settings.alignPower),
+          dwordSlotBytes(settings.dwordSlotBytes), verbose(settings.verbose),
+          registers(settings.registers), elfFlags(settings.elfFlags) {}
 
     // The statements so far, handed over (the parser keeps none).
     [[nodiscard]] std::vector<SourceStatement> takeStatements() { return std::move(statements); }
@@ -41,26 +46,29 @@ private:
     int addressSlotBytes;
     int wordSlotBytes;
     bool alignPower;
+    int dwordSlotBytes;
     bool verbose;
     const std::vector<Register>* registers;
+    const std::map<std::string, Elf::Flag>* elfFlags;
     std::vector<SourceStatement> statements;
 
     // A register a name stands for: R<n>, PC, or a register-list entry.
     struct RegisterRef {
-        std::optional<int> number;     // none for the pc (unless it is a general register) or a space's
+        std::optional<int> number;     // none for the pc (unless it is a general register)
         std::optional<uint16_t> entry; // its index in the register list
         bool pc = false;
-        bool inSpace = false;
     };
     [[nodiscard]] std::optional<RegisterRef> registerNamed(const std::string& text) const;
     // A register operand for `text` (a name registerNamed knows), or an
-    // error at `line` if it can't be one (the pc, a register in a space).
+    // error at `line` if it can't be one (the pc).
     Operand registerOperand(const std::string& text, const RegisterRef& ref, size_t line);
     // A name a label or directive declares; an error if it's a register's.
     std::string declaredName(ptasmParser::NameContext* ctx, const char* what);
     // An expression's terms as a value; an error for each register in it.
     std::vector<Term> valueTerms(ptasmParser::ExpressionContext* ctx);
     void rejectRegisters(std::vector<Term>& terms, size_t line);
+    // A data line of `items`, one slot of `slotBytes` each.
+    void addDataSlots(int slotBytes, bool addressSlot, const std::vector<Operand>& items, size_t line);
     enum class Brackets : std::uint8_t { one, two }; // [..] or [[..]]
     struct AddressTerms {
         std::vector<std::pair<RegisterRef, std::string>> registers; // with how each was written
@@ -98,6 +106,7 @@ private:
     static bool isHere(ptasmParser::ExpressionContext* ctx);
     static bool isHereAlias(const std::vector<Term>& terms);
     std::string hereLabel(ptasmParser::ExpressionContext* ctx);
+    [[nodiscard]] std::optional<std::string> elfFlagFor(const std::string& name) const;
     std::string numberedLabel(const std::string& number);
     std::string labelReference(antlr4::tree::TerminalNode* reference);
     size_t formulas = 0;
@@ -138,6 +147,7 @@ private:
     void handleDotted(ptasmParser::DottedDirectiveContext* ctx);
     bool runGasDirective(const std::string& name, const std::vector<DirectiveArg>& args, size_t line);
     void gasAlign(const std::string& name, const std::vector<DirectiveArg>& args, size_t line);
+    void gasDword(const std::vector<DirectiveArg>& args, size_t line);
     void gasType(const std::vector<DirectiveArg>& args, size_t line);
     void gasSize(const std::vector<DirectiveArg>& args, size_t line);
     void gasLocal(const std::vector<DirectiveArg>& args, size_t line);

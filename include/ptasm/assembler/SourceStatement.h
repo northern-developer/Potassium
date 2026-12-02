@@ -93,6 +93,14 @@ struct File { // .FILE "name"
 struct Ident { // .IDENT "text": a line of .comment
     std::string text;
 };
+struct ElfFlag { // a machine file's e_flags directive, OR1K's .nodelay (plan 0.2:E4.A11)
+    size_t line{};
+    std::string name; // the elf.flags entry it sets
+};
+struct Pic { // .option pic / .option nopic: what isPic() tests from here on (plan 0.2:E2.A5)
+    size_t line{};
+    bool on = false;
+};
 struct Attribute { // .attribute tag, value: a build attribute (plan 0.2:E2.T2)
     size_t line{};
     std::string tag;           // its name, or empty with a number
@@ -129,4 +137,5 @@ using SourceStatement = std::variant<Statement, directive::Label, directive::Org
                                      directive::Extern, directive::Section, directive::Align, directive::Space,
                                      directive::Trace, directive::SymbolType, directive::SymbolSize,
                                      directive::Local, directive::Common, directive::File, directive::Ident,
-                                     directive::Cfi, directive::Attribute>;
+                                     directive::Cfi, directive::Attribute, directive::ElfFlag,
+                                     directive::Pic>;

@@ -57,13 +57,15 @@ def reg_field(lsb, rex_bit):
                                                                 {"bits": 1, "lsb": rex_bit, "valueLsb": 3}]})
 
 
-def number(kind, bits, lsb, signed=False, target=None):
+def number(kind, bits, lsb, signed=False, target=None, parts=None, tag=""):
     spec = {"build": kind, "bits": bits, "lsb": lsb}
     if signed:
         spec["signed"] = True
     if target:
         spec["target"] = target
-    return add(f"{kind}{bits}_{lsb}{'s' if signed else ''}{('_' + target) if target else ''}", spec)
+    if parts:
+        spec["parts"] = parts
+    return add(f"{kind}{bits}_{lsb}{'s' if signed else ''}{('_' + target) if target else ''}{tag}", spec)
 
 
 def scale(lsb):
@@ -142,8 +144,8 @@ class Enc:
                 self.rex_used.add(rex_bit)
         self.at += 8
 
-    def num(self, kind, bits, source, signed=False, target=None):
-        name = number(kind, bits, self.at, signed, target)
+    def num(self, kind, bits, source, signed=False, target=None, parts=None, tag=""):
+        name = number(kind, bits, self.at, signed, target, parts, tag)
         self.fields.append(name)
         if source is not None:
             self.frm[name] = source
@@ -459,6 +461,15 @@ def branches():
         enc.opcode([0xFF])
         enc.modrm(3, digit, "op1.reg1")
         form(name, "reg64", enc.done())
+        # through memory (plan 0.2:E2.A5): a 64-bit address whatever the suffix
+        for pattern, encode in memory_forms("op1", 0, None):
+            if isinstance(encode, str):
+                form(name, pattern, {"error": encode})
+                continue
+            enc = Enc(0)
+            enc.opcode([0xFF])
+            encode(enc, digit)
+            form(name, pattern, enc.done())
     enc = Enc(0)
     enc.opcode([0xEB])
     enc.num("pcrel", 8, "op1.num1", target="jump")
@@ -492,6 +503,14 @@ def symbol_parts():
     enc.modrm(0, "op1", 5)
     enc.num("pcrel", 32, "op2.num1")
     form("mov", "reg64, [pc + @gotpcrel(local|reloc)]:64", enc.done())
+    # call *sym@GOTPCREL(%rip), clang's -fno-plt: R_X86_64_GOTPCRELX, which
+    # has no REX prefix to relax by (plan 0.2:E2.A5).
+    for name, digit in (("call", 2), ("jmp", 4)):
+        enc = Enc(0)
+        enc.opcode([0xFF])
+        enc.modrm(0, digit, 5)
+        enc.num("pcrel", 32, "op1.num1", parts={"@gotpcrel": {"relocation": 41}}, tag="_gotx")
+        form(name, "[pc + @gotpcrel(local|reloc)]", enc.done())
 
 
 def plain():
@@ -582,7 +601,8 @@ def machine():
         "elf": {"eMachine": 62, "elfClass": 64, "globalJumps": "resolve",
                 "relocations": {"addr16": 12, "addr32": 10, "addr32:signed": 11, "addr64": 1,
                                 "pcrel32:call": 4, "pcrel32:jump": 4, "pcrel32": 2,
-                                "pcrel32:@plt": 4, "pcrel32:@gotpcrel": 42}},
+                                "pcrel32:@plt": 4, "pcrel32:@gotpcrel": 42},
+                "gotRelocations": [41, 42]},
         "fields": dict(sorted(FIELDS.items())),
         "instructions": {name: {"forms": dict(sorted(forms.items()))} for name, forms in sorted(INSTRUCTIONS.items())},
     }
@@ -677,6 +697,10 @@ def forms_source():
                     branches.append(f"\t{att_mnemonic(name, pattern)}\t*%rbx")
                 elif pattern == "local":
                     branches.append(f"\t{att_mnemonic(name, pattern)}\tnear_label")
+                elif pattern.startswith("["):
+                    operand = att_operand(pattern, 0)
+                    if operand is not None:
+                        branches.append(f"\t{att_mnemonic(name, pattern)}\t*{operand}")
                 elif pattern.endswith("reloc"):
                     branches.append(f"\t{att_mnemonic(name, pattern)}\text_sym")
                 continue
@@ -686,7 +710,9 @@ def forms_source():
             text = ", ".join(reversed(operands))
             lines.append(f"\t{att_mnemonic(name, pattern)}\t{text}".rstrip())
     lines += ["\tmovq\text_sym@GOTPCREL(%rip), %rbx", "\tmovq\text_sym@GOTPCREL(%rip), %r9"]
-    branches += ["\tcallq\text_sym@PLT", "\tjmp\text_sym@PLT"]
+    branches += ["\tcallq\text_sym@PLT", "\tjmp\text_sym@PLT",
+                 "\tcallq\t*ext_sym@GOTPCREL(%rip)", "\tjmpq\t*ext_sym@GOTPCREL(%rip)",
+                 "\tcallq\t*ext_sym(%rip)", "\tjmpq\t*near_label(%rip)", "\tcallq\t*-16(%rip)"]
     lines += branches
     lines += ["near_label:", "\tretq", ""]
     return "\n".join(lines)

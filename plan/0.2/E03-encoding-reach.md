@@ -136,7 +136,28 @@ compared with GNU as. `R_RISCV_RELAX` stays with E12 (E3.T1, decision 3).
 
 ### A12: Label differences in data as ADD/SUB pairs
 
-**Status:** Assigned -- for 0.2.4; found during E3.T1, 2026-11-22
+**Status:** Completed (0.2.4), 2026-11-24 -- for 0.2.4; found during E3.T1, 2026-11-22
+
+**Done:** `elf.relocations`' `add<n>`/`sub<n>` (RV32I: ADD8..64 33-36,
+SUB8..64 37-40, and `addr64` 2 for `.dword sym`): a data item's `A - B`,
+A and B in different sections or either undefined, is `add` against A
+(the constants its addend) then `sub` against B (addend 0) at the slot,
+before the jump-table `pcrel` form; within one section it stays a
+constant, as llvm-mc writes it. Rejected with `"relocationFormat":
+"rel"`. Checked against both tools' relocations for the same source
+(`test_elf.cpp`); `gcc-medany-rv32i-*` now compares the objects too, but
+`calls`, whose `-O0` `lla` of a function in its own section GNU as
+relocates (E3.T1's known difference). SPEC §4.2, §6.2, §6.5, §8.4 and
+§11; the User's Guide; the RV32I notes; `docs/BOM.md`.
+
+**Decided:**
+- `SymbolRef` carries B as `std::optional<std::string> subtracted`
+  (a `Bom` change, asked before building).
+- `.dword` only where the machine file gives its width,
+  `syntaxes.gas.dword` (16, 32 or 64; RV32I's 64), read with the other
+  dotted directives, so the grammar is unchanged; without it `.dword`
+  is an unknown directive, as both x86 assemblers have it, where a
+  dword is 4 bytes.
 
 A label difference in data (`.word .L4-.L3`, GCC's `-mcmodel=medany`
 jump tables, `.L3` the table's own label): GNU as and llvm-mc both

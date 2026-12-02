@@ -50,7 +50,9 @@ run time, are the helpers `mfspr` and `mtspr`. `l.trap` is the `abi`
 block's breakpoint.
 
 ELF: `ELFCLASS32`, `ELFDATA2MSB`, `e_machine` 92 (`EM_OPENRISC`),
-`e_flags` 0, RELA. Each relocated field names its own type, and the
+`e_flags` 0, or `EF_OR1K_NODELAY` (1) when the source writes GNU as's
+`.nodelay` (code without delay slots; ptasm assembles it the same, so
+only the flag changes; `elf.flags`, plan 0.2:E4.A11), RELA. Each relocated field names its own type, and the
 relocation covers the whole instruction:
 
 | Field | Type |
@@ -60,6 +62,11 @@ relocation covers the whole instruction:
 | `imm16`, `k16` (`lo()` in an I or K field) | `R_OR1K_LO_16_IN_INSN` (4) |
 | `store_imm` (`lo()` in a store's split field) | `R_OR1K_SLO16` (39) |
 | `n26` (`l.j`, `l.jal`, `l.bf`, `l.bnf`) | `R_OR1K_INSN_REL_26` (6) |
+| `n26`'s `plt()` | `R_OR1K_PLT26` (15) |
+| `hi16`'s `gotpchi()`, `gotoffhi()` | `R_OR1K_GOTPC_HI16` (12), `R_OR1K_GOTOFF_HI16` (16) |
+| `ha16`'s `gotoffha()` | `R_OR1K_GOTOFF_AHI16` (36) |
+| `imm16`'s, `k16`'s `got()`, `gotpclo()`, `gotofflo()` | `R_OR1K_GOT16` (14), `R_OR1K_GOTPC_LO16` (13), `R_OR1K_GOTOFF_LO16` (17) |
+| `store_imm`'s `gotofflo()` | `R_OR1K_GOTOFF_SLO16` (40) |
 | a `.LONG` slot | `R_OR1K_32` (1), from `"addr32"` |
 | `.eh_frame`'s pointer to the code | `R_OR1K_32_PCREL` (9), from `"pcrel32"` |
 
@@ -83,20 +90,32 @@ All 48 ORBIS32 Class I instructions:
 | Kind | ptasm forms | Instructions |
 |---|---|---|
 | ALU, register-register | `reg, reg, reg` | `l.add l.addc l.sub l.and l.or l.xor l.sll l.srl l.sra` |
-| ALU, immediate | `reg, reg, imm`, `reg, reg, lo(...)` | `l.addi l.addic l.xori` (I, signed); `l.andi l.ori` (K, unsigned) |
+| ALU, immediate | `reg, reg, imm`, `reg, reg, lo(...)`, `got()`, `gotpclo()`, `gotofflo()` | `l.addi l.addic l.xori` (I, signed); `l.andi l.ori` (K, unsigned) |
 | shift by immediate | `reg, reg, imm` (6 bits) | `l.slli l.srli l.srai` |
-| `l.movhi` | `reg, imm`, `reg, hi(...)`, `reg, ha(...)` | `l.movhi` |
-| special-purpose registers | `reg, reg, imm` | `l.mfspr` (rD, rA, K); `l.mtspr` (rA, rB, K split 5+11) |
+| `l.movhi` | `reg, imm`, `reg, hi(...)`, `reg, ha(...)`, `gotpchi()`, `gotoffhi()`, `gotoffha()` | `l.movhi` |
+| special-purpose registers | `reg, reg, imm\|spr` | `l.mfspr` (rD, rA, K); `l.mtspr` (rA, rB, K split 5+11). K by number or by an SPR's name (`SR`, `EPCR`, `ESR`; plan 0.2:E1.A5): `l.mfspr r3, r0, SR` is `l.mfspr r3, r0, 17`. OR1K's GNU as has no SPR names (they are ptasm's); write `.set SR, 17` for a source both read alike |
 | set flag | `reg, reg` | `l.sfeq l.sfne l.sfgtu l.sfgeu l.sfltu l.sfleu l.sfgts l.sfges l.sflts l.sfles` |
-| load | `reg, [reg + imm]`, `reg, [reg + lo(...)]` | `l.lwz l.lws l.lhz l.lhs l.lbz l.lbs` |
-| store | `[reg + imm], reg`, `[reg + lo(...)], reg` | `l.sw l.sh l.sb` |
-| jump, branch | `label` | `l.j l.jal l.bf l.bnf` |
+| load | `reg, [reg + imm]`, `reg, [reg + lo(...)]`, `got()`, `gotpclo()`, `gotofflo()` | `l.lwz l.lws l.lhz l.lhs l.lbz l.lbs` |
+| store | `[reg + imm], reg`, `[reg + lo(...)], reg`, `gotofflo()` | `l.sw l.sh l.sb` |
+| jump, branch | `label`, `plt(label)`, a distance | `l.j l.jal l.bf l.bnf` |
 | jump to register | `reg` | `l.jr l.jalr` |
 | system | `imm`; `l.nop` also with no operands | `l.nop l.sys`; `l.rfe` (no operands) |
 
 `hi(x)` is `x >> 16`. `ha(x)` is `(x + 0x8000) >> 16`, rounded because
 a following `l.addi`'s `lo(x)` is sign-extended. `l.ori`'s `lo(x)` isn't
 sign-extended, so it pairs with `hi`.
+
+Position-independent code (GCC's `-fPIC`, plan 0.2:E2.A5) reaches data
+through the GOT with the parts above, each its own relocation, as GNU
+as writes them: GCC finds the GOT with `l.jal 8` then `l.movhi r17,
+gotpchi(_GLOBAL_OFFSET_TABLE_-4)` and `l.ori r17, r17,
+gotpclo(_GLOBAL_OFFSET_TABLE_+0)`, then loads `l.lwz r19,
+got(x)(r17)`. A number in a jump is the distance itself (`n26`'s
+`"distance"`, SPEC §6.3): `l.jal 8` jumps two instructions on, as
+OR1K's GNU as reads it. A GOT relocation against a local label is
+against its section, as OR1K's GNU as writes it (no
+`elf.gotRelocations`). `gotha()`/`gotlo()`, for a GOT beyond 64 KiB,
+aren't there: GCC writes them only for `-mcmodel=large`.
 
 ## 4. Examples
 
@@ -112,6 +131,10 @@ sign-extended, so it pairs with `hi`.
 
 ## 5. Known gaps
 
+- A local `.comm` (GCC's zero-initialised `static`) is allocated in
+  `.bss` at its line, as llvm-mc does; GNU as puts it after the rest of
+  `.bss`, so an object with one differs from GNU as's in the symbols'
+  `.bss` offsets (it links and runs the same; SPEC §11, the wish list).
 - Class II but `l.mul`, the one GCC writes (`l.div`, `l.cmov`, `l.ext*`, `l.ror`, the `l.sf*i`
   set, `l.lwa`/`l.swa`, `l.mac*`, ...) isn't in `machines/OR1K.json`.
 - GCC's output for the survey assembles, and matches GNU as's object,
@@ -120,6 +143,10 @@ sign-extended, so it pairs with `hi`.
   writes them.
 
 ## 6. How it's tested
+
+- `ctest`'s `gcc-pic-or1k-*` (`tests/cmake/gcc_reference.cmake`): the
+  survey's C files and `tests/compiler/pic.c`, compiled with `-fPIC` at
+  -O0 and -O2, the objects compared with GNU as's.
 
 - `ctest`'s `gcc-survey-or1k-*` (`tests/cmake/gcc_reference.cmake`): the
   survey's C files compiled by `or1k-elf-gcc` at -O0 and -O2, the output

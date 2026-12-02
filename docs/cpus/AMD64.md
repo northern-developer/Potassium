@@ -93,8 +93,9 @@ The census of clang's integer output (E1.T2): `ADD`, `SUB`, `AND`, `XOR`
 and `CMP` (8, 32 and 64 bits; register, memory and immediate forms,
 the accumulator's short forms); `TEST`; `MOV` (and `MOVABS`); `LEA`;
 `INC`; `IDIV`; `IMUL` (two operands); `SHL` and `SHR` (by an immediate
-or `%cl`); `PUSH`/`POP`; `CALL` (relative, or through a register);
-`JMP` (`rel8` to a local label, `rel32`, or through a register); `JE`,
+or `%cl`); `PUSH`/`POP`; `CALL` (relative, or through a register or
+memory); `JMP` (`rel8` to a local label, `rel32`, or through a register
+or memory); `JE`,
 `JNE`, `JA`, `JAE`, `JLE`, `JGE`; `RET`, `SYSCALL`, `CQO`, `CDQ`;
 `MOVSX`, `MOVSXD`. 16-bit operations (the `0x66` prefix) aren't
 generated: clang's integer output has none.
@@ -105,9 +106,21 @@ generated: clang's integer output has none.
 
 `examples/AMD64-negative.asm` is what that program avoids, run with `-w`: an absolute section (`.ORG`) holding the first x86-64 sample, a hello world that exits, whose `MOV R6, msg` (a 32-bit absolute address, `R_X86_64_32S`) is the PIE warning; named sections (`.SECTION`) with a call to an `.EXTERN` function; and two errors that `-w` turns into warnings (an unknown mnemonic, and `PUSH 5`).
 
+Position-independent code (plan 0.2:E2.A5): `movq x@GOTPCREL(%rip), %reg`
+is `R_X86_64_REX_GOTPCRELX`, and `-fno-plt`'s `call *x@GOTPCREL(%rip)` and
+`jmp *x@GOTPCREL(%rip)` are `R_X86_64_GOTPCRELX`, as llvm-mc writes them
+(`elf.gotRelocations`: either one names its symbol, even a local label).
+clang's `-fPIC`, `-fPIE` and `-fPIC -fno-plt` output for the survey
+matches llvm-mc's object.
+
 ## 6. Known gaps
 
 - No 16-bit operations, no floating point or vectors, no `ah`-`dh`.
+- Through the GOT, only the forms clang writes: `movq x@GOTPCREL(%rip),
+  %reg`, `call *`, `jmp *`. `movl`, `addq`, `cmpq` and `testq` through the
+  GOT, and `.long x@GOTPCREL`, which GNU as and llvm-mc agree on, aren't
+  there; nor `leaq`, `pushq` or `.quad` through it, where they differ
+  (plan 0.2:E2.A5).
 
 ## 7. How it's tested
 
@@ -121,6 +134,13 @@ generated: clang's integer output has none.
 - `compiler-relaxation-amd64`: jumps at the edge of `rel8`'s reach, both
   ways, and to a name found external after pass 1, likewise.
 - `amd64-json-generated`: `machines/AMD64.json` is what the script writes.
+- `compiler-pic-*`, `compiler-noplt-*`: the survey's C files and
+  `tests/compiler/pic.c`, compiled by clang with `-fPIC`, and with
+  `-fPIC -fno-plt`, likewise.
+- `link-shared-amd64` (mode `shared`): clang's `-fPIC` and `-fPIC
+  -fno-plt` code for `tests/link/program.c`, AT&T and Intel, assembled
+  by ptasm, linked into a shared library that `tests/link/main.c`, a
+  PIE, loads, and run, as the C compiler's own object is.
 - `ctest`'s `link-pie-amd64` (`tests/cmake/link_check.cmake`, mode `pie`): assembles
   `examples/AMD64.asm` with `-f elf`, links it into a position-independent
   executable with `tests/link/main.c`, runs it, and requires the same

@@ -209,10 +209,13 @@ def main():
         with open(os.path.join(HERE, session_file), encoding="utf-8") as file, \
                 open(session, "w", encoding="utf-8") as out:
             out.write(file.read().replace("PORT", str(port)))
+        # No debuginfod: these objects are on no server, and the lookup
+        # can take longer than the whole session.
+        lldb_env = {key: value for key, value in os.environ.items() if key != "DEBUGINFOD_URLS"}
         try:
             result = subprocess.run(
                 [args.lldb, "--batch", "--no-lldbinit", "-o", f"target create {elf}", "-s", session],
-                capture_output=True, text=True, timeout=LLDB_SECONDS, check=False)
+                capture_output=True, text=True, timeout=LLDB_SECONDS, check=False, env=lldb_env)
             transcript = result.stdout + result.stderr
         except subprocess.TimeoutExpired as expired:
             # A continue that never stops: the breakpoint found no address.

@@ -20,6 +20,9 @@ Source file to assemble. Required (except \fB-I\fR).
 \fB\-m\fR, \fB\-\-machine\fR, \fB\-\-arch\fR
 cpu.json: a bare name is looked up as \fB<name>.json\fR (\fB.json\fR appended if missing) in \fB$PTASM_MACHINES\fR, then the installed \fBshare/ptasm/machines\fR beside the binary's \fBbin/\fR, then the source tree's \fBmachines/\fR; the first folder that has it wins. Anything containing \fB/\fR, or absolute, is used as a path. Default: \fBmy-cpu\fR.
 .TP
+\fB\-\-model\fR \fINAME\fR
+Apply the machine file's model \fBNAME\fR in place of its \fBdefaultModel\fR (SPEC \(sc6.1); the file's \fBcpuName\fR applies its globals alone. An instruction from a model not applied is then unknown, as with GCC's and LLVM's \fB-mcpu\fR. A name that is neither a model nor the \fBcpuName\fR is an error. Default: the file's \fBdefaultModel\fR.
+.TP
 \fB\-f\fR, \fB\-\-format\fR
 \fBbin\fR, \fBhex\fR, \fBsrec\fR or \fBelf\fR (SPEC \(sc8). Default: \fBbin\fR.
 .TP
@@ -59,6 +62,9 @@ Print \fB-m\fR's machine file as ptasm loaded and checked it: includes merged, i
 \fB\-\-dump\-forms\fR
 Print every instruction form as ptasm expanded it, as JSON: its size, each field's placement and build, its fixed values, which operand part fills each field, its semantics and delay slot; with the description, the register list and the \fBabi\fR block. What the semantics tester decodes from. Then exit; no source needed.
 .TP
+\fB\-\-tidy\-machine\fR \fIFILE\fR
+Print the machine file \fBFILE\fR (a bare name as for \fB-m\fR, or a path) tidied, then exit; no source needed. Every operand pattern is in its standard spelling (SPEC \(sc6.5's untidy-spelling warning), at the top level, in \fBreplace\fR and in each model; keys keep their order, and each value is on one line when it fits 100 columns, else one member per line. Only \fBFILE\fR itself: its includes are neither read nor merged. The file is never changed: redirect stdout to keep the result.
+.TP
 \fB\-p\fR, \fB\-\-pad\fR
 \fB-f bin\fR only: zero-fill from address 0 up to the lowest section address. Default: off.
 .TP
@@ -67,6 +73,9 @@ Print every instruction form as ptasm expanded it, as JSON: its size, each field
 .TP
 \fB\-\-defsym\fR \fINAME=value\fR
 Define a constant, as \fBNAME .EQU value\fR would before the first line (SPEC \(sc2.4). \fBvalue\fR is a decimal or \fB0x\fR number, optionally negative; \fBNAME\fR is spelled as in the source and can't be a register (\fBR<n>\fR, \fBPC\fR, \fBRIP\fR, or a name in the CPU's register list). Repeatable; the same name twice is an error.
+.TP
+\fB\-\-pic\fR
+Position-independent code from the first line, as \fB.option pic\fR (SPEC \(sc4.3) sets it, until a \fB.option nopic\fR: a pseudo-instruction's \fBisPic()\fR alternative (SPEC \(sc6.11) is taken, RISC-V's \fBla\fR through the GOT. GNU as's \fB-fpic\fR, llvm-mc's \fB-position-independent\fR (plan 0.2:E2.A5). Default: off.
 .TP
 \fB\-\-include\-dir\fR \fIDIR\fR
 Where \fB.include\fR (SPEC \(sc4.3) looks for a file after the current directory, in the order given; GNU as's \fB-I\fR, which is \fB--isa\fR here. Repeatable.

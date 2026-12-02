@@ -55,18 +55,22 @@ struct FieldDef {
     // layout from another's. It relocates the whole instruction.
     std::optional<int> relocation;
     // An address part this field takes that relocates differently (cpu.json
-    // "parts", plan 0.2:E3.T1): its own ELF type, and the part it is paired
-    // with (RISC-V's %pcrel_lo names the label of the instruction that
-    // holds the matching %pcrel_hi).
+    // "parts", plan 0.2:E3.T1): its own ELF type, and the parts it may be
+    // paired with (RISC-V's %pcrel_lo names the label of the instruction
+    // that holds the matching %pcrel_hi or %got_pcrel_hi).
     struct Part {
         std::optional<int> relocation;
-        std::string pairedWith;
+        std::vector<std::string> pairedWith;
     };
     std::map<std::string, Part> parts;
     // A marker (cpu.json "marker", plan 0.2:E3.A11): an addr field with no
     // bits, its operand only relocated, by the field's own type (RISC-V's
     // %tprel_add on add, which names the symbol for the linker).
     bool marker = false;
+    // A pcrel field whose constant operand is the distance itself, not a
+    // target address (cpu.json "distance", plan 0.2:E2.A5): OR1K's
+    // `l.jal 8`, as its GNU as reads it. A label is still its distance.
+    bool distance = false;
     std::vector<FieldPiece> pieces;
     // A "con" field whose byte is left out when every other bit of that
     // byte is 0, unless a register operand requires it (cpu.json
@@ -192,7 +196,7 @@ struct Pseudo {
     struct Alternative {
         // fits(name, bits) / fitsu(name, bits), or of an address part of
         // the operand, fitsu(%lo(name), 0); none for the general one.
-        std::string test;  // "fits", "fitsu" or "constant"; empty: always
+        std::string test;  // "fits", "fitsu", "constant" or "isPic" (no operand); empty: always
         size_t operand{};  // which operand it tests
         std::string part;  // "%lo": the bits that part keeps, as its field in the expansion keeps them
         int bits{};
@@ -260,6 +264,7 @@ public:
 private:
     void addShortForm(Encoding& encoding, const std::string& context, Problems& problems);
     bool anyWidths = false;
+    std::set<std::string> spaces; // the register spaces' names, each a word in a form (plan 0.2:E1.A5)
     std::map<std::string, FieldDef> fields;
     std::map<std::string, std::map<Form, Encoding>> encodings; // mnemonic -> form -> encoding
     std::map<std::string, Pseudo> pseudoMap;                   // mnemonic -> its "becomes"
@@ -271,7 +276,7 @@ struct ModeParts {
     int registers{};
     int numbers{};
 };
-ModeParts partsOf(const std::string& mode);
+ModeParts partsOf(const std::string& mode, const std::set<std::string>& spaces = {});
 
 // Whether an operand number fits a field: everything above the kept top
 // bit is all 0s, or that bit and everything above it are all 1s.

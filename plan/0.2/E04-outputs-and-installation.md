@@ -15,7 +15,7 @@ Make ptasm installable and its outputs richer.
 
 ### A2: Wider listing rows for data and strings
 
-**Status:** Assigned -- polish, after 0.2.4
+**Status:** Completed (0.1.3), 2026-11-17: long data wraps in rows of 16 bytes as four-byte words (`005C  64 6F 6E 65  0A`); the most words, a power of two, that fit 80 columns beside the address. Reopened as polish 2026-11-23, and closed as done by the user 2026-12-01.
 
 Show data as sets of words, up to what fits an 80-column page.
 
@@ -84,12 +84,45 @@ mistake with A2 and removed before the 0.1.3 release. GNU tools read `-` as stdo
 
 ### A11: ELF header flags
 
-**Status:** Assigned -- for 0.2.4; from the survey of existing CPUs, 2026-11-17
+**Status:** Completed (0.2.4), 2026-11-24 -- for 0.2.4; from the survey of existing CPUs, 2026-11-17
 
 `e_flags` from the machine file, by name and value
 (`"flags": { "EF_OR1K_NODELAY": 1 }`), set when the model they
 describe applies (OR1K without delay slots). Today `e_flags` is always
 0.
+
+**Tested first (2026-11-24).** What sets `e_flags` in the reference
+tools: OR1K's GNU as (its only reference) writes 0, and
+`EF_OR1K_NODELAY` (1) for its `.nodelay` directive, wherever in the
+file and however often; `or1k-elf-gcc` 14.2 has no no-delay option.
+RISC-V's GNU as takes the flags from `-march`/`-mabi` (RVC 0x1, the
+float ABI 0x2/0x4, RVE 0x8), and `.option rvc` or `.attribute arch,
+"rv32ic"` adds RVC; llvm-mc sets RVC from `-mattr=+c` only, not from
+either directive. They disagree, so ptasm follows llvm-mc: nothing from
+the source, and RV32I (no C extension, ilp32 soft-float) writes 0 as
+both do for it. AMD64, i386 and MSP430 (llvm-mc): 0.
+
+**Done:** `elf.flags`, each flag's value and the directive that sets it
+(`Elf::Flag`); one with neither a directive nor a model (below) is
+always set. The header's
+`e_flags` is `Elf::eFlags`: the always-set flags when loaded, a
+directive's added as the source is assembled (`directive::ElfFlag`),
+so no Bom field. OR1K.json: `"EF_OR1K_NODELAY": {"value": 1,
+"directive": ".nodelay"}`; its objects match GNU as's with and without
+it. `compare_elf.py` now compares `e_machine` and `e_flags`, so every
+reference comparison checks them. SPEC §4.3, §6.2, §8.4;
+`test_elf.cpp`.
+
+**A flag set by a model** (the user, 2026-11-24, option (b) of three:
+leave flags to directives; a flag naming its model; a model carrying
+its own `elf.flags`): the flag names the model that sets it,
+`"EF_RISCV_RVC": {"value": 1, "model": "c"}`, set when that model is
+applied, as a base or itself. The flag stays in the file's `elf`, so
+SPEC §6.1's rule (E5.T2: a model never changes the ELF settings)
+stands; the file says which models imply which flags. A model the file
+doesn't have is an error. No shipped target uses it yet: RV32I has no
+`c` model. `MachineFile::applied` lists the models applied;
+`test_machine_file.cpp`. SPEC §6.1, §6.2; the User's Guide.
 
 ### A12: `SHF_INFO_LINK` on relocation sections
 
@@ -108,3 +141,27 @@ the two assemblers agree ptasm follows them (the user's rule): set it,
 document it in SPEC §8.4, and have `tests/compiler/compare_elf.py`
 compare section flags, so a difference like this is caught.
 
+### A13: An empty source writes a valid empty object
+
+**Status:** Completed (0.2.4), 2026-11-24 -- the user, 2026-11-24 (an Addendum to E4, "follow gcc/llvm, write a valid empty elf file"); found during E4.A11
+
+`ptasm -f elf` on a source with nothing in it (or only `.text`, or only
+`.nodelay`) exited 0 and wrote a 0-byte file, which isn't an ELF object
+(`readelf`: "Failed to read file's magic number"): `ElfWriter::write`
+returned early when the Bom had no sections.
+
+**Tested first (2026-11-24).** For an empty source and for `.text`
+alone, llvm-mc (RISC-V, x86-64, i386, MSP430) writes an empty `.text`,
+a `.symtab` holding only the null symbol, and `.strtab`; GNU as (RISC-V,
+OR1K) writes `.text`, `.data` and `.bss`, their section symbols, and
+the tables.
+
+**Done:** no early return; `elf.defaultSections` gives GNU as's three
+sections, as for any source, and without it a source with no section
+at all gets llvm-mc's empty `.text`. Checked with `compare_elf.py`
+against both: OR1K (GNU as), AMD64 and I386 (llvm-mc) match. RV32I and
+MSP430 match but for the attributes section the tool writes by default
+(`.riscv.attributes`, `.MSP430.attributes`), which ptasm writes only for
+an `.attribute` in the source -- as for any source, not only an empty
+one (a one-`nop` RV32I source shows it too), so not this Addendum's.
+`test_elf.cpp`; SPEC §6.2, §8.4.

@@ -181,6 +181,13 @@ bool Encoder::optionalByteClear(const ptasm::Encoding& full, const Statement& li
     return true;
 }
 
+std::string Encoder::registerSpace(const Operand& arg) const {
+    if (arg.type == ArgType::immediate && arg.regEntry && *arg.regEntry < machine->registers.size()) {
+        return machine->registers[*arg.regEntry].space;
+    }
+    return {};
+}
+
 int Encoder::registerBits(const Operand& arg) const {
     if (arg.regEntry && *arg.regEntry < machine->registers.size()) {
         int const bits = machine->registers[*arg.regEntry].bits;
@@ -287,6 +294,9 @@ bool modeMatches(const ptasm::Mode& wanted, const ptasm::Mode& line, FormMatch& 
                 return false;
             }
             match.fallback = true;
+        }
+        if (ptasm::spaceOf(wanted, word) != ptasm::spaceOf(line, word)) {
+            return false; // a register's name in a space only where a form takes that space (plan 0.2:E1.A5)
         }
         if (!fixedMatches(wanted, {.word = word, .registerWord = registerWord}, match, checks)) {
             return false;
@@ -592,7 +602,7 @@ bool Encoder::encode(Statement& line){
 // else the distance from the PC (`where.target`), relocated as it needs.
 bool Encoder::pcrelValue(PcrelField site, PcrelTarget where, int64_t& value, Statement& line) {
     const ptasm::FieldDef& field = *site.field;
-    if (isDisplacement(*site.arg)) {
+    if (isDisplacement(*site.arg) || (field.distance && !site.arg->symbolRef && site.arg->part.empty())) {
         if (!ptasm::fitsDistance(field, value)) {
             diagnostics->error(line.lineNumber, "displacement " + std::to_string(value) + " out of range for field '" +
                                                     shownField(*site.name) + "'");
@@ -609,8 +619,11 @@ bool Encoder::pcrelValue(PcrelField site, PcrelTarget where, int64_t& value, Sta
         return false;
     }
     auto const formTarget = site.encoding->targets.find(*site.name);
+    auto const ownPart = field.parts.find(site.arg->part);
+    bool const viaGot =
+        ownPart != field.parts.end() && ownPart->second.relocation && throughGot(*ownPart->second.relocation);
     recordPcrelRelocation(*site.arg, formTarget != site.encoding->targets.end() ? formTarget->second : field.target,
-                          site.layout, {.target = target, .pcFromField = where.pcFromField}, line);
+                          site.layout, {.target = target, .pcFromField = where.pcFromField}, viaGot, line);
     return true;
 }
 
@@ -671,6 +684,12 @@ bool Encoder::writeField(const std::string& name, const ptasm::Encoding& encodin
         auto const ownPart = field.parts.find(arg->part);
         markOwnRelocations(field, ownPart != field.parts.end() ? ownPart->second.relocation : field.relocation,
                            relocationsBefore, line);
+        for (size_t index = relocationsBefore; index < line.relocations.size(); ++index) {
+            Relocation& relocation = line.relocations[index];
+            if (relocation.type && throughGot(*relocation.type)) {
+                relocation.namesSymbol = true;
+            }
+        }
         if (!arg->part.empty()) {
             return storePart(field, *arg, value, line, store);
         }
@@ -703,7 +722,9 @@ void Encoder::markOwnRelocations(const ptasm::FieldDef& field, std::optional<int
         ptasm::placeField(field, ~uint64_t{0}, mask);
         for (size_t index = from; index < line.relocations.size(); ++index) {
             line.relocations[index].type = type;
-            line.relocations[index].fieldMask.assign(mask.begin(), mask.end());
+            if (field.relocation) {
+                line.relocations[index].fieldMask.assign(mask.begin(), mask.end());
+            }
         }
     }
 
@@ -735,9 +756,13 @@ bool Encoder::pairedValue(const ptasm::FieldDef::Part& paired, const Operand& ar
             return true;
         }
         if (!arg.symbolRef || arg.symbolRef->addend != 0 || high == highParts.end() ||
-            high->second.part != paired.pairedWith) {
+            std::ranges::find(paired.pairedWith, high->second.part) == paired.pairedWith.end()) {
+            std::string takes;
+            for (const std::string& with : paired.pairedWith) {
+                takes += (takes.empty() ? "" : " or ") + with + "(...)";
+            }
             diagnostics->error(line.lineNumber, arg.part + "(...) must name the label of an instruction in its "
-                                                           "section that takes " + paired.pairedWith + "(...)");
+                                                           "section that takes " + takes);
             return false;
         }
         if (!high->second.relocated) {
@@ -780,7 +805,7 @@ bool Encoder::storePart(const ptasm::FieldDef& field, const Operand& arg, int64_
     }
 
 void Encoder::recordPcrelRelocation(const Operand& arg, ptasm::Target target, FieldLayout layout, PcrelTarget where,
-                                  Statement& line) {
+                                  bool viaGot, Statement& line) {
         // An ELF PC-relative relocation counts from the field itself; the
         // addend moves that to the CPU's PC.
         if (arg.part.starts_with("@") && arg.symbolRef) {
@@ -788,6 +813,9 @@ void Encoder::recordPcrelRelocation(const Operand& arg, ptasm::Target target, Fi
             // type, as GAS and llvm-mc write it (plan 0.2:E2.T1).
             recordRelocation(arg.symbolRef->symbol, layout, "pcrel:" + arg.part, arg.symbolRef->addend - where.pcFromField,
                              line);
+        } else if (viaGot && arg.symbolRef) {
+            // A GOT entry is the linker's, even for a label here (plan 0.2:E2.A5).
+            recordRelocation(arg.symbolRef->symbol, layout, "pcrel", arg.symbolRef->addend - where.pcFromField, line);
         } else if (!arg.symbolRef) {
             // A fixed address: the linker moves this line, so it computes
             // the distance, from no symbol (as GAS does).
@@ -804,6 +832,10 @@ void Encoder::recordPcrelRelocation(const Operand& arg, ptasm::Target target, Fi
             }
             recordRelocation(arg.symbolRef->symbol, layout, kind, arg.symbolRef->addend - where.pcFromField, line);
         }
+    }
+
+bool Encoder::throughGot(int type) const {
+        return machine->elf && machine->elf->gotRelocations.contains(type);
     }
 
 bool Encoder::resolvesGlobalJump(ptasm::Target target) const {
@@ -845,7 +877,19 @@ bool Encoder::encodeData(Statement& line) {
                 line.bytes[(i * slot) + byte] =
                     static_cast<std::uint8_t>((static_cast<uint64_t>(value) >> (shift * kBitsPerByte)) & kByteMask);
             }
-            if (arg.symbolRef && arg.symbolRef->fromHere) {
+            if (arg.symbolRef && arg.symbolRef->subtracted) {
+                // A - B as a pair at the slot: A (and the constants) added, B subtracted.
+                for (const auto& [half, symbol, addend] :
+                     {std::tuple<std::string, std::string, int64_t>{"add", arg.symbolRef->symbol, arg.symbolRef->addend},
+                      {"sub", *arg.symbolRef->subtracted, 0}}) {
+                    line.relocations.push_back(Relocation{.offset = i * slot,
+                                                          .type = relocationType(bits, half),
+                                                          .kind = half + std::to_string(bits),
+                                                          .addend = addend,
+                                                          .size = slots.slotBytes,
+                                                          .symbol = symbol});
+                }
+            } else if (arg.symbolRef && arg.symbolRef->fromHere) {
                 // A - B, B in this section: A's distance from the slot, plus the slot's from B.
                 int64_t const slotAddress = line.address + static_cast<int64_t>(i * slot);
                 line.relocations.push_back(Relocation{.offset = i * slot,

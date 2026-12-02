@@ -275,6 +275,11 @@ where the CPU has a QEMU target.
 
 **Pseudo-instructions** are written as what they assemble to (SPEC
 §6.11): `"MV": { "operands": "rd:reg, rs:reg", "becomes": "ADDI rd, rs, 0" }`.
+A list of alternatives chooses by a `when`; `"when": "isPic()"` is
+yours to use for position-independent code: true after `.option pic`
+(until `.option nopic`) or with `--pic`, so your file says what changes
+under PIC (RISC-V's `la` through the GOT) and a CPU without PIC never
+mentions it.
 
 **The calling convention** goes in the `abi` block (SPEC §6.10);
 `tests/abi/check-abi.py` checks it against the CPU's GCC.
@@ -369,8 +374,10 @@ addresses differently from constants (an `addr` field rather than an
 
 **The `|` shorthand.** A key may list alternatives, expanded when the
 file loads: `"reg, imm|local|reloc"` is three forms with one encoding,
-and `"reg, [pc + imm|local|reloc]"` likewise. (`ptasm --isa` lists the
-expanded forms.)
+and `"reg, [pc + imm|local|reloc]"` likewise. A list may hold parts
+among its words: RISC-V's `"target:imm|local|reloc|@plt(local|reloc)"`
+takes `call f` and `call f@plt`. (`ptasm --isa` lists the expanded
+forms.)
 
 **Address parts.** A RISC CPU builds a 32-bit address in two
 instructions, each taking one part: RISC-V `LUI R10, %hi(msg)` then
@@ -400,6 +407,39 @@ the relocation then covers the whole instruction, as RISC-V's and
 OR1K's do. For a part, the value-fit rule checks the whole address
 against `description.addressBits` rather than the field. SPEC §3.1, §6.3,
 §8.4.
+
+**Parts with their own relocation.** Where one field takes several
+parts, each relocating its own way, the field lists them in `"parts"`,
+each with its ELF type: OR1K's `imm16` takes `lo()` by the field's own
+type and, for position-independent code, `got()`, `gotpclo()` and
+`gotofflo()` by theirs. A `pcrel` field may have parts too (OR1K's
+`plt()` on its jumps, RISC-V's `%got_pcrel_hi`). A part whose operand is
+the label of the instruction holding its high half says which parts it
+pairs with, `"pairedWith"`, one or a list (`%pcrel_lo` with
+`%pcrel_hi` or `%got_pcrel_hi`):
+
+```json
+"u_pcrel_hi": { "build": "pcrel", "bits": 20, "lsb": 12, "valueLsb": 12, "round": true, "relocation": 23,
+                "parts": { "%got_pcrel_hi": { "relocation": 20 } } },
+"i_imm":      { "build": "addr", "signed": true, "bits": 12, "lsb": 20, "relocation": 27,
+                "parts": { "%pcrel_lo": { "relocation": 24, "pairedWith": ["%pcrel_hi", "%got_pcrel_hi"] } } }
+```
+
+A type that goes through the GOT is listed in `elf.gotRelocations`, if
+your reference assembler writes it against the symbol itself even for
+a local label, as GNU as and llvm-mc do for RISC-V and x86 (OR1K's GNU
+as doesn't). A `pcrel` field with `"distance": true` reads a constant
+operand as the distance, not an address, as OR1K's GNU as reads `l.jal
+8`. SPEC §6.2, §6.3, §8.4.
+
+**Registers in a space, by name.** A register outside the general
+ones has a `space` and an `index` in the register list (`"SR": {"space":
+"spr", "index": 17}`). Write the space's name where an operand takes
+its index, with `|` for a number too: OR1K's `"l.mfspr": "reg, reg,
+imm|spr"` takes `l.mfspr r3, r0, SR` and `l.mfspr r3, r0, 17` alike,
+and `from` reads it as a number (`op3.num1`). Such names aren't
+reserved: elsewhere `SR` is an ordinary symbol, so a program may have a
+label `time` though RISC-V has a CSR of that name. SPEC §6.5.
 
 **The `local` to `reloc` fallback.** A `local` operand on a mnemonic
 with no `local` form uses its `reloc` form. So a CPU that treats every
@@ -530,7 +570,11 @@ The block needs `elfClass` and `relocations`. AMD64's, for example:
   (`pcrel32:call` is tried first), and `:signed` for a `signed` `addr`
   field (`addr32:signed`; it never falls back to `addr32`, whose
   zero-extending type would let the linker accept an address the CPU
-  then misreads). A `pcrel` field is resolved by
+  then misreads). If your CPU's ELF writes a label difference in data
+  (`.word f - t`, a jump table's entries) as two relocations at the
+  slot, one adding `f` and one subtracting `t`, as RISC-V's does, give
+  both halves per width (`"add32": 35, "sub32": 39`, RV32I.json); this
+  needs `"relocationFormat": "rela"`. A `pcrel` field is resolved by
   ptasm itself when the target is a label in the same section, and
   relocated otherwise -- except that a `call` or `data` reference to a
   `.GLOBAL` label always relocates, since the linker may interpose it;
@@ -542,6 +586,19 @@ The block needs `elfClass` and `relocations`. AMD64's, for example:
 - `eMachine` is the ELF header's `e_machine`, described next. It is
   optional and defaults to 0, and is shown next to the CPU's name
   everywhere (`SAP-1 eMachine:0`, `AMD64 eMachine:62`).
+- `flags` gives the ELF header's `e_flags` (plan 0.2:E4.A11), each flag
+  by its name, with its value and, optionally, the source directive
+  that sets it: `"flags": { "EF_OR1K_NODELAY": { "value": 1,
+  "directive": ".nodelay" } }`. A flag with no `directive` is always
+  set; one with a directive is set when the source writes it, anywhere
+  and however often. A flag may also name a model (`"model": "c"`):
+  it is set when that model is applied, as the `defaultModel` or one
+  of its bases, so a CPU with a compressed extension can
+  write `"EF_RISCV_RVC": { "value": 1, "model": "c" }`. The flag stays
+  in the file's `elf`; a model never holds ELF settings itself. Take the
+  names, values and directives from what your CPU's GNU assembler (or
+  llvm-mc) writes: OR1K's sets `EF_OR1K_NODELAY` for `.nodelay`.
+  Without `flags`, `e_flags` is 0.
 
 An operand can be one label plus or minus constants (`msg + 4`); the
 constants become the relocation's addend. Two labels, or a subtracted

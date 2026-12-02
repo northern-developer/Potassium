@@ -4,6 +4,89 @@ Notable changes to ptasm, newest first. Each release's full plan is in
 `plan/<V.R>/` (`README.md`, then `README-0m.md` for each later release).
 Versions are V.R.m: V.R is a planned release, m its published updates.
 
+## [0.2.4] -- 2026-12-01
+
+### Added
+- **`--tidy-machine FILE`** (plan 0.2:E5.A8): prints a machine file
+  with every operand pattern in its standard spelling and the JSON laid
+  out one way (one line when it fits 100 columns), to stdout; the
+  untidy-spelling warning now points at it.
+- **A wrapped register display** (plan 0.2:E1.A1): `-I`'s registers
+  wrap at 80 columns, and each register space has lines of its own,
+  by index in hex (`Space csr: 0x001(fflags), ...`).
+- **`--model NAME`** (plan 0.2:E5.A2): applies the machine file's model
+  `NAME` in place of its `defaultModel`, or its `cpuName` for the
+  globals alone; an instruction from another model is then unknown, as
+  with `-mcpu`. `ptasm -m RV32I --model RV32I` leaves out Zicsr.
+- **Registers outside the general ones, by name** (plan 0.2:E1.A5): a
+  form's word may be a register space's name, a number written as one
+  of its registers (`"reg, reg, imm|spr"`). OR1K's `l.mfspr r3, r0, SR`
+  and `l.mtspr`; RISC-V's `csrr a0, mstatus`. Such names aren't
+  reserved: elsewhere they are ordinary symbols (a label `time:`), as
+  in GNU as and llvm-mc.
+- **RV32I's Zicsr**, a `zicsr` model applied by default: `CSRRW`,
+  `CSRRS`, `CSRRC` and their immediate forms, `csrr`, `csrw`, `csrs`,
+  `csrc`, `csrwi`, `csrsi`, `csrci` and `rdcycle`/`rdtime`/`rdinstret`
+  (and their `h` halves), with the 442 CSR names GNU as and llvm-mc
+  both take; checked against GNU as (`isa-rv32i`, `isa-rv32i-random`).
+- **Position-independent code through the GOT** (plan 0.2:E2.A5):
+  - AMD64: `call`/`jmp` through memory (`call *8(%rax)`, `jmp *x(%rip)`),
+    and `-fno-plt`'s `call *x@GOTPCREL(%rip)` as `R_X86_64_GOTPCRELX`;
+    clang's `-fPIC` and `-fPIC -fno-plt` output for the survey matches
+    llvm-mc's object (`compiler-pic-*`, `compiler-noplt-*`), and runs
+    as a shared library a PIE loads (`link-shared-amd64`).
+  - OR1K: GCC's `-fPIC` parts, `gotpchi`, `gotpclo`, `got`, `gotoffhi`,
+    `gotoffha`, `gotofflo` and `plt`, each its own relocation type, and
+    `l.jal 8` as the distance it is to OR1K's GNU as; GCC's `-fPIC` output
+    for the survey matches GNU as's object (`gcc-pic-or1k-*`).
+  - RV32I: `auipc rd, %got_pcrel_hi(x)` (`R_RISCV_GOT_HI20`) and its
+    `%pcrel_lo`, as clang's `-fPIC` writes them; `.option pic` /
+    `.option nopic` and `--pic`, after which `la` goes through the GOT,
+    as GNU as and llvm-mc write it; `call f@plt`/`tail f@plt`. GCC's
+    `-fPIC` output for the survey matches GNU as (`gcc-pic-rv32i-*`), and
+    runs under QEMU, as does OR1K's (`link-pic-rv32i`, `link-pic-or1k`).
+  - A pseudo-instruction's `when` may be `isPic()`, and an operand
+    pattern's list may mix plain words and parts
+    (`imm|local|reloc|@plt(local|reloc)`).
+  - The machine file: `parts` on a `pcrel` field too; `pairedWith` may
+    list several parts; a `pcrel` field's `distance`; and
+    `elf.gotRelocations`, the types that go through the GOT: always
+    relocated, against the symbol itself, even a local label
+    (`.Lx@GOTPCREL` is against `.Lx`, not `.text`), as GNU as and llvm-mc
+    write them.
+- **`e_flags` from the machine file** (plan 0.2:E4.A11): `elf.flags`,
+  each flag's value and the directive or model that sets it; OR1K's
+  `.nodelay` sets `EF_OR1K_NODELAY`, as GNU as does. `compare_elf.py` compares
+  `e_machine` and `e_flags` too.
+- **Label differences in data as RISC-V's ADD/SUB pairs** (plan
+  0.2:E3.A12): `A - B` in a data item, A and B in different sections or
+  either undefined, is `R_RISCV_ADD<n>` against A and `R_RISCV_SUB<n>`
+  against B, as GNU as and llvm-mc write it, for 8- to 64-bit slots
+  (`elf.relocations`' `add<n>`/`sub<n>`). GCC's `-mcmodel=medany` jump
+  tables were one `R_RISCV_32_PCREL`, which linked the same; `.half f -
+  t` and a difference across two other sections were errors. Within one
+  section it is still a constant, as llvm-mc writes it.
+- **`.dword`**, where the machine file gives its width
+  (`syntaxes.gas.dword`): RV32I's 64 bits, as RISC-V's GNU as and llvm-mc
+  read it; `.dword sym` is `R_RISCV_64`. Elsewhere it is still an unknown
+  directive, as in x86's assemblers.
+
+### Changed
+- Lines before any section directive are `.text`'s, as GNU as and
+  llvm-mc read them: a later `.text` resumes that first section instead
+  of starting a second one (`ORG_0` and `.text` before).
+- `gcc-medany-rv32i-*` compares the objects with GNU as's too, not only
+  the linked executables (but `calls`, whose `-O0` `lla` of a function
+  in its own section GNU as relocates and ptasm, as llvm-mc, resolves).
+
+### Fixed
+- **An empty source writes a valid empty object** (plan 0.2:E4.A13), as
+  GNU as and llvm-mc do: `-f elf` wrote a 0-byte file for a source with
+  nothing in it (or only `.text`, or only `.nodelay`).
+- **The LLDB debug tests no longer time out now and then**: they run
+  LLDB without `DEBUGINFOD_URLS`, whose server lookup could outlast the
+  session's 30 s.
+
 ## [0.2.3] -- 2026-11-24
 
 ### Changed

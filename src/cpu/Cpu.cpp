@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <format>
 #include <map>
 #include <iostream>
 #include <optional>
@@ -49,9 +50,17 @@ void readInt(const nlohmann::json& json, const char* key, int& dest, const std::
 
 // "addr", "pcrel", optionally with a width ("pcrel32") and, for pcrel,
 // ":call" or ":jump" for a field with that target ("pcrel32:call"); for
-// addr, ":signed" for a sign-extended field ("addr32:signed").
+// addr, ":signed" for a sign-extended field ("addr32:signed"); or "add"
+// and "sub", with a width, the two halves of a label difference in data
+// ("add32", "sub32": plan 0.2:E3.A12).
 bool isRelocationKey(const std::string& key) {
     std::string_view rest = key;
+    auto const digits = [](std::string_view text) {
+        return std::ranges::all_of(text, [](char digit) { return digit >= '0' && digit <= '9'; });
+    };
+    if (!rest.starts_with("addr") && (rest.starts_with("add") || rest.starts_with("sub"))) {
+        return digits(rest.substr(std::string_view("add").size()));
+    }
     bool const isPcrel = rest.starts_with("pcrel");
     if (!isPcrel && !rest.starts_with("addr")) {
         return false;
@@ -72,7 +81,7 @@ bool isRelocationKey(const std::string& key) {
     if (!isPcrel && rest.ends_with(":signed")) {
         rest.remove_suffix(std::string_view(":signed").size());
     }
-    return std::ranges::all_of(rest, [](char digit) { return digit >= '0' && digit <= '9'; });
+    return digits(rest);
 }
 
 void readRelocations(const nlohmann::json& block, Elf& elf, Problems& problems) {
@@ -87,12 +96,30 @@ void readRelocations(const nlohmann::json& block, Elf& elf, Problems& problems) 
         if ((!isRelocationKey(kind) && !sequence) || !type.is_number_integer()) {
             problems.push_back(R"(elf: "relocations" keys are "addr" or "pcrel", optionally with a width )"
                                R"(and, for pcrel, ":call" or ":jump" (like "pcrel32:call"), for addr, ":signed", or a part )"
-                               R"(written after the symbol (like "pcrel32:@plt"), or "sequence:" and a name, each mapped to )"
+                               R"(written after the symbol (like "pcrel32:@plt"), "add" or "sub" with a width (a label )"
+                               R"(difference's pair, like "add32"), or "sequence:" and a name, each mapped to )"
                                R"(an integer type; got ")" +
                                kind + R"(")");
             continue;
         }
         elf.relocations[kind] = type.get<int>();
+    }
+}
+
+// A label difference's pair (plan 0.2:E3.A12) keeps both addends in its
+// entries; REL has nowhere to put them.
+void reportPairsInRel(const Elf& elf, Problems& problems) {
+    if (elf.relocationFormat != RelocationFormat::rel) {
+        return;
+    }
+    std::string pairs;
+    for (const auto& [kind, type] : elf.relocations) {
+        if (!kind.starts_with("addr") && (kind.starts_with("add") || kind.starts_with("sub"))) {
+            pairs += (pairs.empty() ? "\"" : " and \"") + kind + "\"";
+        }
+    }
+    if (!pairs.empty()) {
+        problems.push_back("elf: " + pairs + R"( need "relocationFormat" "rela")");
     }
 }
 
@@ -186,6 +213,61 @@ void readMappingSymbols(const nlohmann::json& block, Elf& elf, Problems& problem
     elf.mappingSuffixAttribute = symbols.value("suffixAttribute", "");
 }
 
+// "gotRelocations": [20] (plan 0.2:E2.A5): the relocation types through
+// the GOT.
+void readGotRelocations(const nlohmann::json& block, Elf& elf, Problems& problems) {
+    if (!block.contains("gotRelocations")) {
+        return;
+    }
+    const nlohmann::json& types = block.at("gotRelocations");
+    bool const shaped = types.is_array() && std::ranges::all_of(types, [](const nlohmann::json& type) {
+                            return type.is_number_integer() && type.get<int64_t>() >= 0;
+                        });
+    if (!shaped) {
+        problems.emplace_back(R"(elf: "gotRelocations" is a list of ELF relocation types)");
+        return;
+    }
+    for (const nlohmann::json& type : types) {
+        elf.gotRelocations.insert(type.get<int>());
+    }
+}
+
+// "flags": {"EF_OR1K_NODELAY": {"value": 1, "directive": ".nodelay"}}
+// (plan 0.2:E4.A11): e_flags by name; one with neither a directive nor a
+// model is always set. A model's flags are set once models are known
+// (applyModelFlags).
+void readFlags(const nlohmann::json& block, Elf& elf, Problems& problems) {
+    if (!block.contains("flags")) {
+        return;
+    }
+    if (!block.at("flags").is_object()) {
+        problems.emplace_back(
+            R"(elf: "flags" maps each e_flags name to {"value": n, "directive": ".name", "model": "name"})");
+        return;
+    }
+    for (const auto& [name, flag] : block.at("flags").items()) {
+        bool const shaped = flag.is_object() && flag.contains("value") && flag.at("value").is_number_integer() &&
+                            flag.at("value").get<int64_t>() >= 0 &&
+                            (!flag.contains("directive") ||
+                             (flag.at("directive").is_string() && flag.at("directive").get<std::string>().starts_with("."))) &&
+                            (!flag.contains("model") ||
+                             (flag.at("model").is_string() && !flag.at("model").get<std::string>().empty()));
+        if (!shaped) {
+            problems.push_back("elf.flags: '" + name +
+                               R"(' is {"value": a number >= 0, "directive": ".name" and "model": "name", both optional})");
+            continue;
+        }
+        reportUnknownKeys(flag, {"value", "directive", "model"}, "elf.flags." + name, problems);
+        Elf::Flag const read{.value = flag.at("value").get<uint64_t>(),
+                             .directive = flag.value("directive", ""),
+                             .model = flag.value("model", "")};
+        if (read.directive.empty() && read.model.empty()) {
+            elf.eFlags |= read.value;
+        }
+        elf.flags[name] = read;
+    }
+}
+
 // "relocationFormat" and "globalJumps" are optional.
 void readElf(const nlohmann::json& json, Machine& dest, Problems& problems) {
     if (!json.contains("elf")) {
@@ -198,7 +280,7 @@ void readElf(const nlohmann::json& json, Machine& dest, Problems& problems) {
     const nlohmann::json& block = json.at("elf");
     reportUnknownKeys(block,
                       {"eMachine", "elfClass", "relocations", "relocationFormat", "globalJumps", "attributes",
-                       "padSections", "defaultSections", "mappingSymbols"},
+                       "padSections", "defaultSections", "mappingSymbols", "flags", "gotRelocations"},
                       "elf", problems);
     Elf elf;
     if (block.contains("eMachine")) {
@@ -217,6 +299,7 @@ void readElf(const nlohmann::json& json, Machine& dest, Problems& problems) {
         problems.emplace_back(R"(elf: missing "relocations")");
     }
     readRelocationFormat(block, elf, problems);
+    reportPairsInRel(elf, problems);
     readGlobalJumps(block, elf, problems);
     readAttributes(block, elf, problems);
     for (auto [key, flag] : {std::pair{"padSections", &elf.padSections}, std::pair{"defaultSections", &elf.defaultSections}}) {
@@ -230,6 +313,8 @@ void readElf(const nlohmann::json& json, Machine& dest, Problems& problems) {
         }
     }
     readMappingSymbols(block, elf, problems);
+    readFlags(block, elf, problems);
+    readGotRelocations(block, elf, problems);
     dest.elf = elf;
 }
 
@@ -670,19 +755,27 @@ void readNops(const nlohmann::json& json, Machine& machine, Problems& problems) 
     }
 }
 
-// "gas": {"word": 32, "align": "power"}: GNU as's directives as the target's port reads them.
+// "gas": {"word": 32, "align": "power", "dword": 64}: GNU as's directives as the target's port reads them.
 void readGas(const nlohmann::json& block, SyntaxTables& tables, Problems& problems) {
     if (!block.is_object()) {
-        problems.emplace_back(R"(syntaxes.gas must be an object: "word" and "align")");
+        problems.emplace_back(R"(syntaxes.gas must be an object: "word", "align" and "dword")");
         return;
     }
-    reportUnknownKeys(block, {"word", "align"}, "syntaxes.gas", problems);
+    reportUnknownKeys(block, {"word", "align", "dword"}, "syntaxes.gas", problems);
     constexpr std::array<int, 3> kWords = {16, 32, 64};
     if (block.contains("word")) {
         if (!block.at("word").is_number_integer() || std::ranges::find(kWords, block.at("word").get<int>()) == kWords.end()) {
             problems.emplace_back(R"(syntaxes.gas: "word" is .word's width in bits: 16, 32 or 64)");
         } else {
             tables.gasWord = block.at("word").get<int>();
+        }
+    }
+    if (block.contains("dword")) {
+        if (!block.at("dword").is_number_integer() ||
+            std::ranges::find(kWords, block.at("dword").get<int>()) == kWords.end()) {
+            problems.emplace_back(R"(syntaxes.gas: "dword" is .dword's width in bits: 16, 32 or 64)");
+        } else {
+            tables.gasDword = block.at("dword").get<int>();
         }
     }
     if (block.contains("align")) {
@@ -812,11 +905,33 @@ std::string fileOf(const std::string& where, const MachineFile* source) {
     return "";
 }
 
+// Sets each elf.flags flag whose model was applied; a flag naming a model
+// the file doesn't have is a problem. A file loaded without being merged
+// (loadCpu) applies no model.
+void applyModelFlags(const MachineFile* source, Machine& machine, Problems& problems) {
+    if (!machine.elf) {
+        return;
+    }
+    ProblemsAt const scope(problems, "/elf");
+    for (const auto& [name, flag] : machine.elf->flags) {
+        if (flag.model.empty() || source == nullptr) {
+            continue;
+        }
+        if (std::ranges::find(source->models, flag.model) == source->models.end()) {
+            problems.push_back("elf.flags: '" + name + "' names model '" + flag.model +
+                               "', which isn't one of the file's models");
+        } else if (std::ranges::find(source->applied, flag.model) != source->applied.end()) {
+            machine.elf->eFlags |= flag.value;
+        }
+    }
+}
+
 LoadedCpu loadFrom(const nlohmann::json& json, Diagnostics& diagnostics, const MachineFile* source) {
     LoadedCpu loaded;
     Problems problems;
     if (json.is_object()) {
         CpuLoader::load(json, loaded, problems);
+        applyModelFlags(source, loaded.machine, problems);
     } else {
         problems.emplace_back("the top level must be an object");
     }
@@ -889,30 +1004,59 @@ std::string joined(std::vector<std::string> names) {
     return text;
 }
 
-// -I's register line (E1.T1 decision 15): the program counter first, then
-// each general register with every name in its family, then registers
-// in a space: "PC(RIP), R0(AH, AL, AX, EAX, RAX), R1(), ..., spr 17(SR)".
-std::string registerLine(const Machine& machine) {
+// `entries` after `label`, separated by ", " and wrapped at
+// kDisplayColumns, each later line indented under the first entry.
+std::string wrapped(const std::string& label, const std::vector<std::string>& entries) {
+    constexpr std::size_t kDisplayColumns = 80;
+    std::string const indent(label.size(), ' ');
+    std::string text = label;
+    std::size_t column = label.size();
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        std::string const entry = entries[index] + (index + 1 < entries.size() ? "," : "");
+        if (column > label.size() && column + 1 + entry.size() > kDisplayColumns) {
+            text += "\n" + indent;
+            column = indent.size();
+        } else if (column > label.size()) {
+            text += ' ';
+            ++column;
+        }
+        text += entry;
+        column += entry.size();
+    }
+    return text + '\n';
+}
+
+// -I's register display (E1.T1 decision 15, E1.A1): the program counter
+// first, then each general register with every name in its family,
+// wrapped at 80 columns; then each register space on lines of its own,
+// by index in hex: "Space csr: 0x001(fflags), ...".
+std::string registerDisplay(const Machine& machine) {
     std::vector<std::string> counter;
     std::map<int, std::vector<std::string>> general;
-    std::map<std::string, std::vector<std::string>> spaced;
+    std::map<std::string, std::map<int, std::vector<std::string>>> spaced;
     for (const Register& entry : machine.registers) {
         if (entry.role == "pc" && !entry.number) {
             if (upperCase(entry.name) != "PC") {
                 counter.push_back(entry.name);
             }
         } else if (!entry.space.empty()) {
-            spaced[entry.space + " " + std::to_string(entry.index)].push_back(entry.name);
+            spaced[entry.space][entry.index].push_back(entry.name);
         } else if (std::optional<int> const number = familyNumber(machine, entry)) {
             general[*number].push_back(entry.name);
         }
     }
-    std::string text = "PC(" + joined(counter) + ")";
+    std::vector<std::string> entries{"PC(" + joined(counter) + ")"};
     for (int number = 0; number < machine.description.regCount; ++number) {
-        text += ", R" + std::to_string(number) + "(" + joined(general[number]) + ")";
+        entries.push_back("R" + std::to_string(number) + "(" + joined(general[number]) + ")");
     }
-    for (const auto& [where, names] : spaced) {
-        text += ", " + where + "(" + joined(names) + ")";
+    std::string text = wrapped("Registers: ", entries);
+    for (const auto& [space, indexes] : spaced) {
+        std::size_t const digits = std::format("{:x}", indexes.rbegin()->first).size();
+        entries.clear();
+        for (const auto& [index, names] : indexes) {
+            entries.push_back(std::format("0x{:0{}x}({})", index, digits, joined(names)));
+        }
+        text += wrapped("Space " + space + ": ", entries);
     }
     return text;
 }
@@ -953,7 +1097,7 @@ void printCpu(const Cpu& cpu, const Machine& machine, bool listForms) {
     std::cout << std::dec << "CPU: '" << displayName(machine) << "' supporting " << cpu.isa().formCount()
               << " instruction forms." << '\n';
     if (!machine.registers.empty()) {
-        std::cout << "Registers: " << registerLine(machine) << '\n';
+        std::cout << registerDisplay(machine);
     }
     if (!listForms) {
         return;

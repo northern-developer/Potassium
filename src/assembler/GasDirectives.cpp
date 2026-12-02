@@ -60,10 +60,25 @@ void AsmParser::handleDotted(ptasmParser::DottedDirectiveContext* ctx) {
     }
 }
 
+// The elf.flags entry a directive sets (plan 0.2:E4.A11), if any.
+std::optional<std::string> AsmParser::elfFlagFor(const std::string& name) const {
+    if (elfFlags == nullptr) {
+        return std::nullopt;
+    }
+    for (const auto& [flag, entry] : *elfFlags) {
+        if (lower(entry.directive) == name) {
+            return flag;
+        }
+    }
+    return std::nullopt;
+}
+
 // False for a directive ptasm doesn't know.
 bool AsmParser::runGasDirective(const std::string& name, const std::vector<DirectiveArg>& args, size_t line) {
     if (name == ".p2align" || name == ".balign") {
         gasAlign(name, args, line);
+    } else if (name == ".dword" && dwordSlotBytes > 0) {
+        gasDword(args, line);
     } else if (name == ".type") {
         gasType(args, line);
     } else if (name == ".size") {
@@ -87,6 +102,12 @@ bool AsmParser::runGasDirective(const std::string& name, const std::vector<Direc
         if (args.size() != 1 || args.front().kind != DirectiveArg::Kind::text) {
             diagnostics->error(line, ".include takes one string, the file's name");
         }
+    } else if (std::optional<std::string> const flag = elfFlagFor(name)) {
+        if (!args.empty()) {
+            diagnostics->error(line, name + " takes nothing: it sets the ELF header's " + *flag);
+        } else {
+            statements.emplace_back(directive::ElfFlag{.line = line, .name = *flag});
+        }
     } else if (name != ".addrsig" && name != ".addrsig_sym") {
         // .addrsig only feeds a linker's identical-code folding.
         return false;
@@ -109,6 +130,28 @@ std::optional<std::string> AsmParser::argName(const DirectiveArg& arg, size_t li
 }
 
 // .p2align log2[, fill[, max]] and .balign bytes[, fill[, max]].
+// .dword expr, ...: RISC-V's GNU as and llvm-mc name for 8-byte data
+// (plan 0.2:E3.A12), for a machine file that gives its width.
+void AsmParser::gasDword(const std::vector<DirectiveArg>& args, size_t line) {
+    std::vector<Operand> items;
+    for (const DirectiveArg& arg : args) {
+        if (arg.kind != DirectiveArg::Kind::value) {
+            diagnostics->error(line, ".dword takes expressions");
+            return;
+        }
+        Operand item;
+        item.type = ArgType::immediate;
+        item.terms = arg.terms;
+        rejectRegisters(item.terms, line);
+        items.push_back(std::move(item));
+    }
+    if (items.empty()) {
+        diagnostics->error(line, ".dword takes expressions");
+        return;
+    }
+    addDataSlots(dwordSlotBytes, false, items, line);
+}
+
 void AsmParser::gasAlign(const std::string& name, const std::vector<DirectiveArg>& args, size_t line) {
     constexpr size_t kMostArgs = 3;
     bool const valued = std::ranges::all_of(args, [](const DirectiveArg& arg) {
@@ -374,16 +417,19 @@ void AsmParser::gasAttribute(const std::vector<DirectiveArg>& args, size_t line)
     statements.emplace_back(std::move(attribute));
 }
 
-// .option nopic and .option norelax: what ptasm does anyway (it writes no
-// PIC sequences and asks for no linker relaxation), so they change
-// nothing; the others GNU as takes aren't read.
+// .option pic and .option nopic set what a pseudo-instruction's isPic()
+// tests from that line on (plan 0.2:E2.A5); .option norelax is what ptasm
+// does anyway (it asks for no linker relaxation). The others GNU as takes
+// aren't read.
 void AsmParser::gasOption(const std::vector<DirectiveArg>& args, size_t line) {
     std::string const option =
         args.size() == 1 && args[0].kind == DirectiveArg::Kind::value && args[0].terms.size() == 1
             ? lower(args[0].terms.front().label)
             : "";
-    if (option != "nopic" && option != "norelax") {
-        diagnostics->error(line, ".option is read as .option nopic or .option norelax only");
+    if (option == "pic" || option == "nopic") {
+        statements.emplace_back(directive::Pic{.line = line, .on = option == "pic"});
+    } else if (option != "norelax") {
+        diagnostics->error(line, ".option is read as .option pic, .option nopic or .option norelax only");
     }
 }
 

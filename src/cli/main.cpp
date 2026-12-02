@@ -25,6 +25,7 @@
 #include "ptasm/cpu/InstructionSet.h"
 #include "ptasm/cpu/Machine.h"
 #include "ptasm/cpu/MachineFile.h"
+#include "ptasm/cpu/TidyMachine.h"
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/cli/Formats.h"
 #include "ptasm/writers/ListingWriter.h"
@@ -138,6 +139,8 @@ void printPseudo(const ptasm::InstructionSet& isa, const std::string& mnemonic, 
         std::string when;
         if (alternative.test == "constant") {
             when = " when constant(" + pseudo.names[alternative.operand] + ")";
+        } else if (alternative.test == "isPic") {
+            when = " when isPic()";
         } else if (!alternative.test.empty()) {
             when = " when " + alternative.test + "(" + shownOperand(pseudo, alternative) + ", " +
                    std::to_string(alternative.bits) + ")";
@@ -211,7 +214,7 @@ void printOrigins(const LoadedCpu& loaded) {
 // -I/--isa: print the CPU config's ISA listing and exit, without needing a
 // source file; with --origins, where each instruction came from.
 int runIsaMode(const Options& options, Diagnostics& diagnostics) {
-    std::optional<LoadedCpu> loaded = loadCpuFile(options.cpuPath, diagnostics);
+    std::optional<LoadedCpu> loaded = loadCpuFile(options.cpuPath, diagnostics, options.model);
     if (diagnostics.errorCount() > 0 || !loaded.has_value()) {
         diagnostics.printFailureSummary();
         return 1;
@@ -229,12 +232,32 @@ int runIsaMode(const Options& options, Diagnostics& diagnostics) {
 // --dump-machine: the machine file as ptasm loaded and checked it;
 // --dump-forms: its forms as ptasm expanded them.
 int runDumpMachine(const Options& options, Diagnostics& diagnostics) {
-    std::optional<LoadedCpu> loaded = loadCpuFile(options.cpuPath, diagnostics);
+    std::optional<LoadedCpu> loaded = loadCpuFile(options.cpuPath, diagnostics, options.model);
     if (diagnostics.errorCount() > 0 || !loaded.has_value()) {
         diagnostics.printFailureSummary();
         return 1;
     }
     std::cout << (options.dumpForms ? formsJson(*loaded) : loaded->json).dump(2) << '\n';
+    return 0;
+}
+
+// --tidy-machine: the file, tidied, to stdout; never over the file.
+int runTidyMachine(const Options& options, Diagnostics& diagnostics) {
+    std::error_code error;
+    std::ifstream stream(options.tidyMachinePath);
+    if (!stream.is_open() || std::filesystem::is_directory(options.tidyMachinePath, error)) {
+        diagnostics.systemError("machine file '" + options.tidyMachinePath +
+                                "': " + openFailureReason(options.tidyMachinePath));
+        return 1;
+    }
+    std::string const text{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    std::string problem;
+    std::optional<std::string> const tidy = tidyMachine(text, problem);
+    if (!tidy) {
+        diagnostics.systemError("machine file '" + options.tidyMachinePath + "': not JSON: " + problem);
+        return 1;
+    }
+    std::cout << *tidy;
     return 0;
 }
 
@@ -329,6 +352,7 @@ void assemble(std::ifstream& stream, const Cpu& cpu, Bom& bom, const Options& op
     Assembler assembler(cpu, bom, diagnostics, options.syntax);
     assembler.setIncludes(options.sourcePath, options.includeDirs, sourceMap);
     assembler.setVerbose(options.verbose);
+    assembler.setPic(options.pic);
     if (options.org.has_value()) {
         assembler.overrideOrigin(options.org.value());
     }
@@ -362,6 +386,9 @@ int run(const Options& options, Diagnostics& diagnostics) {
     if (options.isa) {
         return runIsaMode(options, diagnostics);
     }
+    if (!options.tidyMachinePath.empty()) {
+        return runTidyMachine(options, diagnostics);
+    }
     if (options.dumpMachine || options.dumpForms) {
         return runDumpMachine(options, diagnostics);
     }
@@ -380,7 +407,7 @@ int run(const Options& options, Diagnostics& diagnostics) {
         .pad = options.pad, .debug = options.debug, .sourceName = options.sourcePath,
         .directory = options.debug ? std::filesystem::current_path().string() : std::string(),
         .sourceMap = sourceMap});
-    std::optional<LoadedCpu> loaded = loadCpuFile(options.cpuPath, diagnostics);
+    std::optional<LoadedCpu> loaded = loadCpuFile(options.cpuPath, diagnostics, options.model);
     if (loaded.has_value()) {
         writer->checkMachine(loaded->machine, diagnostics);
     }

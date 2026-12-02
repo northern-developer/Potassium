@@ -17,7 +17,8 @@
       "pcrel32": 9
     },
     "padSections": true,
-    "defaultSections": true
+    "defaultSections": true,
+    "flags": { "EF_OR1K_NODELAY": { "value": 1, "directive": ".nodelay" } }
   },
   "syntaxes": { "gas": { "word": 32 } },
   "registers": {
@@ -98,13 +99,15 @@
       "signed": true,
       "bits": 16,
       "lsb": 0,
-      "relocation": 4
+      "relocation": 4,
+      "parts": { "got": { "relocation": 14 }, "gotpclo": { "relocation": 13 }, "gotofflo": { "relocation": 17 } }
     },
     "k16": {
       "build": "addr",
       "bits": 16,
       "lsb": 0,
-      "relocation": 4
+      "relocation": 4,
+      "parts": { "got": { "relocation": 14 }, "gotpclo": { "relocation": 13 }, "gotofflo": { "relocation": 17 } }
     },
     "movhi_k": {
       "build": "imm",
@@ -116,7 +119,8 @@
       "bits": 16,
       "lsb": 0,
       "valueLsb": 16,
-      "relocation": 5
+      "relocation": 5,
+      "parts": { "gotpchi": { "relocation": 12 }, "gotoffhi": { "relocation": 16 } }
     },
     "ha16": {
       "build": "addr",
@@ -124,7 +128,8 @@
       "lsb": 0,
       "valueLsb": 16,
       "round": true,
-      "relocation": 35
+      "relocation": 35,
+      "parts": { "gotoffha": { "relocation": 36 } }
     },
     "movhi_zero": {
       "build": "con",
@@ -136,6 +141,7 @@
       "build": "addr",
       "signed": true,
       "relocation": 39,
+      "parts": { "gotofflo": { "relocation": 40 } },
       "pieces": [
         {
           "bits": 11,
@@ -169,7 +175,9 @@
       "bits": 26,
       "lsb": 0,
       "valueLsb": 2,
-      "relocation": 6
+      "distance": true,
+      "relocation": 6,
+      "parts": { "plt": { "relocation": 15 } }
     },
     "top8": {
       "build": "set",
@@ -305,7 +313,10 @@
       },
       "patterns": {
         "reg, reg, imm": {},
-        "reg, reg, lo(imm|local|reloc)": {}
+        "reg, reg, lo(imm|local|reloc)": {},
+        "reg, reg, got(local|reloc)": {},
+        "reg, reg, gotpclo(local|reloc)": {},
+        "reg, reg, gotofflo(local|reloc)": {}
       }
     },
     "k": {
@@ -323,7 +334,10 @@
       },
       "patterns": {
         "reg, reg, imm": {},
-        "reg, reg, lo(imm|local|reloc)": {}
+        "reg, reg, lo(imm|local|reloc)": {},
+        "reg, reg, got(local|reloc)": {},
+        "reg, reg, gotpclo(local|reloc)": {},
+        "reg, reg, gotofflo(local|reloc)": {}
       }
     },
     "shift": {
@@ -373,7 +387,10 @@
       },
       "patterns": {
         "reg, [reg + imm]": {},
-        "reg, [reg + lo(imm|local|reloc)]": {}
+        "reg, [reg + lo(imm|local|reloc)]": {},
+        "reg, [reg + got(local|reloc)]": {},
+        "reg, [reg + gotpclo(local|reloc)]": {},
+        "reg, [reg + gotofflo(local|reloc)]": {}
       }
     },
     "store": {
@@ -390,7 +407,8 @@
       },
       "patterns": {
         "[reg + imm], reg": {},
-        "[reg + lo(imm|local|reloc)], reg": {}
+        "[reg + lo(imm|local|reloc)], reg": {},
+        "[reg + gotofflo(local|reloc)], reg": {}
       }
     },
     "n": {
@@ -402,7 +420,8 @@
         "num1": "n26"
       },
       "patterns": {
-        "imm|local|reloc": {}
+        "imm|local|reloc": {},
+        "plt(local|reloc)": {}
       }
     },
     "jr": {
@@ -562,6 +581,66 @@
           }
         },
         "reg, ha(imm|local|reloc)": {
+          "sem": "set(rD, ha16)",
+          "size": 4,
+          "fields": [
+            "opcode",
+            "rD",
+            "movhi_zero",
+            "ha16"
+          ],
+          "unused": [
+            "20-17"
+          ],
+          "set": {
+            "opcode": "0x06"
+          },
+          "from": {
+            "rD": "op1.reg1",
+            "ha16": "op2.num1"
+          }
+        },
+        "reg, gotpchi(local|reloc)": {
+          "sem": "set(rD, hi16)",
+          "size": 4,
+          "fields": [
+            "opcode",
+            "rD",
+            "movhi_zero",
+            "hi16"
+          ],
+          "unused": [
+            "20-17"
+          ],
+          "set": {
+            "opcode": "0x06"
+          },
+          "from": {
+            "rD": "op1.reg1",
+            "hi16": "op2.num1"
+          }
+        },
+        "reg, gotoffhi(local|reloc)": {
+          "sem": "set(rD, hi16)",
+          "size": 4,
+          "fields": [
+            "opcode",
+            "rD",
+            "movhi_zero",
+            "hi16"
+          ],
+          "unused": [
+            "20-17"
+          ],
+          "set": {
+            "opcode": "0x06"
+          },
+          "from": {
+            "rD": "op1.reg1",
+            "hi16": "op2.num1"
+          }
+        },
+        "reg, gotoffha(local|reloc)": {
           "sem": "set(rD, ha16)",
           "size": 4,
           "fields": [
@@ -860,7 +939,7 @@
     "l.mfspr": {
       "sem": "helper(mfspr, rA, k16_plain)",
       "forms": {
-        "reg, reg, imm": {
+        "reg, reg, imm|spr": {
           "size": 4,
           "fields": [
             "opcode",
@@ -882,7 +961,7 @@
     "l.mtspr": {
       "sem": "helper(mtspr, rA, rB, mtspr_k)",
       "forms": {
-        "reg, reg, imm": {
+        "reg, reg, imm|spr": {
           "size": 4,
           "fields": [
             "opcode",

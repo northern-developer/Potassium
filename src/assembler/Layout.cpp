@@ -74,11 +74,23 @@ void Layout::reflow(SymbolTable& symbols, const std::function<void(const Padding
 void Layout::openSection(const std::string& name) {
         states[currentSection].locationCounter = locationCounter;
         for (size_t i = 0; i < sectionList.size(); ++i) {
-            if (i != currentSection && states[i].sectionRelative && sectionList[i].sectionName == name) {
+            // The file's first section, once it is .text, stays absolute (below).
+            bool const resumable = states[i].sectionRelative || (i == 0 && !sectionList[i].startedByOrg);
+            if (i != currentSection && resumable && sectionList[i].sectionName == name) {
                 currentSection = i;
                 locationCounter = states[i].locationCounter;
                 return;
             }
+        }
+        // Lines before any section directive are .text's, as GNU as and
+        // llvm-mc read them: .text resumes the file's first section, which
+        // keeps its address at the origin.
+        if (name == ".text" && occupied(0) && sectionList[0].sectionName.empty() &&
+            !sectionList[0].startedByOrg) {
+            sectionList[0].sectionName = name;
+            currentSection = 0;
+            locationCounter = states[0].locationCounter;
+            return;
         }
         if (!occupied(currentSection)) {
             sectionList[currentSection].sectionName = name;

@@ -7,7 +7,7 @@ include(${cpp-library_SOURCE_DIR}/cpp-library.cmake)
 
 cpp_library_enable_dependency_tracking()
 # The release version, set here; ptasm --version reports it.
-set(PTASM_VERSION 0.2.3)
+set(PTASM_VERSION 0.2.4)
 project(ptasm-core VERSION ${PTASM_VERSION} LANGUAGES CXX)
 # cpp-library otherwise takes its version from the latest git tag.
 set(CPP_LIBRARY_VERSION ${PTASM_VERSION})
@@ -59,7 +59,7 @@ CPMAddPackage(
 # libptasm: what reads and checks the machine file, shared by ptasm and,
 # later, ptsim and ptllvm (plan 0.2:E5.A3). Linked statically.
 add_library(ptasm-lib STATIC src/cpu/Cpu.cpp src/cpu/Form.cpp src/cpu/InstructionSet.cpp src/cpu/MachineFile.cpp
-                             src/cpu/MachineGrammar.cpp src/cpu/Semantics.cpp src/cpu/Abi.cpp src/cpu/FormsJson.cpp
+                             src/cpu/MachineGrammar.cpp src/cpu/Semantics.cpp src/cpu/Abi.cpp src/cpu/FormsJson.cpp src/cpu/TidyMachine.cpp
                              src/assembler/Diagnostics.cpp)
 add_library(ptasm::lib ALIAS ptasm-lib)
 set_target_properties(ptasm-lib PROPERTIES OUTPUT_NAME ptasm)
@@ -210,6 +210,10 @@ if(BUILD_TESTING)
     if(PTASM_LINK_CC AND PTASM_ON_X86_64)
         ptasm_link_check(link-pie-amd64 pie AMD64 CC=${PTASM_LINK_CC} CLANG=${PTASM_CLANG})
     endif()
+    # And clang's position-independent code as a shared library (plan 0.2:E2.A5).
+    if(PTASM_LINK_CC AND PTASM_ON_X86_64 AND PTASM_CLANG)
+        ptasm_link_check(link-shared-amd64 shared AMD64 CC=${PTASM_LINK_CC} CLANG=${PTASM_CLANG})
+    endif()
     # TESTCPU-0 (invented, e_machine 0) as ELFCLASS32 against its own -f bin.
     if(PTASM_OBJDUMP)
         ptasm_link_check(testcpu0-elf-matches-bin elf-vs-bin TESTCPU-0 OBJDUMP=${PTASM_OBJDUMP})
@@ -227,10 +231,14 @@ if(BUILD_TESTING)
     # RV32I: linked statically with GNU ld and run under QEMU, against GCC.
     if(PTASM_RISCV_GCC AND PTASM_RISCV_LD AND PTASM_QEMU_RISCV32)
         ptasm_link_check(link-rv32i rv32i RV32I GCC=${PTASM_RISCV_GCC} LD=${PTASM_RISCV_LD} QEMU=${PTASM_QEMU_RISCV32})
+        # And GCC's position-independent code (plan 0.2:E2.A5).
+        ptasm_link_check(link-pic-rv32i rv32i-pic RV32I GCC=${PTASM_RISCV_GCC} LD=${PTASM_RISCV_LD}
+                         QEMU=${PTASM_QEMU_RISCV32})
     endif()
     # OR1K: big-endian ELF, linked statically with GNU ld and run under QEMU, against GCC.
     if(PTASM_OR1K_GCC AND PTASM_OR1K_LD AND PTASM_QEMU_OR1K)
         ptasm_link_check(link-or1k or1k OR1K GCC=${PTASM_OR1K_GCC} LD=${PTASM_OR1K_LD} QEMU=${PTASM_QEMU_OR1K})
+        ptasm_link_check(link-pic-or1k or1k-pic OR1K GCC=${PTASM_OR1K_GCC} LD=${PTASM_OR1K_LD} QEMU=${PTASM_QEMU_OR1K})
     endif()
     # RV32I: every instruction form against GNU as, byte for byte.
     if(PTASM_RISCV_AS AND PTASM_RISCV_OBJCOPY)
@@ -240,7 +248,7 @@ if(BUILD_TESTING)
                          -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
                          -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/RV32I-all.asm
                          -DAS=${PTASM_RISCV_AS}
-                         "-DAS_FLAGS=-march=rv32i$<SEMICOLON>-mabi=ilp32$<SEMICOLON>-mno-relax"
+                         "-DAS_FLAGS=-march=rv32i_zicsr$<SEMICOLON>-mabi=ilp32$<SEMICOLON>-mno-relax"
                          -DOBJCOPY=${PTASM_RISCV_OBJCOPY}
                          -DREGISTER_PREFIX=x
                          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/isa-rv32i
@@ -423,6 +431,31 @@ if(BUILD_TESTING)
                              -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
             set_tests_properties(compiler-survey-${stem} PROPERTIES LABELS compiler)
         endforeach()
+        # Position-independent code (plan 0.2:E2.A5): -fPIC, and -fno-plt's
+        # calls through the GOT, likewise.
+        foreach(csource IN ITEMS link/program compiler/loops compiler/data compiler/calls compiler/pic)
+            get_filename_component(stem ${csource} NAME)
+            foreach(variant IN ITEMS pic noplt)
+                set(clang_flags "-fPIC")
+                if(variant STREQUAL "noplt")
+                    set(clang_flags "-fPIC|-fno-plt")
+                endif()
+                add_test(NAME compiler-${variant}-${stem}
+                         COMMAND ${CMAKE_COMMAND}
+                                 -DPTASM=$<TARGET_FILE:ptasm>
+                                 -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/AMD64.json
+                                 -DCSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/${csource}.c
+                                 -DCLANG=${PTASM_CLANG}
+                                 "-DCLANG_FLAGS=${clang_flags}"
+                                 -DLLVM_MC=${PTASM_LLVM_MC}
+                                 -DTRIPLE=x86_64-linux-gnu
+                                 -DPYTHON=${Python3_EXECUTABLE}
+                                 -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                                 -DWORK=${CMAKE_CURRENT_BINARY_DIR}/compiler-${variant}-${stem}
+                                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
+                set_tests_properties(compiler-${variant}-${stem} PROPERTIES LABELS compiler)
+            endforeach()
+        endforeach()
     endif()
     # E2.T2's survey for OR1K: GCC's own output for the same C files,
     # unmodified, must match GNU as's object.
@@ -441,6 +474,24 @@ if(BUILD_TESTING)
                              -DWORK=${CMAKE_CURRENT_BINARY_DIR}/gcc-survey-or1k-${stem}
                              -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/gcc_reference.cmake)
             set_tests_properties(gcc-survey-or1k-${stem} PROPERTIES LABELS compiler)
+        endforeach()
+        # GCC's position-independent code (plan 0.2:E2.A5): the GOT's parts
+        # and l.jal 8, as GNU as writes them.
+        foreach(csource IN ITEMS link/program compiler/loops compiler/data compiler/calls compiler/pic)
+            get_filename_component(stem ${csource} NAME)
+            add_test(NAME gcc-pic-or1k-${stem}
+                     COMMAND ${CMAKE_COMMAND}
+                             -DPTASM=$<TARGET_FILE:ptasm>
+                             -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/OR1K.json
+                             -DCSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/${csource}.c
+                             -DGCC=${PTASM_OR1K_GCC}
+                             -DGCC_FLAGS=-fPIC
+                             -DAS=${PTASM_OR1K_AS}
+                             -DPYTHON=${Python3_EXECUTABLE}
+                             -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/gcc-pic-or1k-${stem}
+                             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/gcc_reference.cmake)
+            set_tests_properties(gcc-pic-or1k-${stem} PROPERTIES LABELS compiler)
         endforeach()
     endif()
     # And for RV32I: GNU as with -mno-relax, as ptasm asks for no linker
@@ -485,12 +536,18 @@ if(BUILD_TESTING)
         set_tests_properties(gcc-tls-rv32i PROPERTIES LABELS compiler)
     endif()
     # GCC's RV32I code for -mcmodel=medany (plan 0.2:E3.T1): lla, and loads
-    # and stores of a symbol, as %pcrel_hi/%pcrel_lo pairs. Linked by GNU
-    # ld, ptasm's object makes GNU as's executable; the objects differ
-    # where GNU as relocates and llvm-mc (and ptasm) resolve.
+    # and stores of a symbol, as %pcrel_hi/%pcrel_lo pairs; jump tables as
+    # ADD32/SUB32 pairs (E3.A12). Linked by GNU ld, ptasm's object makes GNU
+    # as's executable. The objects are compared too, but for calls': its
+    # -O0 lla of a function in its own section GNU as relocates, and llvm-mc
+    # (and ptasm) resolve (E3.T1).
     if(Python3_FOUND AND PTASM_RISCV_GCC AND PTASM_RISCV_AS AND PTASM_RISCV_LD)
         foreach(csource IN ITEMS link/program compiler/loops compiler/data compiler/calls)
             get_filename_component(stem ${csource} NAME)
+            set(objects ON)
+            if(stem STREQUAL "calls")
+                set(objects OFF)
+            endif()
             add_test(NAME gcc-medany-rv32i-${stem}
                      COMMAND ${CMAKE_COMMAND}
                              -DPTASM=$<TARGET_FILE:ptasm>
@@ -502,12 +559,42 @@ if(BUILD_TESTING)
                              "-DAS_FLAGS=-march=rv32i|-mabi=ilp32|-mno-relax"
                              -DLINKER=${PTASM_RISCV_LD}
                              -DLD_FLAGS=-melf32lriscv
+                             -DOBJECTS=${objects}
                              -DCOMPARE_FLAGS=--local-as-section
                              -DPYTHON=${Python3_EXECUTABLE}
                              -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
                              -DWORK=${CMAKE_CURRENT_BINARY_DIR}/gcc-medany-rv32i-${stem}
                              -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/gcc_reference.cmake)
             set_tests_properties(gcc-medany-rv32i-${stem} PROPERTIES LABELS compiler)
+        endforeach()
+        # GCC's position-independent code (plan 0.2:E2.A5): .option pic's la
+        # through the GOT, call f@plt; the objects, and linked, the
+        # executables (calls': its lla of a function in its own section, as
+        # for medany).
+        foreach(csource IN ITEMS link/program compiler/loops compiler/data compiler/calls compiler/pic)
+            get_filename_component(stem ${csource} NAME)
+            set(objects ON)
+            if(stem STREQUAL "calls")
+                set(objects OFF)
+            endif()
+            add_test(NAME gcc-pic-rv32i-${stem}
+                     COMMAND ${CMAKE_COMMAND}
+                             -DPTASM=$<TARGET_FILE:ptasm>
+                             -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
+                             -DCSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/${csource}.c
+                             -DGCC=${PTASM_RISCV_GCC}
+                             "-DGCC_FLAGS=-march=rv32i|-mabi=ilp32|-fPIC"
+                             -DAS=${PTASM_RISCV_AS}
+                             "-DAS_FLAGS=-march=rv32i|-mabi=ilp32|-mno-relax"
+                             -DLINKER=${PTASM_RISCV_LD}
+                             -DLD_FLAGS=-melf32lriscv
+                             -DOBJECTS=${objects}
+                             -DCOMPARE_FLAGS=--local-as-section
+                             -DPYTHON=${Python3_EXECUTABLE}
+                             -DCOMPARE=${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/compare_elf.py
+                             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/gcc-pic-rv32i-${stem}
+                             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/gcc_reference.cmake)
+            set_tests_properties(gcc-pic-rv32i-${stem} PROPERTIES LABELS compiler)
         endforeach()
     endif()
     # GCC's unwind information for RV32I and OR1K (plan 0.2:E2.T2, from
@@ -583,7 +670,7 @@ if(BUILD_TESTING)
                                  -DPYTHON=${Python3_EXECUTABLE}
                                  -DSEED=${seed}
                                  -DAS=${PTASM_RISCV_AS}
-                                 "-DAS_FLAGS=-march=rv32i$<SEMICOLON>-mabi=ilp32$<SEMICOLON>-mno-relax"
+                                 "-DAS_FLAGS=-march=rv32i_zicsr$<SEMICOLON>-mabi=ilp32$<SEMICOLON>-mno-relax"
                                  -DOBJCOPY=${PTASM_RISCV_OBJCOPY}
                                  -DREGISTER_PREFIX=x
                                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/isa-rv32i-random${suffix}
@@ -624,7 +711,7 @@ if(BUILD_TESTING)
                          COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/debug_line_reference.py
                                  --ptasm $<TARGET_FILE:ptasm> --machine ${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
                                  --source ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/${source}.asm
-                                 --as ${PTASM_RISCV_AS} --as-flag=-march=rv32i --as-flag=-mabi=ilp32
+                                 --as ${PTASM_RISCV_AS} --as-flag=-march=rv32i_zicsr --as-flag=-mabi=ilp32
                                  --as-flag=-mno-relax --objdump ${PTASM_RISCV_OBJDUMP} --register-prefix x
                                  ${debug_dwarfdump} --work ${CMAKE_CURRENT_BINARY_DIR}/debug-line-${source})
             endforeach()

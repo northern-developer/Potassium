@@ -77,6 +77,29 @@ ahead:
     ecall
     ebreak
 
+    # Zicsr (the zicsr model, applied by default; plan 0.2:E1.A5): a CSR by
+    # name or number, and the pseudo-instructions GNU as and llvm-mc take.
+    csrrw  r10, mstatus, r11
+    csrrs  r10, 0x300, r11
+    csrrc  r10, mie, r0
+    csrrw  r10, mtvec, 8
+    csrrwi r10, mscratch, 31
+    csrrsi r10, mip, 0
+    csrrci r10, 0xfff, 1
+    csrr   r10, mhartid
+    csrw   mepc, r12
+    csrs   mie, 8
+    csrc   mstatus, r13
+    csrwi  satp, 5
+    csrsi  sstatus, 2
+    csrci  mcause, 1
+    rdcycle r10
+    rdtime  r11
+    rdinstret r12
+    rdcycleh r13
+    rdtimeh r14
+    rdinstreth r15
+
 # Pseudo-instructions GCC writes, each one RV32I instruction
     nop
     mv    r10, r11

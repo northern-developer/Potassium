@@ -73,6 +73,11 @@ struct SymbolRef {
 	// table's `.long .LBB2_1-.LJTI2_0`): PC-relative, `addend` holding
 	// "constants - B", the slot's own address added when it is written.
 	bool fromHere = false;
+	// A data item's "A - B", A and B in different sections (or either
+	// undefined), for a machine file with "add"/"sub" relocations (plan
+	// 0.2:E3.A12): B, the symbol of the pair's second half; `symbol` is
+	// A and `addend` the constants. None for any other shape.
+	std::optional<std::string> subtracted;
 };
 
 struct Operand{

@@ -192,8 +192,10 @@ std::vector<SourceStatement> Assembler::parse(const std::string& sourceText, std
                                        .addressSlotBytes = addressSlotBytes(),
                                        .wordSlotBytes = bom->machine.syntaxes.gasWord / static_cast<int>(kBitsPerByte),
                                        .alignPower = bom->machine.syntaxes.gasAlignPower,
+                                       .dwordSlotBytes = bom->machine.syntaxes.gasDword / static_cast<int>(kBitsPerByte),
                                        .verbose = verbose,
-                                       .registers = &bom->machine.registers});
+                                       .registers = &bom->machine.registers,
+                                       .elfFlags = bom->machine.elf ? &bom->machine.elf->flags : nullptr});
     if (att) {
         asmParser.visitAttProg(dynamic_cast<ptasmParser::AttProgContext*>(tree));
     } else {
@@ -692,6 +694,18 @@ void Assembler::run(const directive::Attribute& attribute) {
     } else {
         bom->attributes[tag] = static_cast<uint64_t>(evaluate(attribute.value, attribute.line));
     }
+}
+
+// The source sets a machine file's e_flags flag (plan 0.2:E4.A11), as GNU
+// as's .nodelay sets OR1K's EF_OR1K_NODELAY, wherever in the file it is.
+void Assembler::run(const directive::ElfFlag& flag) {
+    if (std::optional<Elf>& elf = bom->machine.elf) {
+        elf->eFlags |= elf->flags.at(flag.name).value;
+    }
+}
+
+void Assembler::run(const directive::Pic& option) {
+    pic = option.on;
 }
 
 void Assembler::run(const directive::Ident& ident) {
@@ -1199,6 +1213,12 @@ const ptasm::Pseudo::Alternative* Assembler::chooseAlternative(const ptasm::Pseu
         if (alternative.test.empty()) {
             return &alternative;
         }
+        if (alternative.test == "isPic") {
+            if (pic) {
+                return &alternative;
+            }
+            continue;
+        }
         if (!ptasm::appliesTo(alternative, form)) {
             continue;
         }
@@ -1355,9 +1375,66 @@ bool Assembler::onlyZeros(const Statement& line) {
     return instructionOf(line) == nullptr && std::ranges::all_of(line.bytes, [](std::uint8_t byte) { return byte == 0; });
 }
 
+namespace {
+
+bool sameName(const std::string& left, const std::string& right) {
+    return std::ranges::equal(left, right, [](unsigned char one, unsigned char other) {
+        return std::toupper(one) == std::toupper(other);
+    });
+}
+
+// One space word alone, as a form's operand: `spr` in `reg, reg, spr`.
+bool isSpaceOperand(const ptasm::Form& form, size_t position, const std::string& space) {
+    return position < form.size() && form[position].depth == 0 && form[position].words.size() == 1 &&
+           ptasm::spaceOf(form[position], 0) == space;
+}
+
+} // namespace
+
+bool Assembler::takesSpace(const std::string& mnemonic, size_t position, const std::string& space) const {
+    if (const ptasm::Pseudo* pseudo = cpu->isa().pseudo(mnemonic)) {
+        if (std::ranges::any_of(pseudo->forms,
+                                [&](const ptasm::Form& form) { return isSpaceOperand(form, position, space); })) {
+            return true;
+        }
+    }
+    const std::map<ptasm::Form, ptasm::Encoding>* forms = cpu->isa().formsMap(mnemonic);
+    return forms != nullptr && std::ranges::any_of(*forms, [&](const auto& entry) {
+               return isSpaceOperand(entry.first, position, space);
+           });
+}
+
+void Assembler::nameSpaceRegisters(Statement& line) const {
+    Instruction& instruction = *instructionOf(line);
+    const std::vector<Register>& registers = bom->machine.registers;
+    for (Operand& arg : instruction.operands) {
+        bool const bareName = (arg.type == ArgType::immediate || arg.type == ArgType::direct) && arg.part.empty() &&
+                              arg.terms.size() == 1 && !arg.terms.front().label.empty() &&
+                              !arg.terms.front().negated;
+        if (!bareName) {
+            continue;
+        }
+        for (size_t index = 0; index < registers.size(); ++index) {
+            const Register& entry = registers[index];
+            if (entry.space.empty() || !sameName(entry.name, arg.terms.front().label) ||
+                !takesSpace(instruction.mnemonic, arg.operand, entry.space)) {
+                continue;
+            }
+            arg.type = ArgType::immediate;
+            arg.label = arg.terms.front().label;
+            arg.terms = {Term{.value = entry.index}};
+            arg.regEntry = static_cast<uint16_t>(index);
+            break;
+        }
+    }
+}
+
 bool Assembler::addStatement(Statement line) {
     if (instructionOf(line) != nullptr && !resolveWidths(line)) {
         return false;
+    }
+    if (instructionOf(line) != nullptr) {
+        nameSpaceRegisters(line);
     }
     if (const Instruction* instruction = instructionOf(line)) {
         if (const ptasm::Pseudo* pseudo = cpu->isa().pseudo(instruction->mnemonic)) {

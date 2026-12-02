@@ -55,9 +55,15 @@ patternAddress
     : patternWord ('+' patternWord ('*' patternWord)?)*
     ;
 
+// A word's choices: names, address parts, or both (plan 0.2:E2.A5):
+// imm|local|reloc|@plt(local|reloc).
 patternWord
+    : wordChoice ('|' wordChoice)*
+    ;
+
+wordChoice
     : addressPart
-    | alternatives
+    | valueName
     ;
 
 alternatives
@@ -69,7 +75,6 @@ valueName
     : NAME ('=' '-'? NUMBER)?
     ;
 
-// %hi(local); OR1K's lo(imm).
 // %hi(local); OR1K's lo(imm); a part the source writes after the
 // symbol, @plt(reloc) for sym@PLT (plan 0.2:E2.T1, decision 6).
 addressPart

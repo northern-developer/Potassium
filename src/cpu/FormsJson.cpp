@@ -183,7 +183,9 @@ nlohmann::json formsJson(const LoadedCpu& loaded) {
         Json alternatives = Json::array();
         for (const ptasm::Pseudo::Alternative& alternative : pseudo.alternatives) {
             Json entry = {{"do", alternative.lines}, {"steps", stepsJson(isa, alternative)}};
-            if (!alternative.test.empty()) {
+            if (alternative.test == "isPic") {
+                entry["when"] = "isPic()";
+            } else if (!alternative.test.empty()) {
                 std::string const& name = pseudo.names[alternative.operand];
                 entry["when"] = alternative.test == "constant"
                                     ? "constant(" + name + ")"

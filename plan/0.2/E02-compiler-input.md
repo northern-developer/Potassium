@@ -1,6 +1,6 @@
 # 0.2:E2: Real compiler input
 
-**Status:** Assigned
+**Status:** Completed (0.2.4), 2026-11-30 -- T1, T2 and every Addendum done but A4 (moved to the wish list)
 
 ## Goal
 
@@ -123,13 +123,101 @@ Whether equivalent Intel and AT&T operands always map to the same mode; fixed if
 
 ### A5: GOT access to shared-library data
 
-**Status:** Assigned -- for 0.2.4
+**Status:** Completed (0.2.4), 2026-11-25 -- for 0.2.4
 
 `R_X86_64_GOTPCREL`: a PIE can't reach a library variable through `PC32` or `PLT32`.
 
 Also from the survey of existing CPUs, 2026-11-17: in position-independent code, a machine file can name
 the relocation that replaces each ordinary one (SPARC's `elf.pic`), so
 the same source assembles for PIC with `-fPIC`'s relocations.
+
+**Done (2026-11-24):** tested first with both assemblers on each CPU;
+they agree that a relocation through the GOT is written even to a label
+in its own section and names the symbol itself, even a local one
+(`.Lx@GOTPCREL`, `%got_pcrel_hi(.Lx)`: `.Lx`, not `.text + off`), which
+ptasm didn't do; that is `elf.gotRelocations` (RISC-V `[20]`, AMD64
+`[41, 42]`). OR1K's GNU as, its only reference, writes its GOT's
+against a local label's section, so OR1K lists none.
+
+- AMD64: clang's `-fPIC` and `-fPIE` output already matched llvm-mc's;
+  `-fno-plt` writes `call *x@GOTPCREL(%rip)`, and there was no `call`
+  or `jmp` through memory at all. Now every memory shape (`ff /2`, `ff
+  /4`), and the GOT form's own field takes `@gotpcrel` as
+  `R_X86_64_GOTPCRELX` (41; `movq`'s is `REX_GOTPCRELX`, 42): a field
+  part on a `pcrel` field (`parts` was `addr`-only). Tests:
+  `compiler-pic-*`, `compiler-noplt-*` (the survey plus `pic.c`, AT&T
+  and Intel), the forms test's new lines, and `link-shared-amd64`:
+  clang's `-fPIC` and `-fPIC -fno-plt` code for `tests/link/program.c`,
+  AT&T and Intel, assembled by ptasm, linked into a shared library that
+  a PIE loads, and run, as the C compiler's own object is.
+  - Where the two references stand on `@GOTPCREL` (GNU as 2.46, llvm-mc
+    21). They agree: `movq` into any register, `addq`, `cmpq` and `testq`
+    are `REX_GOTPCRELX` (42); `movl`, `call *` and `jmp *` are
+    `GOTPCRELX` (41); `.long x@GOTPCREL` is `GOTPCREL` (9). They differ
+    where clang never writes it: `leaq x@GOTPCREL(%rip)` (GNU as 9,
+    llvm-mc 42), `pushq x@GOTPCREL(%rip)` (GNU as 41, llvm-mc 9),
+    `x@GOTPCREL+4(%rip)` (GNU as 42, llvm-mc 9, both addend 0), `.quad
+    x@GOTPCREL` (GNU as `GOTPCREL64`, llvm-mc an error). AMD64.json has
+    only the forms clang writes (`movq`, `call *`, `jmp *`); the others
+    the two agree on are known gaps (docs/cpus/AMD64.md).
+  - The type of a `call *`/`jmp *` through the GOT could instead be an
+    `elf.relocations` key by the field's target (`pcrel32:call:@gotpcrel`).
+    It isn't, because the field is the memory operand's displacement, not
+    the call's target, so `target: call` would misstate it; a part on its
+    own field says what it is.
+- OR1K: GCC's `-fPIC` parts as field parts, each with GNU as's type
+  (`gotpchi` 12, `gotpclo` 13, `got` 14, `plt` 15, `gotoffhi` 16,
+  `gotofflo` 17 and, in a store, 40, `gotoffha` 36), on every instruction
+  GNU as takes them on (a store only `gotofflo`). GCC finds the GOT with
+  `l.jal 8`, which OR1K's GNU as reads as a distance (`0x04000002`, no
+  relocation) where ptasm read an address; RISC-V's GNU as reads `jal
+  x0, 8` as the address 8 (llvm-mc as a distance), so it is a field key,
+  `"distance": true` on `n26`. `plt(x)` to a label in its own section is
+  resolved, as GNU as resolves it. `gotha`/`gotlo` (`-mcmodel=large`) left
+  out. Test: `gcc-pic-or1k-*` (the survey plus `pic.c`).
+- RV32I: `auipc rd, %got_pcrel_hi(x)` (clang's form) with `%pcrel_lo`
+  paired to it: `pairedWith` may now list parts.
+- RISC-V's `.option pic`: GCC's `-fPIC` starts with it, and after it GNU
+  as and llvm-mc both make `la` the GOT's (`auipc` `%got_pcrel_hi` +
+  `lw`); `.option nopic` goes back; GNU as's `-fpic` and llvm-mc's
+  `-position-independent` set it from the start. How should the machine
+  file say it? A `when` condition, `isPic()`, which any CPU's file may
+  use as it chooses, set by `.option pic`/`nopic` and a `--pic` flag
+  (the user, 2026-11-25: "Would a 'when' statement with a isPic allow
+  the cpu dev to design for it?", then `--pic` chosen).
+  **Done:** `.option pic`/`nopic` is a directive statement that pass 1
+  applies in order, so a line's choice (and size) is fixed there;
+  `isPic()` tests no operand, so its alternative applies to every form.
+  RV32I's `LA` takes it after its constant alternatives. The references
+  differ on `la` of a constant under PIC: a constant pass 1 knows is
+  `li`'s instructions (llvm-mc's; GNU as goes through the GOT); one
+  defined later goes through the GOT against `*ABS*` (GNU as's; llvm-mc
+  leaves its `%got_pcrel_hi` unrelocated). GCC never writes either.
+- RISC-V's `call f@plt`/`tail f@plt`, which both read as `call f`: an
+  operand pattern's list may mix words and parts (the user, 2026-11-25:
+  "Mix a part in a list"): `target:imm|local|reloc|@plt(local|reloc)`,
+  one rule in `ptasmMachine.g4` (`patternWord` a list of `wordChoice`s);
+  the expansion of `|` treats a part as one choice.
+- Tests: `gcc-pic-rv32i-*` (GCC's `-fPIC` for the survey and `pic.c`
+  against GNU as's objects, and linked, the executables; `calls`' objects
+  differ only by E3.T1's known `lla` difference), `link-pic-rv32i` and
+  `link-pic-or1k` (GCC's `-fPIC` code for `tests/link/program.c`,
+  assembled by ptasm, linked statically and run under QEMU), unit tests.
+  GCC's `-fPIC` thread-local code (general-dynamic, `la.tls.gd`) stays out:
+  local-exec only (E3.A11).
+- The SPARC-style `elf.pic` map has no CPU here that needs it: AMD64's
+  and OR1K's sources name the GOT themselves, and RISC-V's `la` changes
+  instruction, not only relocation.
+- Found on the way, not PIC: `.local x` + `.comm x,4,4`, which GCC writes
+  for a zero-initialised static, is allocated at its line by llvm-mc (and
+  ptasm) but at the end of `.bss` by GNU as; OR1K's GCC `-O0` output so
+  differs. `pic.c` initialises its static, to keep this test to PIC.
+
+**Follow-ups.** Two findings of this work:
+code before any section directive follows GNU as and llvm-mc (`.text`
+resumes the file's first section; SPEC §5), and a local `.comm`'s
+place in `.bss` (GNU as's end of `.bss`, llvm-mc's and ptasm's line) is
+on the wish list and in SPEC §11's known limitations.
 
 ### A6: `--defsym NAME=value`
 

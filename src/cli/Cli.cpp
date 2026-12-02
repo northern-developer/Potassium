@@ -37,6 +37,7 @@ namespace {
 struct RawOptions {
     std::string sourcePath;
     std::string machine;
+    std::optional<std::string> model;
     std::string format;
     std::string output;
     std::string list;
@@ -50,8 +51,10 @@ struct RawOptions {
     bool semantics = false;
     bool dumpMachine = false;
     bool dumpForms = false;
+    std::string tidyMachine;
     bool pad = false;
     bool debug = false;
+    bool pic = false;
     std::vector<std::string> defsyms;
     std::vector<std::string> includeDirs;
     bool listMachines = false;
@@ -169,6 +172,9 @@ void addOptions(CLI::App& app, RawOptions& raw, const CLI::Option*& listOption) 
     app.add_option("-m,--machine,--arch", raw.machine,
                    "The machine file: a bare name, looked up as <name>.json in $PTASM_MACHINES, the installed "
                    "share/ptasm/machines, then the source tree's machines/; or a path. Default: my-cpu");
+    app.add_option("--model", raw.model,
+                   "The machine file's model to apply in place of its \"defaultModel\" (the file's cpuName for "
+                   "its globals alone); an instruction from another model is then unknown");
     app.add_option("-f,--format", raw.format, "Output format: " + formatList() + ". Default: " + defaultFormat)
         ->check(CLI::IsMember(formatNames()));
     app.add_option("-o,--output", raw.output,
@@ -207,6 +213,9 @@ void addOptions(CLI::App& app, RawOptions& raw, const CLI::Option*& listOption) 
     app.add_flag("--dump-forms", raw.dumpForms,
                  "Print every instruction form of -m's machine file as ptasm expanded it (fields, fixed values, "
                  "semantics), as JSON, then exit");
+    app.add_option("--tidy-machine", raw.tidyMachine,
+                   "Print a machine file (a bare name as for -m, or a path) with every operand pattern in its "
+                   "standard spelling and the JSON laid out one way, then exit; the file itself is never changed");
     app.add_option("--defsym", raw.defsyms,
                    "Define a constant, as .EQU does: NAME=value, value a decimal or 0x number (repeatable)")
         ->check([](const std::string& text) {
@@ -218,6 +227,9 @@ void addOptions(CLI::App& app, RawOptions& raw, const CLI::Option*& listOption) 
                    "Where .include looks for a file after the current directory, in the order given (repeatable; "
                    "GNU as's -I, which is --isa here)");
     app.add_flag("-g", raw.debug, "-f elf only: add DWARF 5 source-line information, for debuggers");
+    app.add_flag("--pic", raw.pic,
+                 "Position-independent code from the first line, as .option pic sets it until .option nopic: "
+                 "pseudo-instructions the machine file writes for it (RISC-V's la through the GOT)");
     app.add_flag("--list-machines", raw.listMachines,
                  "List the machine files a bare -m name can find, folder by folder in lookup order, then exit");
     CLI::Option* dependencies =
@@ -237,6 +249,7 @@ void addOptions(CLI::App& app, RawOptions& raw, const CLI::Option*& listOption) 
 Options resolve(const RawOptions& raw, const CLI::Option& listOption) {
     Options options{.sourcePath = raw.sourcePath,
                     .cpuPath = resolveCpuPath(raw.machine),
+                    .model = raw.model,
                     .format = findFormat(raw.format),
                     .outputPath = raw.output,
                     .syntax = resolveSyntax(raw.syntax, raw.sourcePath),
@@ -251,8 +264,12 @@ Options resolve(const RawOptions& raw, const CLI::Option& listOption) {
                     .dumpForms = raw.dumpForms,
                     .pad = raw.pad,
                     .debug = raw.debug,
+                    .pic = raw.pic,
                     .listMachines = raw.listMachines};
     options.includeDirs = raw.includeDirs;
+    if (!raw.tidyMachine.empty()) {
+        options.tidyMachinePath = resolveCpuPath(raw.tidyMachine);
+    }
     for (const std::string& text : raw.defsyms) {
         if (auto defsym = parseDefsym(text)) { // always, after --defsym's validator
             options.defsyms.push_back(std::move(*defsym));
@@ -315,7 +332,8 @@ std::variant<Options, int> Cli::parse(int argc, const char* const* argv) const {
         *err << "--origins: only with -I\n";
         return 1;
     }
-    if (raw.sourcePath.empty() && !raw.isa && !raw.listMachines && !raw.dumpMachine && !raw.dumpForms) {
+    if (raw.sourcePath.empty() && !raw.isa && !raw.listMachines && !raw.dumpMachine && !raw.dumpForms &&
+        raw.tidyMachine.empty()) {
         *err << app.help();
         return 1;
     }

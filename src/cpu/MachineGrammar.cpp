@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -63,17 +64,27 @@ private:
     FirstError errors;
 };
 
+// A word's choices as groups: each address part its own, and the names
+// next to each other together ("imm|local|reloc", then "@plt(local|reloc)").
 PatternWord wordOf(ptasmMachineParser::PatternWordContext* context) {
-    PatternWord word;
-    ptasmMachineParser::AlternativesContext* alternatives = context->alternatives();
-    if (ptasmMachineParser::AddressPartContext* part = context->addressPart()) {
-        std::string const sigil = part->getStart()->getText();
-        word.part = (sigil == "%" || sigil == "@" ? sigil : "") + part->NAME()->getText();
-        alternatives = part->alternatives();
+    std::vector<PatternChoice> groups;
+    for (ptasmMachineParser::WordChoiceContext* choice : context->wordChoice()) {
+        if (ptasmMachineParser::AddressPartContext* part = choice->addressPart()) {
+            PatternChoice& group = groups.emplace_back();
+            std::string const sigil = part->getStart()->getText();
+            group.part = (sigil == "%" || sigil == "@" ? sigil : "") + part->NAME()->getText();
+            for (ptasmMachineParser::ValueNameContext* name : part->alternatives()->valueName()) {
+                group.names.push_back(name->getText());
+            }
+            continue;
+        }
+        if (groups.empty() || !groups.back().part.empty()) {
+            groups.emplace_back();
+        }
+        groups.back().names.push_back(choice->valueName()->getText());
     }
-    for (ptasmMachineParser::ValueNameContext* name : alternatives->valueName()) {
-        word.names.push_back(name->getText());
-    }
+    PatternWord word{.names = std::move(groups.front().names), .part = std::move(groups.front().part)};
+    word.more.assign(std::make_move_iterator(groups.begin() + 1), std::make_move_iterator(groups.end()));
     return word;
 }
 
@@ -192,15 +203,23 @@ std::optional<SemNode> callOf(ptasmMachineParser::CallContext* context, std::str
 }
 // NOLINTEND(misc-no-recursion)
 
-std::string wordText(const PatternWord& word) {
+std::string choiceText(const std::vector<std::string>& names, const std::string& part) {
     std::string text;
-    for (const std::string& name : word.names) {
+    for (const std::string& name : names) {
         if (!text.empty()) {
             text += '|';
         }
         text += name;
     }
-    return word.part.empty() ? text : word.part + "(" + text + ")";
+    return part.empty() ? text : part + "(" + text + ")";
+}
+
+std::string wordText(const PatternWord& word) {
+    std::string text = choiceText(word.names, word.part);
+    for (const PatternChoice& group : word.more) {
+        text += "|" + choiceText(group.names, group.part);
+    }
+    return text;
 }
 
 // An asmValue with no address part: a number or a name.

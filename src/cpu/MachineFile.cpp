@@ -105,6 +105,7 @@ struct Merged {
     Origins origin;
     History history;          // by mnemonic
     History registerHistory;  // by register name
+    std::vector<std::string> applied; // the models applied: bases, then the model
 };
 
 constexpr const char* kInstructions = "/instructions";
@@ -197,7 +198,8 @@ private:
 
 public:
     // Applies `requested`, or the file's "defaultModel", to the merged file;
-    // returns the model's name ("" for the globals alone) and fills `names`.
+    // returns the model's name ("" for the globals alone) and fills `names`
+    // and `result.applied`.
     std::string applyModels(Merged& result, const std::optional<std::string>& requested,
                             std::vector<std::string>& names);
 
@@ -498,6 +500,15 @@ void Merger::applyModel(Merged& result, const std::string& name, const Json& mod
     currentModel.clear();
 }
 
+// "a, b", or "it has none".
+std::string listOf(const std::vector<std::string>& names) {
+    std::string list;
+    for (const std::string& name : names) {
+        list += (list.empty() ? "" : ", ") + name;
+    }
+    return list.empty() ? "it has none" : list;
+}
+
 std::string Merger::applyModels(Merged& result, const std::optional<std::string>& requested,
                                 std::vector<std::string>& names) {
     Json models = result.json.contains(kModels) ? result.json.at(kModels) : Json::object();
@@ -531,7 +542,13 @@ std::string Merger::applyModels(Merged& result, const std::optional<std::string>
         return "";
     }
     if (!models.contains(choice)) {
-        problem("model '" + choice + "' is neither one of the file's models nor its cpuName", defaultFile);
+        if (requested) {
+            problem("--model " + choice + ": not one of the file's models (" + listOf(names) + ") nor its cpuName '" +
+                        cpuName + "'",
+                    topShown);
+        } else {
+            problem("model '" + choice + "' is neither one of the file's models nor its cpuName", defaultFile);
+        }
         return "";
     }
     std::vector<std::string> order;
@@ -540,6 +557,7 @@ std::string Merger::applyModels(Merged& result, const std::optional<std::string>
     for (const std::string& name : order) {
         applyModel(result, name, models.at(name), originOf(result.origin, Pointer() / kModels / name));
     }
+    result.applied = std::move(order);
     return choice;
 }
 
@@ -563,5 +581,6 @@ std::optional<MachineFile> readMachineFile(const std::string& path, Diagnostics&
                        .history = std::move(merged->history),
                        .registerHistory = std::move(merged->registerHistory),
                        .models = std::move(names),
-                       .model = std::move(chosen)};
+                       .model = std::move(chosen),
+                       .applied = std::move(merged->applied)};
 }

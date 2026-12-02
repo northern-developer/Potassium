@@ -65,6 +65,11 @@ public:
         // takes the smallest form, to grow later, as llvm-mc does.
         bool optimistic = false;
     };
+    // Whether a label difference in a data slot of `bits` is written as a
+    // pair, its "add" and "sub" relocations (plan 0.2:E3.A12).
+    [[nodiscard]] bool pairsDifferences(int bits) const {
+        return relocationType(bits, "add").has_value() && relocationType(bits, "sub").has_value();
+    }
 private:
 	const Cpu* cpu = nullptr;         // set by Assembler's constructor
 	const Machine* machine = nullptr; // the Bom's, likewise
@@ -163,6 +168,9 @@ public:
 
     [[nodiscard]] bool bigEndian() const { return machine->description.byteOrder == ByteOrder::big; }
     [[nodiscard]] bool hasEncoding(const std::string& mnemonic, const ptasm::Form& form) const;
+    // The space of the register a number was written as (plan 0.2:E1.A5:
+    // `SR`, read as its index); "" for any other operand.
+    [[nodiscard]] std::string registerSpace(const Operand& arg) const;
     // Widths (plan 0.2:E1.T2): whether the machine file names any; a
     // register operand's width; and the instruction's form `form` (the
     // line's, with its widths) matches best -- the form itself if none.
@@ -189,7 +197,9 @@ public:
     void recordRelocation(const std::string& relocSymbol, FieldLayout layout, const std::string& kind,
                           int64_t addend, Statement& line);
     // A pcrel field's relocation, if it needs one: a fixed `target`
-    // address or a "reloc" operand.
+    // address, a "reloc" operand, or a part through the GOT (`viaGot`).
     void recordPcrelRelocation(const Operand& arg, ptasm::Target target, FieldLayout layout, PcrelTarget where,
-                               Statement& line);
+                               bool viaGot, Statement& line);
+    // A relocation type through the GOT (elf.gotRelocations, plan 0.2:E2.A5).
+    [[nodiscard]] bool throughGot(int type) const;
 };

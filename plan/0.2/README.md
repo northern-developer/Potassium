@@ -1,6 +1,6 @@
 # ptasm 0.2
 
-**Status:** In progress -- 0.2.3 published (2026-11-24); 0.2.4 is the
+**Status:** In progress -- 0.2.4 published (2026-12-01); 0.2.5 is the
 next. Its Epics may move into later V.Rs.
 
 The machine file and the assembler: the machine file in layers, with
@@ -14,7 +14,7 @@ there.
 | # | Epic / Ticket | Status |
 |---|---|---|
 | **E1** | [Register names and operand sizes](E01-register-names.md) | Assigned |
-| **E2** | [Real compiler input](E02-compiler-input.md) | Assigned |
+| **E2** | [Real compiler input](E02-compiler-input.md) | Completed (0.2.4), 2026-11-30 -- T1, T2 and every Addendum done but A4 (moved to the wish list) |
 | **E3** | [Encoding reach](E03-encoding-reach.md) | Assigned |
 | **E4** | [Outputs and installation](E04-outputs-and-installation.md) | Assigned |
 | **E5** | [The Rosetta Stone](E05-rosetta-stone.md) | Assigned |
@@ -52,11 +52,12 @@ The order follows the dependencies: the machine file's cpu layer
   assembles unmodified and matches llvm-mc's object (E2.T1's decisions
   2 and 3).
 
-- **0.2.4, compiler input, the rest**: E3.A12 (label
+- **0.2.4, compiler input, the rest** (published 2026-12-01; the user, 2026-11-23): E3.A12 (label
   differences as RISC-V's ADD/SUB pairs, and `.dword`), E2.A5 (GOT
   access: position-independent code), E1.A5 (registers outside the
   general ones by name: `csrr a0, mstatus`, `l.mfspr`) and E4.A11 (ELF
-  header flags from the machine file). The polish (E1.A1, E4.A2, E5.A2,
+  header flags from the machine file); E4.A13 (an empty source's valid
+  empty object, added by the user, 2026-11-24). The polish (E1.A1, E4.A2, E5.A2,
   E5.A8) comes after it.
 
 Alongside, as each allows: E8.A3 after 0.2.1, E3's Addenda as a

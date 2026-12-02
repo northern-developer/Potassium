@@ -267,31 +267,53 @@ void readRelocation(const Json& json, FieldDef& field, const std::string& contex
 
 // "parts": {"%pcrel_lo": {"relocation": 24, "pairedWith": "%pcrel_hi"}}
 // (plan 0.2:E3.T1): per address part, its own relocation type, and the
-// part on the instruction its label names.
+// part (or parts) on the instruction its label names.
 void readParts(const Json& json, FieldDef& field, const std::string& context, Problems& problems) {
     if (!json.contains("parts")) {
         return;
     }
-    if (!json.at("parts").is_object() || field.build != Build::addr) {
-        report(problems, {context, R"(: "parts" is an "addr" field's {"%part": {"relocation": type, )"
+    if (!json.at("parts").is_object() || (field.build != Build::addr && field.build != Build::pcrel)) {
+        report(problems, {context, R"(: "parts" is an "addr" or "pcrel" field's {"%part": {"relocation": type, )"
                                    R"("pairedWith": "%part"}})"});
         return;
     }
+    auto const pairs = [](const Json& with) {
+        return with.is_string() || (with.is_array() && !with.empty() &&
+                                    std::ranges::all_of(with, [](const Json& item) { return item.is_string(); }));
+    };
     for (const auto& [part, body] : json.at("parts").items()) {
         bool const shaped = body.is_object() && body.contains("relocation") &&
                             body.at("relocation").is_number_integer() && body.at("relocation").get<int64_t>() >= 0 &&
                             std::ranges::all_of(body.items(), [](const auto& item) {
                                 return item.key() == "relocation" || item.key() == "pairedWith";
                             }) &&
-                            (!body.contains("pairedWith") || body.at("pairedWith").is_string());
+                            (!body.contains("pairedWith") || pairs(body.at("pairedWith")));
         if (!shaped) {
             report(problems, {context, ": part '", part, R"(' is {"relocation": an ELF relocation type, )"
-                                                          R"("pairedWith": "%part"})"});
+                                                          R"("pairedWith": "%part" or ["%part", ...]})"});
             continue;
         }
-        field.parts[part] = FieldDef::Part{.relocation = body.at("relocation").get<int>(),
-                                           .pairedWith = body.value("pairedWith", std::string())};
+        FieldDef::Part entry{.relocation = body.at("relocation").get<int>()};
+        if (body.contains("pairedWith")) {
+            const Json& with = body.at("pairedWith");
+            entry.pairedWith =
+                with.is_string() ? std::vector{with.get<std::string>()} : with.get<std::vector<std::string>>();
+        }
+        field.parts[part] = entry;
     }
+}
+
+// "distance": true (plan 0.2:E2.A5): a pcrel field's constant operand is
+// the distance itself.
+void readDistance(const Json& json, FieldDef& field, const std::string& context, Problems& problems) {
+    if (!json.contains("distance")) {
+        return;
+    }
+    if (!json.at("distance").is_boolean() || field.build != Build::pcrel) {
+        report(problems, {context, R"(: "distance" is a "pcrel" field's true or false)"});
+        return;
+    }
+    field.distance = json.at("distance").get<bool>();
 }
 
 // "marker": true (plan 0.2:E3.A11): an addr field with no bits, only
@@ -325,7 +347,7 @@ FieldDef readField(const std::string& name, const Json& json, Problems& problems
     }
     checkKeys(json,
               {"build", "bits", "lsb", "valueLsb", "value", "pieces", "target", "signed", "round", "relocation",
-               "optional", "parts", "marker"},
+               "optional", "parts", "marker", "distance"},
               context, problems);
     readOptional(json, field, context, problems);
     if (!json.contains("build") || !json.at("build").is_string() ||
@@ -358,6 +380,7 @@ FieldDef readField(const std::string& name, const Json& json, Problems& problems
         }
     }
     readRound(json, field, context, problems);
+    readDistance(json, field, context, problems);
     readRelocation(json, field, context, problems);
     readParts(json, field, context, problems);
     if (field.build != Build::con) {
@@ -557,10 +580,23 @@ struct Family {
     std::vector<Pattern> patterns;
 };
 
+// The register spaces' names ("spr", "csr"): each a word in a form (plan 0.2:E1.A5).
+std::set<std::string> spacesOf(const SemanticsScope* names) {
+    std::set<std::string> spaces;
+    if (names != nullptr && names->registers != nullptr) {
+        for (const Register& entry : *names->registers) {
+            if (!entry.space.empty()) {
+                spaces.insert(entry.space);
+            }
+        }
+    }
+    return spaces;
+}
+
 // Reads and resolves everything a family refers to; one instance per load.
 class Loader {
 public:
-    explicit Loader(const SemanticsScope* names) : names(names) {}
+    explicit Loader(const SemanticsScope* names) : names(names), spaces(spacesOf(names)) {}
     void run(const Json& json);
     void take(std::map<std::string, FieldDef>& fieldsOut,
               std::map<std::string, std::map<std::string, Encoding>>& encodingsOut,
@@ -573,6 +609,7 @@ public:
 
 private:
     const SemanticsScope* names;
+    std::set<std::string> spaces;
     std::map<std::string, FieldDef> fields;
     std::map<std::string, std::map<std::string, Encoding>> encodings;
     Problems problems;
@@ -609,6 +646,8 @@ private:
                                 Pseudo::Alternative& alternative);
     std::optional<Pseudo::Alternative> readAlternative(const Json& value, const Pseudo& pseudo,
                                                        const std::string& context);
+    bool readWhen(const Json& written, const Pseudo& pseudo, const std::string& context,
+                  Pseudo::Alternative& alternative);
     std::optional<Pseudo::Step> compileStep(const ExpansionLine& line, const Pseudo& pseudo, std::string& error) const;
     bool resolveLabelRefs(const std::vector<ExpansionLine>& lines, Pseudo::Alternative& alternative,
                           const std::string& context);
@@ -737,7 +776,8 @@ std::optional<std::string> Loader::tidy(const std::string& text, const std::stri
         return std::nullopt;
     }
     if (*canonical != text) {
-        problems.warn(cat({context, ": '", text, "' is spelled untidily; read as '", *canonical, "'"}));
+        problems.warn(cat({context, ": '", text, "' is spelled untidily; read as '", *canonical,
+                            "' (ptasm --tidy-machine prints the file tidied)"}));
     }
     return canonical;
 }
@@ -1005,8 +1045,8 @@ std::string chooseFormat(const Family& family, const Pattern& pattern, const std
 }
 
 // The parts a mode supplies, by index name ("reg1", "num1", ...).
-std::vector<std::string> partNames(const std::string& mode) {
-    ModeParts const parts = partsOf(mode);
+std::vector<std::string> partNames(const std::string& mode, const std::set<std::string>& spaces) {
+    ModeParts const parts = partsOf(mode, spaces);
     std::vector<std::string> names;
     for (int index = 1; index <= parts.registers; ++index) {
         names.push_back(cat({"reg", std::to_string(index)}));
@@ -1036,7 +1076,7 @@ Encoding Loader::buildEncoding(const std::vector<std::string>& modesOfForm, cons
         }
     }
     for (size_t position = 0; position < modesOfForm.size() && position < family.operands.size(); ++position) {
-        for (const std::string& part : partNames(modesOfForm[position])) {
+        for (const std::string& part : partNames(modesOfForm[position], spaces)) {
             auto const rule = family.operands[position].find(part);
             if (rule != family.operands[position].end()) {
                 encoding.operandFields[rule->second] = {.position = static_cast<int>(position), .part = part};
@@ -1065,9 +1105,9 @@ void Loader::validateFills(const Encoding& encoding, const std::string& context)
 
 // The parts a mode's named registers and value words give ("reg1" for
 // [rsp + imm], "num1" for imm=1): fixed, so a form needn't encode them.
-std::set<std::string> namedRegisterParts(const std::string& mode) {
+std::set<std::string> namedRegisterParts(const std::string& mode, const std::set<std::string>& spaces) {
     std::set<std::string> named;
-    std::optional<Form> const parsed = parseForm(mode);
+    std::optional<Form> const parsed = parseForm(mode, spaces);
     if (!parsed || parsed->size() != 1) {
         return named;
     }
@@ -1093,8 +1133,8 @@ std::set<std::string> namedRegisterParts(const std::string& mode) {
 void Loader::validateOperands(const Encoding& encoding, const std::vector<std::string>& modesOfForm,
                               const std::string& context) {
     for (size_t position = 0; position < modesOfForm.size(); ++position) {
-        std::set<std::string> const named = namedRegisterParts(modesOfForm[position]);
-        for (const std::string& part : partNames(modesOfForm[position])) {
+        std::set<std::string> const named = namedRegisterParts(modesOfForm[position], spaces);
+        for (const std::string& part : partNames(modesOfForm[position], spaces)) {
             if (named.contains(part)) {
                 continue;
             }
@@ -1121,7 +1161,7 @@ void Loader::validate(const Encoding& encoding, const std::vector<std::string>& 
                       const std::string& context) {
     if (!encoding.bytes.empty()) {
         for (const std::string& mode : modesOfForm) {
-            if (!partNames(mode).empty()) {
+            if (!partNames(mode, spaces).empty()) {
                 report(problems, {context, ": literal \"bytes\" can't encode the operand '", mode, "'"});
             }
         }
@@ -1446,11 +1486,12 @@ void placeField(const FieldDef& field, uint64_t value, std::vector<uint8_t>& byt
 
 // A register named in a mode (plan 0.2:E1.A2) is a register part too, so
 // regN counts the line's register entries in order; it needn't be encoded.
-ModeParts partsOf(const std::string& mode) {
+// A space's name (plan 0.2:E1.A5) is a number.
+ModeParts partsOf(const std::string& mode, const std::set<std::string>& spaces) {
     ModeParts parts;
     std::vector<std::string> const words = modeWords(mode);
     for (const std::string& word : words) {
-        if (isNumberWord(word)) {
+        if (isNumberWord(word) || spaces.contains(word)) {
             ++parts.numbers;
         } else if (word != "pc") {
             ++parts.registers;
@@ -1459,10 +1500,61 @@ ModeParts partsOf(const std::string& mode) {
     return parts;
 }
 
-std::vector<std::string> expandAlternatives(const std::string& text) {
-    auto const isWordChar = [](char character) {
-        return std::isalnum(static_cast<unsigned char>(character)) != 0 || character == '_' || character == '|';
+namespace {
+
+// Where a word's list of choices around the '|' at `bar` starts and
+// ends: at the operand's separators, or inside the address part's
+// parentheses it is in; a part among the choices is one choice.
+std::pair<size_t, size_t> choicesAround(const std::string& text, size_t bar) {
+    auto const separates = [](char character) {
+        return character == ',' || character == ' ' || character == '[' || character == ']' || character == '+' ||
+               character == '*' || character == ':';
     };
+    // A ')' going left (a '(' going right) opens a part; the list ends at
+    // the '(' (')') it is inside, or at a separator outside any part.
+    size_t start = bar;
+    for (int depth = 0; start > 0; --start) {
+        char const before = text[start - 1];
+        if (before == ')') {
+            ++depth;
+        } else if (before == '(' ? depth-- == 0 : depth == 0 && separates(before)) {
+            break;
+        }
+    }
+    size_t end = bar;
+    for (int depth = 0; end < text.size(); ++end) {
+        char const here = text[end];
+        if (here == '(') {
+            ++depth;
+        } else if (here == ')' ? depth-- == 0 : depth == 0 && separates(here)) {
+            break;
+        }
+    }
+    return {start, end};
+}
+
+// The choices of a list, split at its own '|'s, not a part's.
+std::vector<std::string> splitChoices(std::string_view list) {
+    std::vector<std::string> choices(1);
+    int depth = 0;
+    for (char const character : list) {
+        if (character == '(') {
+            ++depth;
+        } else if (character == ')') {
+            --depth;
+        }
+        if (character == '|' && depth == 0) {
+            choices.emplace_back();
+        } else {
+            choices.back() += character;
+        }
+    }
+    return choices;
+}
+
+} // namespace
+
+std::vector<std::string> expandAlternatives(const std::string& text) {
     std::vector<std::string> results = {text};
     for (bool expanded = true; expanded;) {
         expanded = false;
@@ -1474,17 +1566,9 @@ std::vector<std::string> expandAlternatives(const std::string& text) {
                 continue;
             }
             expanded = true;
-            size_t start = bar;
-            while (start > 0 && isWordChar(candidate[start - 1])) {
-                --start;
-            }
-            size_t end = bar;
-            while (end < candidate.size() && isWordChar(candidate[end])) {
-                ++end;
-            }
-            std::stringstream words(candidate.substr(start, end - start));
-            for (std::string word; std::getline(words, word, '|');) {
-                next.push_back(cat({std::string_view(candidate).substr(0, start), word,
+            auto const [start, end] = choicesAround(candidate, bar);
+            for (const std::string& choice : splitChoices(std::string_view(candidate).substr(start, end - start))) {
+                next.push_back(cat({std::string_view(candidate).substr(0, start), choice,
                                     std::string_view(candidate).substr(end)}));
             }
         }
@@ -1519,7 +1603,7 @@ void Loader::readBecomes(const std::string& mnemonic, const Json& value, const s
     }
     std::string const plain = patternText(*pattern);
     for (const std::string& form : expandAlternatives(plain)) {
-        if (std::optional<Form> const parsed = parseForm(form)) {
+        if (std::optional<Form> const parsed = parseForm(form, spaces)) {
             pseudo.forms.insert(*parsed);
             pseudo.formTexts.push_back(form);
         }
@@ -1600,6 +1684,45 @@ bool Loader::resolveLabelRefs(const std::vector<ExpansionLine>& lines, Pseudo::A
     return true;
 }
 
+// A becomes alternative's "when": the test, the operand it tests, and for
+// fits, the address part and the bits.
+bool Loader::readWhen(const Json& written, const Pseudo& pseudo, const std::string& context,
+                      Pseudo::Alternative& alternative) {
+    std::string const when = written.is_string() ? written.get<std::string>() : "";
+    // fits(name, bits), fitsu(name, bits), or of a part: fitsu(%lo(name), 0).
+    static const std::regex kTest(
+        R"(^\s*(fits|fitsu)\s*\(\s*(?:(%?\w+)\s*\(\s*(\w+)\s*\)|(\w+))\s*,\s*(\d+)\s*\)\s*$)");
+    // constant(name) (plan 0.2:E3.A13): the operand is a number known in pass 1, not an address.
+    static const std::regex kConstant(R"(^\s*constant\s*\(\s*(\w+)\s*\)\s*$)");
+    // isPic() (plan 0.2:E2.A5): position-independent code, by --pic and .option pic/nopic.
+    static const std::regex kPic(R"(^\s*isPic\s*\(\s*\)\s*$)");
+    std::smatch match;
+    if (std::regex_match(when, kPic)) {
+        alternative.test = "isPic";
+        return true;
+    }
+    if (std::regex_match(when, match, kConstant) &&
+        std::ranges::find(pseudo.names, match[1].str()) != pseudo.names.end()) {
+        alternative.test = "constant";
+        alternative.operand =
+            static_cast<size_t>(std::ranges::find(pseudo.names, match[1].str()) - pseudo.names.begin());
+        return true;
+    }
+    std::string const name = std::regex_match(when, match, kTest) ? match[3].str() + match[4].str() : "";
+    if (name.empty() || std::ranges::find(pseudo.names, name) == pseudo.names.end()) {
+        report(problems, {context, R"(: "when" is fits(name, bits), fitsu(name, bits), constant(name) or )"
+                                   R"(isPic(), name one of "operands" or, for fits, an address part of one, )"
+                                   R"(%lo(name))"});
+        return false;
+    }
+    alternative.test = match[1].str();
+    alternative.operand = static_cast<size_t>(std::ranges::find(pseudo.names, name) - pseudo.names.begin());
+    alternative.part = match[2].str();
+    constexpr size_t kBitsGroup = 5; // the regex's fifth group: the number of bits
+    alternative.bits = std::stoi(match[kBitsGroup].str());
+    return true;
+}
+
 std::optional<Pseudo::Alternative> Loader::readAlternative(const Json& value, const Pseudo& pseudo,
                                                            const std::string& context) {
     Pseudo::Alternative alternative;
@@ -1634,32 +1757,8 @@ std::optional<Pseudo::Alternative> Loader::readAlternative(const Json& value, co
     if (!resolveLabelRefs(*lines, alternative, context)) {
         return std::nullopt;
     }
-    if (value.is_object() && value.contains("when")) {
-        std::string const when = value.at("when").is_string() ? value.at("when").get<std::string>() : "";
-        // fits(name, bits), fitsu(name, bits), or of a part: fitsu(%lo(name), 0).
-        static const std::regex kTest(
-            R"(^\s*(fits|fitsu)\s*\(\s*(?:(%?\w+)\s*\(\s*(\w+)\s*\)|(\w+))\s*,\s*(\d+)\s*\)\s*$)");
-        // constant(name) (plan 0.2:E3.A13): the operand is a number known in pass 1, not an address.
-        static const std::regex kConstant(R"(^\s*constant\s*\(\s*(\w+)\s*\)\s*$)");
-        std::smatch match;
-        if (std::regex_match(when, match, kConstant) &&
-            std::ranges::find(pseudo.names, match[1].str()) != pseudo.names.end()) {
-            alternative.test = "constant";
-            alternative.operand =
-                static_cast<size_t>(std::ranges::find(pseudo.names, match[1].str()) - pseudo.names.begin());
-            return alternative;
-        }
-        std::string const name = std::regex_match(when, match, kTest) ? match[3].str() + match[4].str() : "";
-        if (name.empty() || std::ranges::find(pseudo.names, name) == pseudo.names.end()) {
-            report(problems, {context, R"(: "when" is fits(name, bits), fitsu(name, bits) or constant(name), )"
-                                       R"(name one of "operands" or, for fits, an address part of one, %lo(name))"});
-            return std::nullopt;
-        }
-        alternative.test = match[1].str();
-        alternative.operand = static_cast<size_t>(std::ranges::find(pseudo.names, name) - pseudo.names.begin());
-        alternative.part = match[2].str();
-        constexpr size_t kBitsGroup = 5; // the regex's fifth group: the number of bits
-        alternative.bits = std::stoi(match[kBitsGroup].str());
+    if (value.is_object() && value.contains("when") && !readWhen(value.at("when"), pseudo, context, alternative)) {
+        return std::nullopt;
     }
     return alternative;
 }
@@ -2018,7 +2117,7 @@ void Loader::addPartFields(const Pseudo::Step& step, size_t position, Pseudo::Al
 namespace {
 
 // The standard spelling of a mode, numbers as "imm": "[reg + imm]".
-std::string modeKey(const std::string& mode) {
+std::string modeKey(const std::string& mode, const std::set<std::string>& spaces) {
     std::string error;
     std::optional<PatternSyntax> pattern = parsePattern(mode, error);
     if (!pattern || pattern->size() != 1) {
@@ -2028,7 +2127,7 @@ std::string modeKey(const std::string& mode) {
     for (PatternWord& word : pattern->front().words) {
         for (std::string& name : word.names) {
             name = withoutWidth(name);
-            if (isNumberWord(name)) {
+            if (isNumberWord(name) || spaces.contains(name)) {
                 name = "imm";
             }
         }
@@ -2057,7 +2156,7 @@ void Loader::readOperandSemantics(const Json& json) {
                                                           "in the mode's parts (reg1, num1, ...)"});
             continue;
         }
-        modeMeanings[modeKey(mode)] = {value.value("ea", ""), value.value("value", "")};
+        modeMeanings[modeKey(mode, spaces)] = {value.value("ea", ""), value.value("value", "")};
     }
 }
 
@@ -2108,7 +2207,7 @@ std::optional<std::vector<OperandMeaning>> Loader::meaningsOf(const Encoding& en
                 parts[part.part] = field;
             }
         }
-        std::optional<OperandMeaning> meaning = meaningOf(modeKey(modesOfForm[position]), parts, error);
+        std::optional<OperandMeaning> meaning = meaningOf(modeKey(modesOfForm[position], spaces), parts, error);
         if (!meaning) {
             return std::nullopt;
         }
@@ -2565,7 +2664,7 @@ void checkNamedRegisters(const std::string& mnemonic, const std::string& text, c
                                 });
             if (!numbered && !listed) {
                 report(problems, {"instruction '", mnemonic, "' form '", text, "': '", name,
-                                  "' isn't a mode word (reg, imm, local, reloc, pc) or a register in the list"});
+                                  "' isn't a mode word (reg, imm, local, reloc, pc), a register in the list or a register space"});
             }
         }
     }
@@ -2582,6 +2681,16 @@ void InstructionSet::load(const nlohmann::json& json, Problems& problems, const 
         problems.emplace_back("the top level must be an object");
         return;
     }
+    spaces = spacesOf(names);
+    if (names != nullptr && names->registers != nullptr) {
+        for (const Register& entry : *names->registers) {
+            std::string lowered = entry.name;
+            std::ranges::transform(lowered, lowered.begin(), [](unsigned char letter) { return std::tolower(letter); });
+            if (spaces.contains(entry.name) || spaces.contains(lowered)) {
+                report(problems, {"register '", entry.name, "' has the name of a register space; a form couldn't tell them apart"});
+            }
+        }
+    }
     Loader loader(names);
     loader.run(json);
     std::map<std::string, std::map<std::string, Encoding>> byText;
@@ -2596,7 +2705,7 @@ void InstructionSet::load(const nlohmann::json& json, Problems& problems, const 
     for (auto& [mnemonic, forms] : byText) {
         std::map<Form, Encoding>& byForm = encodings[mnemonic];
         for (auto& [text, encoding] : forms) {
-            if (std::optional<Form> const form = parseForm(text)) {
+            if (std::optional<Form> const form = parseForm(text, spaces)) {
                 anyWidths = anyWidths || std::ranges::any_of(*form, [](const Mode& mode) {
                     return !mode.bits.empty() || mode.width != 0 || !mode.named.empty() || !mode.values.empty();
                 });
@@ -2641,7 +2750,7 @@ std::string bindingOf(const Pseudo::StepOperand& operand, const std::string& par
 } // namespace
 
 bool appliesTo(const Pseudo::Alternative& alternative, const Form& form) {
-    if (alternative.test.empty() || alternative.operand >= form.size()) {
+    if (alternative.test.empty() || alternative.test == "isPic" || alternative.operand >= form.size()) {
         return true;
     }
     const Mode& mode = form[alternative.operand];
@@ -2668,7 +2777,7 @@ const Encoding* InstructionSet::find(const std::string& mnemonic, const Form& fo
 }
 
 const Encoding* InstructionSet::find(const std::string& mnemonic, std::string_view form) const {
-    std::optional<Form> const parsed = parseForm(form);
+    std::optional<Form> const parsed = parseForm(form, spaces);
     return parsed ? find(mnemonic, *parsed) : nullptr;
 }
 

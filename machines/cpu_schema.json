@@ -80,7 +80,8 @@
           "description": "GNU as's directives as the target's port reads them (plan 0.2:E2.T2).",
           "properties": {
             "word": { "enum": [16, 32, 64], "description": ".word's width in bits. Default 16." },
-            "align": { "enum": ["bytes", "power"], "description": ".align's argument: bytes (default) or a power of two (RISC-V)." } }
+            "align": { "enum": ["bytes", "power"], "description": ".align's argument: bytes (default) or a power of two (RISC-V)." },
+            "dword": { "enum": [16, 32, 64], "description": ".dword's width in bits (RISC-V's 64). Without it, .dword is an unknown directive, as in x86's assemblers (plan 0.2:E3.A12)." } }
         }
       },
       "additionalProperties": false
@@ -249,6 +250,13 @@
         "globalJumps": { "enum": ["relocate", "resolve"] },
         "padSections": { "type": "boolean", "description": "Each section's size padded to its alignment, as OR1K's GNU as writes it (plan 0.2:E2.T2)." },
         "defaultSections": { "type": "boolean", "description": "An empty .text, .data and .bss written when the source has none, as GNU as writes them (llvm-mc doesn't)." },
+        "flags": { "type": "object",
+          "description": "e_flags by name (plan 0.2:E4.A11): each flag's value, and what sets it: a source directive (OR1K's .nodelay), a model being applied (RISC-V's c), either; with neither, always.",
+          "additionalProperties": { "type": "object", "additionalProperties": false, "required": ["value"],
+            "properties": { "value": { "type": "integer", "minimum": 0 }, "directive": { "type": "string", "pattern": "^\\." },
+              "model": { "type": "string", "minLength": 1 } } } },
+        "gotRelocations": { "type": "array", "items": { "type": "integer", "minimum": 0 },
+          "description": "Relocation types through the GOT (plan 0.2:E2.A5): always the linker's, against the symbol itself, never its section's (R_RISCV_GOT_HI20), as GNU as and llvm-mc write them." },
         "mappingSymbols": { "type": "object", "additionalProperties": false, "required": ["code"],
           "description": "A local symbol where each code section starts, as RISC-V's GNU as writes $x: its name, and an .attribute whose string it appends ($xrv32i2p1).",
           "properties": { "code": { "type": "string" }, "suffixAttribute": { "type": "string" } } },
@@ -260,7 +268,7 @@
             "tags": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1 } } } },
         "relocations": {
           "type": "object",
-          "propertyNames": { "pattern": "^(addr[0-9]*(:signed)?|pcrel[0-9]*(:call|:jump|:@[A-Za-z0-9]+)?|sequence:[a-z]+)$" },
+          "propertyNames": { "pattern": "^(addr[0-9]*(:signed)?|pcrel[0-9]*(:call|:jump|:@[A-Za-z0-9]+)?|(add|sub)[0-9]*|sequence:[a-z]+)$" },
           "additionalProperties": { "type": "integer" }
         }
       }
@@ -291,17 +299,19 @@
         "round": { "type": "boolean" },
         "optional": { "type": "boolean", "description": "A con field whose byte is left out when every other bit of it is 0, unless a register operand requires it (x86's REX)." },
         "relocation": { "type": "integer", "minimum": 0 },
+        "distance": { "type": "boolean", "description": "A pcrel field whose constant operand is the distance itself, not a target address (OR1K's l.jal 8, as its GNU as reads it); a label is still its distance from the PC." },
         "marker": { "type": "boolean", "description": "An addr field with no bits: its operand is only relocated, by the field's own relocation type (RISC-V's %tprel_add)." },
         "parts": {
           "type": "object",
-          "description": "An addr field's address parts that relocate by their own type; pairedWith names the part on the instruction its label marks (RISC-V's %pcrel_lo and %pcrel_hi).",
+          "description": "An addr or pcrel field's address parts that relocate by their own type; pairedWith names the part (or parts) on the instruction its label marks (RISC-V's %pcrel_lo and %pcrel_hi or %got_pcrel_hi).",
           "additionalProperties": {
             "type": "object",
             "required": ["relocation"],
             "additionalProperties": false,
             "properties": {
               "relocation": { "type": "integer", "minimum": 0 },
-              "pairedWith": { "type": "string" }
+              "pairedWith": { "oneOf": [ { "type": "string" },
+                                         { "type": "array", "items": { "type": "string" }, "minItems": 1 } ] }
             }
           }
         }

@@ -2,6 +2,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <elf.h>
@@ -10,6 +11,7 @@
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -18,6 +20,7 @@
 #include "ptasm/writers/ElfWriter.h"
 #include "ptasm/writers/Dwarf.h"
 #include "ptasm/assembler/Diagnostics.h"
+#include "ptasm/assembler/Syntax.h"
 #include <nlohmann/json_fwd.hpp>
 
 #include "harness.h"
@@ -197,6 +200,25 @@ TEST_CASE("elf.relocationFormat must be rela or rel") {
     nlohmann::json cpu = elf32Cpu();
     cpu["elf"]["relocationFormat"] = "relr";
     CHECK(loadProblems(cpu) == std::vector<std::string>{R"(elf: "relocationFormat" must be "rela" or "rel")"});
+    // A label difference's pair keeps both addends in its entries (plan 0.2:E3.A12).
+    cpu["elf"]["relocationFormat"] = "rel";
+    constexpr int kRiscvAdd32 = 35;
+    constexpr int kRiscvSub32 = 39;
+    cpu["elf"]["relocations"]["add32"] = kRiscvAdd32;
+    cpu["elf"]["relocations"]["sub32"] = kRiscvSub32;
+    CHECK(loadProblems(cpu) == std::vector<std::string>{R"(elf: "add32" and "sub32" need "relocationFormat" "rela")"});
+}
+
+TEST_CASE("elf.gotRelocations is a list of relocation types (plan 0.2:E2.A5)") {
+    nlohmann::json cpu = elf32Cpu();
+    constexpr int kRiscvGotHi20 = 20;
+    constexpr int kX86GotPcRelX = 41;
+    cpu["elf"]["gotRelocations"] = nlohmann::json::array({kRiscvGotHi20, kX86GotPcRelX});
+    CHECK(loadProblems(cpu).empty());
+    for (const char* bad : {R"(20)", R"([-1])", R"(["GOT_HI20"])"}) {
+        cpu["elf"]["gotRelocations"] = nlohmann::json::parse(bad);
+        CHECK(loadProblems(cpu) == std::vector<std::string>{R"(elf: "gotRelocations" is a list of ELF relocation types)"});
+    }
 }
 
 TEST_CASE("elf.globalJumps must be relocate or resolve") {
@@ -664,6 +686,76 @@ TEST_CASE("RV32I's %pcrel_hi/%pcrel_lo pairs and numbered labels (plan 0.2:E3.T1
     CHECK(object.str().find(".L1@") == std::string::npos);
 }
 
+TEST_CASE("GOT access (plan 0.2:E2.A5): the linker's, against the symbol itself, as GNU as and llvm-mc write it") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    auto const relocationsOf = [&](const std::string& source, const std::string& machine,
+                                   Syntax syntax = Syntax::intel) {
+        Bom const bom = assembleText(source, base + "/machines/" + machine, diagnosticsText,
+                                     {.syntax = syntax, .format = "elf"});
+        CHECK(diagnosticsText.empty());
+        return sectionRelocations(bom.sections.front());
+    };
+    // RISC-V's %got_pcrel_hi, even to a label in its own section, and the %pcrel_lo paired with it.
+    std::vector<Relocation> relocations =
+        relocationsOf(".text\nhere:\n1: auipc a0, %got_pcrel_hi(here)\nlw a0, %pcrel_lo(1b)(a0)\n", "RV32I.json");
+    REQUIRE(relocations.size() == 2);
+    CHECK(relocations[0].type == 20); // R_RISCV_GOT_HI20
+    CHECK(relocations[0].symbol == "here");
+    CHECK(relocations[0].namesSymbol);
+    CHECK(relocations[1].type == 24);
+    CHECK(relocations[1].namesSymbol);
+    // OR1K's parts, by their own types, and GCC's l.jal 8: a distance, not an address.
+    relocations = relocationsOf(".text\nl.jal 8\nl.movhi r17, gotpchi(_GLOBAL_OFFSET_TABLE_-4)\n"
+                                "l.ori r17, r17, gotpclo(_GLOBAL_OFFSET_TABLE_+0)\nl.lwz r3, got(x)(r17)\n"
+                                "l.movhi r3, gotoffha(x)\nl.sw gotofflo(x)(r3), r4\nl.jal plt(x)\n",
+                                "OR1K.json");
+    std::vector<std::pair<size_t, int>> placed;
+    for (const Relocation& reloc : relocations) {
+        placed.emplace_back(reloc.offset, reloc.type.value_or(-1));
+        CHECK_FALSE(reloc.namesSymbol); // OR1K's GNU as relocates a local one against its section
+    }
+    CHECK(placed == std::vector<std::pair<size_t, int>>{{4, 12}, {8, 13}, {12, 14}, {16, 36}, {20, 40}, {24, 15}});
+    CHECK(relocations[0].addend == -4);
+    // AMD64: a local label through the GOT is named, and call *x@GOTPCREL(%rip) is GOTPCRELX.
+    relocations = relocationsOf(".text\n.Lx: movq .Lx@GOTPCREL(%rip), %rax\ncallq *f@GOTPCREL(%rip)\n", "AMD64.json",
+                                Syntax::att);
+    REQUIRE(relocations.size() == 2);
+    CHECK(relocations[0].type == 42);
+    CHECK(relocations[0].namesSymbol);
+    CHECK(relocations[1].type == 41);
+    CHECK(relocations[1].offset == 9);
+    CHECK(relocations[1].fieldMask.empty());
+}
+
+TEST_CASE("isPic() (plan 0.2:E2.A5): .option pic and --pic make RISC-V's la the GOT's, as GNU as and llvm-mc") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    auto const typesOf = [&](const std::string& source, bool pic) {
+        Bom const bom = assembleText(".text\n" + source, base + "/machines/RV32I.json", diagnosticsText,
+                                     {.format = "elf", .pic = pic});
+        CHECK(diagnosticsText.empty());
+        std::vector<int> types;
+        for (const Relocation& reloc : sectionRelocations(bom.sections.front())) {
+            types.push_back(reloc.type.value_or(-1));
+        }
+        return types;
+    };
+    // R_RISCV_GOT_HI20 (20) + PCREL_LO12_I (24) under PIC; PCREL_HI20 (23) + 24 without; lla never changes.
+    CHECK(typesOf("la a0, x\n", false) == std::vector<int>{23, 24});
+    CHECK(typesOf("la a0, x\n", true) == std::vector<int>{20, 24});
+    CHECK(typesOf(".option pic\nla a0, x\nlla a1, x\n.option nopic\nla a2, x\n", false) ==
+          std::vector<int>{20, 24, 23, 24, 23, 24});
+    CHECK(typesOf(".option nopic\nla a0, x\n", true) == std::vector<int>{23, 24});
+    // A constant known in pass 1 is still li's instructions, as llvm-mc writes it.
+    CHECK(typesOf(".option pic\nla a0, 12\n", false).empty());
+    // call f@plt is call f: R_RISCV_CALL_PLT (19), as both read it.
+    CHECK(typesOf("call f@plt\ntail f@plt\n", false) == std::vector<int>{19, 19});
+    // Another .option is still an error.
+    assembleText(".text\n.option rvc\n", base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText == "test.asm:2: error: .option is read as .option pic, .option nopic or .option norelax only\n");
+}
+
 TEST_CASE("Numbered labels and %pcrel_lo: what isn't one") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -674,7 +766,8 @@ TEST_CASE("Numbered labels and %pcrel_lo: what isn't one") {
     CHECK(errorsOf("j 1b\n") == "test.asm:2: error: '1b': no label 1 before it\n");
     CHECK(errorsOf("j 3f\n") == "test.asm:2: error: '3f': no label 3 after it\n");
     std::string const unpaired =
-        "error: %pcrel_lo(...) must name the label of an instruction in its section that takes %pcrel_hi(...)\n";
+        "error: %pcrel_lo(...) must name the label of an instruction in its section that takes %pcrel_hi(...) or "
+        "%got_pcrel_hi(...)\n";
     CHECK(errorsOf("1: nop\naddi a0, a0, %pcrel_lo(1b)\n") == "test.asm:3: " + unpaired);
     CHECK(errorsOf("addi a0, a0, %pcrel_lo(1f)\n1: nop\n") == "test.asm:2: " + unpaired);
     // Before its %pcrel_hi, as GNU as and llvm-mc take it: against the label, as llvm-mc writes it.
@@ -724,4 +817,131 @@ TEST_CASE("RV32I's TLS markers (plan 0.2:E3.A11): %tprel_add relocates and fills
     CHECK(relocations[1].symbol == "x");
     // That a local thread-local variable keeps its own symbol, STT_TLS, in .symtab is
     // gcc-tls-rv32i's (GCC's static __thread buffer, against GNU as's object).
+}
+
+TEST_CASE("e_flags from the machine file's elf.flags (plan 0.2:E4.A11): OR1K's .nodelay, as GNU as writes it") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    constexpr size_t kFlagsOffset = 0x24; // Elf32_Ehdr's e_flags
+    auto const flagsOf = [&](const std::string& source, const nlohmann::json& cpu) {
+        Bom const bom = assembleText(source, cpu, diagnosticsText, {.format = "elf"});
+        std::ostringstream object;
+        ElfWriter().write(bom, object);
+        return bigEndian32(object.str(), kFlagsOffset);
+    };
+    nlohmann::json or1k = readJson(base + "/machines/OR1K.json");
+    // or1k-elf-as 2.46: EF_OR1K_NODELAY (1) wherever .nodelay is, written once or twice; else 0.
+    CHECK(flagsOf(".text\nl.nop\n", or1k) == 0);
+    CHECK(flagsOf(".text\nl.nop\n.nodelay\n.NODELAY\n", or1k) == 1);
+    CHECK(diagnosticsText.empty());
+    assembleText(".text\n.nodelay 1\n", or1k, diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText == "test.asm:2: error: .nodelay takes nothing: it sets the ELF header's EF_OR1K_NODELAY\n");
+    // A flag with no directive is always set, ORed with the source's.
+    or1k["elf"]["flags"]["EF_TEST"] = {{"value", 4}};
+    CHECK(flagsOf(".text\nl.nop\n.nodelay\n", or1k) == 5);
+    // A malformed entry is the machine file's problem.
+    or1k["elf"]["flags"]["EF_BAD"] = {{"value", -1}};
+    std::vector<std::string> const problems = loadProblems(or1k);
+    CHECK(std::ranges::any_of(problems, [](const std::string& problem) {
+        return problem.find(R"(elf.flags: 'EF_BAD' is {"value": a number >= 0)") != std::string::npos;
+    }));
+}
+
+TEST_CASE("An empty source writes a valid empty object (plan 0.2:E4.A13), as GNU as and llvm-mc do") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    auto const image = [&](const std::string& source, const nlohmann::json& cpu) {
+        Bom const bom = assembleText(source, cpu, diagnosticsText, {.format = "elf"});
+        std::ostringstream object;
+        ElfWriter().write(bom, object);
+        return object.str();
+    };
+    // Each section's name and type, in order (an ELF32 little-endian image).
+    auto const sections = [](const std::string& object) {
+        std::vector<std::pair<std::string, Elf32_Word>> found;
+        const auto header = readAt<Elf32_Ehdr>(object, 0);
+        const auto names = readAt<Elf32_Shdr>(object, header.e_shoff + (header.e_shstrndx * sizeof(Elf32_Shdr)));
+        for (size_t i = 1; i < header.e_shnum; ++i) {
+            const auto section = readAt<Elf32_Shdr>(object, header.e_shoff + (i * sizeof(Elf32_Shdr)));
+            size_t const start = names.sh_offset + section.sh_name;
+            found.emplace_back(object.substr(start, object.find('\0', start) - start), section.sh_type);
+        }
+        return found;
+    };
+    using Sections = std::vector<std::pair<std::string, Elf32_Word>>;
+    // llvm-mc (no elf.defaultSections): an empty .text and the symbol table.
+    for (const char* source : {"", ".text\n"}) {
+        std::string const object = image(source, elf32Cpu());
+        bool const whole = object.size() >= sizeof(Elf32_Ehdr);
+        CHECK(whole);
+        if (!whole) {
+            continue;
+        }
+        CHECK(object.substr(0, 4) == "\x7f" "ELF");
+        Sections const got = sections(object);
+        CHECK(std::ranges::count(got, std::pair<std::string, Elf32_Word>{".text", SHT_PROGBITS}) == 1);
+        CHECK(std::ranges::count(got, std::pair<std::string, Elf32_Word>{".symtab", SHT_SYMTAB}) == 1);
+        CHECK(elf32Section(object, SHT_PROGBITS).sh_size == 0);
+    }
+    // GNU as (RV32I's elf.defaultSections): .text, .data and .bss.
+    for (const char* source : {"", ".text\n"}) {
+        Sections const got = sections(image(source, readJson(base + "/machines/RV32I.json")));
+        for (const auto& wanted : Sections{{".text", SHT_PROGBITS}, {".data", SHT_PROGBITS}, {".bss", SHT_NOBITS},
+                                           {".symtab", SHT_SYMTAB}}) {
+            CHECK(std::ranges::count(got, wanted) == 1);
+        }
+    }
+    CHECK(diagnosticsText.empty());
+    // OR1K's .nodelay alone still sets e_flags, as GNU as writes it.
+    constexpr size_t kFlagsOffset = 0x24;
+    std::string const nodelay = image(".nodelay\n", readJson(base + "/machines/OR1K.json"));
+    bool const whole = nodelay.size() >= sizeof(Elf32_Ehdr);
+    CHECK(whole);
+    CHECK((whole && bigEndian32(nodelay, kFlagsOffset) == 1));
+}
+
+TEST_CASE("RV32I's label differences in data (plan 0.2:E3.A12): ADD/SUB pairs, as GNU as and llvm-mc write them") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    // .L3 the table's own label, f in .text, ext undefined; g - f cancels (llvm-mc's way).
+    const Bom bom = assembleText(".text\nf: nop\ng: nop\n.section .rodata\n.L3:\n"
+                                 ".word f - .L3\n.half f - .L3\n.byte f - .L3\n.dword f - .L3\n.word f - .L3 + 8\n"
+                                 ".word ext - .L3\n.word .L3 - ext\n.word g - f\n.dword f\n.dword 0x123456789\n",
+                                 base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    std::vector<Relocation> const relocations = sectionRelocations(bom.sections.back());
+    // offset, type (R_RISCV_ADD8..64 33-36, SUB8..64 37-40, R_RISCV_64 2), symbol, addend.
+    std::vector<std::tuple<size_t, int, std::string, int64_t>> placed;
+    placed.reserve(relocations.size());
+    for (const Relocation& reloc : relocations) {
+        placed.emplace_back(reloc.offset, reloc.type.value_or(-1), reloc.symbol, reloc.addend);
+    }
+    CHECK(placed == std::vector<std::tuple<size_t, int, std::string, int64_t>>{
+                        {0, 35, "f", 0},    {0, 39, ".L3", 0},  {4, 34, "f", 0},     {4, 38, ".L3", 0},
+                        {6, 33, "f", 0},    {6, 37, ".L3", 0},  {7, 36, "f", 0},     {7, 40, ".L3", 0},
+                        {15, 35, "f", 8},   {15, 39, ".L3", 0}, {19, 35, "ext", 0},  {19, 39, ".L3", 0},
+                        {23, 35, ".L3", 0}, {23, 39, "ext", 0}, {31, 2, "f", 0}});
+    std::vector<std::uint8_t> rodata;
+    for (const Statement& line : bom.sections.back().lines) {
+        rodata.insert(rodata.end(), line.bytes.begin(), line.bytes.end());
+    }
+    REQUIRE(rodata.size() == 47);
+    CHECK(std::vector<std::uint8_t>(rodata.begin() + 27, rodata.begin() + 31) == std::vector<std::uint8_t>{4, 0, 0, 0});
+    CHECK(std::vector<std::uint8_t>(rodata.begin() + 39, rodata.end()) ==
+          std::vector<std::uint8_t>{0x89, 0x67, 0x45, 0x23, 0x01, 0x00, 0x00, 0x00});
+}
+
+TEST_CASE(".dword only where the machine file gives its width (plan 0.2:E3.A12): RISC-V's, not x86's") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    // x86's GNU as ("unknown pseudo-op") and llvm-mc ("unknown directive") reject it.
+    assembleText(".text\n.dword 1\n", base + "/machines/AMD64.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText == "test.asm:2: error: unknown directive '.dword'\n");
+    nlohmann::json rv32i = readJson(base + "/machines/RV32I.json");
+    constexpr int kNoSuchWidth = 48;
+    rv32i["syntaxes"]["gas"]["dword"] = kNoSuchWidth;
+    std::vector<std::string> const problems = loadProblems(rv32i);
+    CHECK(std::ranges::any_of(problems, [](const std::string& problem) {
+        return problem == R"(syntaxes.gas: "dword" is .dword's width in bits: 16, 32 or 64)";
+    }));
 }

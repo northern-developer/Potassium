@@ -42,6 +42,9 @@ public:
 
 	// -v/--verbose: the trace of each line, how it was sized and encoded,
 	// and the internal dumps, on stdout.
+	// --pic: position-independent from the first line, until .option
+	// nopic (plan 0.2:E2.A5). Before assemble().
+	void setPic(bool value) { pic = value; }
 	void setVerbose(bool value) {
 		verbose = value;
 		encoder.setVerbose(value);
@@ -83,6 +86,7 @@ private:
 	std::vector<std::string> includeDirectories;
 	std::shared_ptr<SourceMap> sourceMap;
 	size_t expansionLabels = 0; // labels placed for "becomes" steps (plan 0.2:E3.T1)
+	bool pic = false; // what isPic() tests: --pic, then each .option pic/nopic (plan 0.2:E2.A5)
 	const Cpu* cpu;
 	Bom* bom; // owned by the caller; holds the Machine, filled by getBom
 	Encoder encoder;
@@ -130,10 +134,17 @@ private:
 	void run(const directive::Ident& ident);
 	void run(const directive::Cfi& cfi);
 	void run(const directive::Attribute& attribute);
+	void run(const directive::ElfFlag& flag);
+	void run(const directive::Pic& option);
 	// .size's, evaluated once the layout is known.
 	std::vector<directive::SymbolSize> pendingSizes;
 	void markUndefinedExternal();
 	bool resolveWidths(Statement& line);
+	// A name of a register in a space, where the instruction has a form
+	// taking that space at its position, becomes that register: its index
+	// (plan 0.2:E1.A5: `l.mfspr r3, r0, SR`).
+	void nameSpaceRegisters(Statement& line) const;
+	[[nodiscard]] bool takesSpace(const std::string& mnemonic, size_t position, const std::string& space) const;
 	bool registersAgree(const Statement& line);
 	[[nodiscard]] static bool onlyZeros(const Statement& line);
 	[[nodiscard]] std::vector<std::uint8_t> nopPadding(size_t size) const;

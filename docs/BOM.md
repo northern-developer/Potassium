@@ -53,7 +53,8 @@ Bom
 - **`Operand`**: its `ArgType`, register number, expression `Term`s,
   position, address part (`%hi`), and after resolving, its value and an
   optional `SymbolRef` (one symbol plus an addend) when a linker must
-  finish it.
+  finish it; for a data item's label difference written as a pair, also
+  the subtracted symbol (`subtracted`, plan 0.2:E3.A12).
 - **`Relocation`**: `size` bytes at `offset` (from the start of its
   line's bytes) that need `symbol`'s final value. `kind` is the
   `elf.relocations` key looked up (`"addr32"`, `"pcrel32:call"`), `type`

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -174,6 +175,15 @@ TEST_CASE("Cli ends the run: --help (0), an unknown format (1), no source withou
     CHECK(std::get<Options>(isa.result).isa);
 }
 
+TEST_CASE("Cli: --pic (plan 0.2:E2.A5)") {
+    const Parsed plain = parse(std::array{"prog.asm"});
+    REQUIRE(std::holds_alternative<Options>(plain.result));
+    CHECK_FALSE(std::get<Options>(plain.result).pic);
+    const Parsed pic = parse(std::array{"prog.asm", "--pic"});
+    REQUIRE(std::holds_alternative<Options>(pic.result));
+    CHECK(std::get<Options>(pic.result).pic);
+}
+
 TEST_CASE("Cli: --defsym NAME=value, decimal, 0x or negative; anything else is rejected") {
     const Parsed parsed = parse(std::array{"prog.asm", "--defsym", "A=10", "--defsym", "B.x=0x7FF", "--defsym", "_c=-3"});
     REQUIRE(std::holds_alternative<Options>(parsed.result));
@@ -221,6 +231,15 @@ TEST_CASE("Cli: --origins goes with -I; --dump-machine needs no source") {
     const Parsed dump = parse(std::array{"--dump-machine", "-m", "RV32I"});
     REQUIRE(std::holds_alternative<Options>(dump.result));
     CHECK(std::get<Options>(dump.result).dumpMachine);
+}
+
+TEST_CASE("Cli: --model names the model to apply; without it, the file's defaultModel") {
+    const Parsed named = parse(std::array{"prog.asm", "-m", "RV32I", "--model", "RV32I"});
+    REQUIRE(std::holds_alternative<Options>(named.result));
+    CHECK(std::get<Options>(named.result).model == std::optional<std::string>("RV32I"));
+    const Parsed plain = parse(std::array{"prog.asm", "-m", "RV32I"});
+    REQUIRE(std::holds_alternative<Options>(plain.result));
+    CHECK_FALSE(std::get<Options>(plain.result).model.has_value());
 }
 
 TEST_CASE("Cli: --list-machines needs no source; every folder is listed, the source tree's last") {

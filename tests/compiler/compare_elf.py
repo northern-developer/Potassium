@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compares two ELF relocatable objects as plan 0.2:E2.T1's decision 3
-defines a match: each section's type, flags, entry size, size and bytes;
+defines a match: the header's e_machine and e_flags; each section's type, flags, entry size, size and bytes;
 every relocation section's type, flags and entry size, and every
 relocation, by offset, type, the symbol or section it names, and
 addend; and every named symbol's binding, type, size, section and value.
@@ -36,6 +36,7 @@ class Elf:
         else:
             fields = struct.unpack_from(self.order + "16xHHIIIIIHHHHHH", self.data, 0)
             shoff, shentsize, shnum, shstrndx = fields[5], fields[10], fields[11], fields[12]
+        self.machine, self.flags = fields[1], fields[6]  # e_machine, e_flags
         self.sections = []
         for index in range(shnum):
             at = shoff + index * shentsize
@@ -133,6 +134,9 @@ def main():
             IGNORED.add(".rela" + arguments[index + 1])
     expected, actual = Elf(arguments[0]), Elf(arguments[1])
     problems = []
+    for key in ("machine", "flags"):  # the header's e_machine and e_flags (plan 0.2:E4.A11)
+        if getattr(expected, key) != getattr(actual, key):
+            problems.append(f"header: e_{key} {getattr(expected, key):#x} expected, {getattr(actual, key):#x} got")
     wanted = {s["name"]: s for s in expected.sections if s["name"] not in IGNORED and s["type"] not in (4, 9)}
     got = {s["name"]: s for s in actual.sections if s["name"] not in IGNORED and s["type"] not in (4, 9)}
     for name in sorted(set(wanted) | set(got)):

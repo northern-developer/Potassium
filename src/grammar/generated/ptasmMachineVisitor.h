@@ -35,6 +35,8 @@ public:
 
     virtual std::any visitPatternWord(ptasmMachineParser::PatternWordContext *context) = 0;
 
+    virtual std::any visitWordChoice(ptasmMachineParser::WordChoiceContext *context) = 0;
+
     virtual std::any visitAlternatives(ptasmMachineParser::AlternativesContext *context) = 0;
 
     virtual std::any visitValueName(ptasmMachineParser::ValueNameContext *context) = 0;

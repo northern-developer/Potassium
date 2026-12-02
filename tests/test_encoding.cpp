@@ -260,7 +260,7 @@ TEST_CASE("A form naming a register beats the general ones; an error form is rep
     bad["instructions"]["ADD"]["forms"]["rbx, imm8"] = bad["instructions"]["ADD"]["forms"]["rax, imm8"];
     std::vector<std::string> const problems = loadProblems(bad);
     CHECK(std::ranges::any_of(problems, [](const std::string& problem) {
-        return problem.find("'rbx' isn't a mode word (reg, imm, local, reloc, pc) or a register in the list") !=
+        return problem.find("'rbx' isn't a mode word (reg, imm, local, reloc, pc), a register in the list or a register space") !=
                std::string::npos;
     }));
 }

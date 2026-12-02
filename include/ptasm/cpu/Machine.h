@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -65,6 +66,23 @@ struct Elf {
 	// $xrv32i2p1); empty for none.
 	std::string mappingCode;
 	std::string mappingSuffixAttribute;
+	// e_flags (plan 0.2:E4.A11): each flag by name, its value, and what
+	// sets it: a source directive (OR1K's ".nodelay"), a model being
+	// applied (RISC-V's "c"), either, or, with neither, always. `eFlags`
+	// is the value written: the always-set and model flags when loaded, a
+	// directive's flag added as the source is assembled.
+	struct Flag {
+		uint64_t value{};
+		std::string directive;
+		std::string model;
+	};
+	std::map<std::string, Flag> flags;
+	uint64_t eFlags{};
+	// Relocation types through the GOT (plan 0.2:E2.A5): the linker's
+	// always, even to a label in the same section, and against the
+	// symbol itself, never its section's (R_X86_64_REX_GOTPCRELX,
+	// R_RISCV_GOT_HI20), as GNU as and llvm-mc write them.
+	std::set<int> gotRelocations;
 };
 
 // How writing a part of a register treats the rest of it.
@@ -117,10 +135,12 @@ struct SyntaxTables {
 	std::map<std::string, int> intelWidths;  // "dword" -> 32 (keys lower case)
 	// GNU as's directives whose meaning is the target's (plan 0.2:E2.T2):
 	// .word's width (RISC-V's and OR1K's 32 bits), and whether .align
-	// counts bytes or, as on RISC-V, takes a power of two.
+	// counts bytes or, as on RISC-V, takes a power of two; .dword's width
+	// (RISC-V's 64 bits), 0 where the target's tools have no .dword.
 	static constexpr int kDefaultGasWord = 16;
 	int gasWord = kDefaultGasWord;
 	bool gasAlignPower = false;
+	int gasDword = 0;
 };
 
 struct Machine {

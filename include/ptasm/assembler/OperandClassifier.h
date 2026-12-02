@@ -61,4 +61,5 @@ private:
 	// records it in line.unrelocatableExpressions. `value` is the terms' sum.
 	void classifyRelocation(int64_t value, Operand& arg, Statement& line, size_t block) const;
 	bool fromHere(int64_t value, Operand& arg, size_t block) const;
+	bool pairedDifference(int64_t value, Operand& arg, int slotBytes) const;
 };

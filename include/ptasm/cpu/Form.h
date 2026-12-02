@@ -2,6 +2,7 @@
 #include <compare>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,6 +35,10 @@ struct Mode {
     // A number word that takes one constant only (plan 0.2:E1.T2):
     // `imm=1`. Empty when none does.
     std::vector<std::optional<int64_t>> values;
+    // A number word written as the name of a register in a space (plan
+    // 0.2:E1.A5): "spr" in `imm|spr`, its number the register's index;
+    // "" for any other. Empty when none is.
+    std::vector<std::string> spaces;
     friend auto operator<=>(const Mode&, const Mode&) = default;
 };
 
@@ -48,6 +53,11 @@ inline std::string namedOf(const Mode& mode, size_t word) {
     return word < mode.named.size() ? mode.named[word] : std::string();
 }
 
+// The space a number word's register is in, "" for none.
+inline std::string spaceOf(const Mode& mode, size_t word) {
+    return word < mode.spaces.size() ? mode.spaces[word] : std::string();
+}
+
 // One mode per operand, in Intel order: what an instruction's encoding
 // is looked up by. Empty for no operands.
 using Form = std::vector<Mode>;
@@ -55,7 +65,8 @@ using Form = std::vector<Mode>;
 // A form as a cpu.json writes it, one alternative ("reg, [pc + local]",
 // "reg, [reg + %lo(local)]");
 // nothing if it isn't one.
-std::optional<Form> parseForm(std::string_view text);
+// `spaces`: the register spaces' names (plan 0.2:E1.A5), each a word.
+std::optional<Form> parseForm(std::string_view text, const std::set<std::string>& spaces = {});
 // The text a cpu.json would write, for messages: "reg, [pc + local]".
 std::string formText(const Form& form);
 std::string modeText(const Mode& mode);

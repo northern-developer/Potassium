@@ -387,11 +387,13 @@ std::optional<AsmParser::RegisterRef> AsmParser::registerNamed(const std::string
     if (registers != nullptr) {
         for (size_t index = 0; index < registers->size(); ++index) {
             const Register& entry = (*registers)[index];
-            if (toUpper(entry.name) == name) {
+            // A register in a space is a name like any other here: the
+            // assembler reads it as the register where a form takes its
+            // space (plan 0.2:E1.A5).
+            if (entry.space.empty() && toUpper(entry.name) == name) {
                 return RegisterRef{.number = entry.number,
                                    .entry = static_cast<uint16_t>(index),
-                                   .pc = entry.role == "pc",
-                                   .inSpace = !entry.space.empty()};
+                                   .pc = entry.role == "pc"};
             }
         }
     }
@@ -406,9 +408,7 @@ Operand AsmParser::registerOperand(const std::string& text, const RegisterRef& r
     data.type = ArgType::reg;
     data.label = text;
     data.regEntry = ref.entry;
-    if (ref.inSpace) {
-        diagnostics->error(line, "'" + text + "' is outside the general registers; it can't be an operand yet");
-    } else if (!ref.number) {
+    if (!ref.number) {
         diagnostics->error(line, "'" + text + "' is the program counter; here it isn't a general register");
     } else {
         data.value = *ref.number;
@@ -624,6 +624,16 @@ std::any AsmParser::visitAddressPart(ptasmParser::AddressPartContext* ctx) {
     bool const percent = !ctx->children.empty() && ctx->children.front()->getText() == "%";
     data.part = (percent ? "%" : "") + part;
     return data;
+}
+
+void AsmParser::addDataSlots(int slotBytes, bool addressSlot, const std::vector<Operand>& items, size_t line) {
+    size_t const size = items.size() * static_cast<size_t>(slotBytes);
+    Statement const data{.kind = Data{.slotBytes = slotBytes, .addressSlot = addressSlot, .operands = items},
+                         .address = 0,
+                         .size = size,
+                         .bytes = std::vector<std::uint8_t>(size, 0),
+                         .lineNumber = line};
+    statements.emplace_back(data);
 }
 
 std::any AsmParser::visitExpression(ptasmParser::ExpressionContext* ctx)  {
@@ -1179,15 +1189,7 @@ std::any AsmParser::visitDataDirective(ptasmParser::DataDirectiveContext* ctx)  
         if (slotBytes == 1 && addConstantBytes(items, statementLine(ctx))) {
             return nullptr;
         }
-        size_t const size = items.size() * static_cast<size_t>(slotBytes);
-        Statement const line{.kind = Data{.slotBytes = slotBytes,
-                                          .addressSlot = ctx->DATA_ADDR() != nullptr,
-                                          .operands = items},
-                           .address = 0,
-                           .size = size,
-                           .bytes = std::vector<std::uint8_t>(size, 0),
-                           .lineNumber = statementLine(ctx)};
-        statements.emplace_back(line);
+        addDataSlots(slotBytes, ctx->DATA_ADDR() != nullptr, items, statementLine(ctx));
     }
 return visitChildren(ctx);
 }

@@ -1,8 +1,8 @@
 # RV32I target notes
 
 `machines/RV32I.json` is RISC-V's 32-bit base integer instruction set,
-RV32I, and nothing else: no M, A, F, D, C or Zicsr extension, and not
-Zifencei's `FENCE.I`. It was built for 0.1:E7.T1. It is linked with
+RV32I, with Zicsr as a model (`zicsr`, applied by default; plan
+0.2:E1.A5): no M, A, F, D or C extension, and not Zifencei's `FENCE.I`. It was built for 0.1:E7.T1. It is linked with
 `tests/link/main.c`, run under QEMU, and checked against GCC's own
 object for `tests/link/program.c`.
 
@@ -58,6 +58,8 @@ covers the whole instruction:
 | `b_off` (branches) | `R_RISCV_BRANCH` (16) |
 | `j_off` (`JAL`, `J`) | `R_RISCV_JAL` (17) |
 | a `.LONG` slot | `R_RISCV_32` (1), from `"addr32"` |
+| a `.dword`/`.QUAD` slot (`syntaxes.gas.dword`: 64) | `R_RISCV_64` (2), from `"addr64"` |
+| a slot's `A - B`, A and B in different sections | `R_RISCV_ADD8`..`ADD64` (33-36) against A, then `R_RISCV_SUB8`..`SUB64` (37-40) against B, at the slot: `"add8"`..`"sub64"` (plan 0.2:E3.A12), as GNU as and llvm-mc write them |
 
 ptasm never asks for linker relaxation (`R_RISCV_RELAX`).
 
@@ -92,7 +94,9 @@ sign-extended. `%lo(...)` takes `imm`, `local` or `reloc`.
 %pcrel_hi(msg)`, `addi a0, a0, %pcrel_lo(1b)`. To a label in the same
 section, not global, the pair is resolved, as llvm-mc resolves it;
 otherwise both are relocated, the `%pcrel_lo` against the label itself
-(`.Ltmp<n>`), as GNU ld requires.
+(`.Ltmp<n>`), as GNU ld requires. `%got_pcrel_hi(x)` is the distance to
+`x`'s GOT entry, always the linker's, and pairs with `%pcrel_lo` the
+same way: `1: auipc a0, %got_pcrel_hi(x)`, `lw a0, %pcrel_lo(1b)(a0)`.
 `FENCE pred, succ` takes the two 4-bit sets as numbers (i = 8, o = 4,
 r = 2, w = 1): GAS's `fence rw, io` is `FENCE 3, 12`. A bare `FENCE` is
 `fence iorw, iorw`.
@@ -109,13 +113,39 @@ to (`becomes`, SPEC §6.11):
 | `JR rs` | `JALR R0, rs, 0` |
 | `RET` | `JALR R0, R1, 0` |
 | `JALR rs` | `JALR R1, [rs + 0]` (a form of `JALR` written as another) |
-| `CALL label` | `AUIPC R1, 0; JALR R1, [R1 + 0]` under one `R_RISCV_CALL_PLT` (19, `"sequence:call"`) |
+| `CALL label`, `CALL label@plt` | `AUIPC R1, 0; JALR R1, [R1 + 0]` under one `R_RISCV_CALL_PLT` (19, `"sequence:call"`); `@plt` changes nothing, as GNU as and llvm-mc read it |
 | `TAIL label` | `AUIPC R6, 0; JALR R0, [R6 + 0]`, the same |
 | `ADD rd, rs, tp, %tprel_add(sym)` | `ADD rd, rs, tp`, the marker relocated against `sym` (local-exec TLS, plan 0.2:E3.A11); `maxOperands` is 4 for it |
-| `LLA rd, label`, `LA` | `1: AUIPC rd, %pcrel_hi(label); ADDI rd, rd, %pcrel_lo(1b)`; `la` as GNU as writes it without PIC (`.option nopic`). Of a constant known in pass 1, `LI`'s instructions (`when: constant(sym)`), as GNU as and llvm-mc write it |
+| `LLA rd, label`, `LA` | `1: AUIPC rd, %pcrel_hi(label); ADDI rd, rd, %pcrel_lo(1b)`. Of a constant known in pass 1, `LI`'s instructions (`when: constant(sym)`), as GNU as and llvm-mc write it |
+| `LA rd, label` after `.option pic` (or with `--pic`) | `1: AUIPC rd, %got_pcrel_hi(label); LW rd, [rd + %pcrel_lo(1b)]`: through the GOT (`when: isPic()`, plan 0.2:E2.A5), as GNU as and llvm-mc write it; `.option nopic` goes back |
 | `LW rd, label`, `LB LH LBU LHU` | `1: AUIPC rd, %pcrel_hi(label); LW rd, [rd + %pcrel_lo(1b)]` |
 | `SW rs, label, rt`, `SB SH` | `1: AUIPC rt, %pcrel_hi(label); SW rs, [rt + %pcrel_lo(1b)]` |
 | `BGT rs, rt, label`, `BLE`, `BGTU`, `BLEU` | `BLT rt, rs, label`, `BGE`, `BLTU`, `BGEU`: the operands swapped, as GNU as |
+
+**Zicsr** (the `zicsr` model, plan 0.2:E1.A5) is RISC-V's CSR access.
+llvm-mc's riscv32 takes it with no flag; GNU as needs `-march=..._zicsr`
+(or `-misa-spec=2.2`). A file can apply the globals alone for a pure
+RV32I (`"defaultModel": "RV32I"`, SPEC §6.1).
+
+| ptasm | is |
+|---|---|
+| `CSRRW rd, csr, rs`, `CSRRS`, `CSRRC` | the I-format with funct3 1, 2, 3 and the CSR's number in bits 31-20; with a number for `rs`, `CSRRWI`'s encoding, as both references read it |
+| `CSRRWI rd, csr, uimm`, `CSRRSI`, `CSRRCI` | funct3 5, 6, 7, the 5-bit `uimm` in `rs1`'s place |
+| `CSRR rd, csr` | `CSRRS rd, csr, R0` |
+| `CSRW csr, rs`, `CSRS`, `CSRC` | `CSRRW R0, csr, rs`, ...; with a number, `CSRRWI R0, csr, uimm` (`csrw mstatus, 8` is `csrwi`) |
+| `CSRWI csr, uimm`, `CSRSI`, `CSRCI` | `CSRRWI R0, csr, uimm`, ... |
+| `RDCYCLE rd`, `RDTIME`, `RDINSTRET` and their `H` halves | `CSRRS rd, 0xc00, R0` (`0xc01`, `0xc02`; `0xc80`-`0xc82`) |
+
+A CSR is written by number or by name (`"reg, imm|csr, reg"`, SPEC
+§6.5): the model's register list has the 442 names that GNU as and
+llvm-mc both take, each at the same number in both (2026-11-30). They
+differ on 13: GNU as alone takes the N extension's user CSRs, since
+removed from the spec (`ustatus`, `uie`, `utvec`, `uscratch`, `uepc`,
+`ucause`, `utval`, `uip`, `sedeleg`, `sideleg`), and llvm-mc alone its
+deprecated aliases (`mbadaddr`, `sbadaddr`, `sptbr`); ptasm takes
+neither. A CSR's name is the CSR only in a CSR operand and may be a
+label (`time:`), as in both. The semantics are helpers (`csrrw` ...),
+declared with side effects.
 
 **Semantics** (SPEC §6.9): every instruction has them, mostly as mode
 set templates filled by `semArgs`; `LUI` has one per form. `ECALL` and
@@ -136,17 +166,22 @@ examples write `JAL R1, label` instead, which reaches +/-1 MiB.
   (`R_RISCV_BRANCH`) and `FENCE`'s numeric form, plus two errors that
   need `-w`: an M-extension mnemonic, and `%lo` where `LUI` takes `%hi`.
 - `tests/fixtures/RV32I-all.asm`: every instruction form, at its field
-  limits.
+  limits, and Zicsr's (against GNU as with `-march=rv32i_zicsr`).
 
 ## 5. Known gaps
 
-- `la` is never the GOT's (`.option pic`, `%got_pcrel_hi`).
+- A local `.comm` (GCC's zero-initialised `static`) is allocated in
+  `.bss` at its line, as llvm-mc does; GNU as puts it after the rest of
+  `.bss`, so an object with one differs from GNU as's in the symbols'
+  `.bss` offsets (it links and runs the same; SPEC §11, the wish list).
+- Position-independent thread-local code (`la.tls.gd`, `-fPIC`'s
+  general-dynamic TLS) isn't there: local-exec only.
+- `la` of a constant under `.option pic` differs between the references
+  (SPEC §6.11): one known in pass 1 is `li`'s instructions, as llvm-mc
+  writes it (GNU as goes through the GOT); one defined later goes
+  through the GOT, as GNU as writes it.
 - GNU as rejects `la`, `lw rd, label` and `sw rs, label, rt` with `x0`
   for the address register; llvm-mc and ptasm accept them.
-- A label difference in data (`.word .L4-.L3`, GCC's `-mcmodel=medany`
-  jump tables) is one `R_RISCV_32_PCREL` where GNU as and llvm-mc
-  write an `R_RISCV_ADD32`/`SUB32` pair; it links the same (plan
-  0.2:E3.A12).
 - A known deviation from GNU as (SPEC §8.4): its RISC-V port relocates
   against local labels themselves, ptasm against the section symbol.
   Otherwise GCC's output for the survey matches GNU as's object
@@ -159,6 +194,13 @@ examples write `JAL R1, label` instead, which reaches +/-1 MiB.
 - `FENCE` takes numbers, not GAS's letters.
 
 ## 6. How it's tested
+
+- `ctest`'s `gcc-pic-rv32i-*`: GCC's `-fPIC` output for the survey and
+  `tests/compiler/pic.c` (`.option pic`'s `la`, `call f@plt`) against GNU
+  as's objects, and linked, the executables; `link-pic-rv32i`: GCC's
+  `-fPIC` code for `tests/link/program.c`, assembled by ptasm, linked
+  statically and run under QEMU, as GCC's own object is. `link-pic-or1k`
+  is the same for OR1K.
 
 - `ctest`'s `gcc-survey-rv32i-*` and `gcc-unwind-rv32i`
   (`tests/cmake/gcc_reference.cmake`): GCC's output for the survey's C
@@ -173,7 +215,10 @@ examples write `JAL R1, label` instead, which reaches +/-1 MiB.
 - `ctest`'s `gcc-medany-rv32i-*` (plan 0.2:E3.T1): the same files for
   `-mcmodel=medany`, whose `lla`, `lw rd, sym` and jump tables are
   `%pcrel_hi`/`%pcrel_lo` pairs and label differences. Both objects are
-  linked by GNU ld, and the executables must match.
+  linked by GNU ld, and the executables must match; the objects must
+  match too (`--local-as-section`), but for `calls`', whose `-O0` `lla`
+  of a function in its own section GNU as relocates and ptasm, as
+  llvm-mc, resolves.
 - `ctest`'s `debug-lldb-backtrace-qemu` (`tests/debug/calls.asm`): LLDB,
   stopped in a leaf function under QEMU, backtraces through its caller
   to `_start` by ptasm's `.eh_frame`. LLDB unwinds only an object with

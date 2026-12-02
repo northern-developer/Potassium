@@ -114,6 +114,15 @@ when it moves into an Epic.
   one and the next (SPARC's `ldd`/`std`, `%o0` meaning `%o0:%o1`); the
   register list marks which registers may start a pair, and a pattern
   that takes a pair rejects an odd one.
+- **A local `.comm` at the end of `.bss`, as GNU as places it** (found
+  in 0.2:E2.A5, 2026-11-24; wish-listed by the user, 2026-12-01). GCC
+  writes a zero-initialised `static` as `.local x` + `.comm x,4,4`.
+  llvm-mc (and ptasm) allocate it in `.bss` at that line; GNU as (x86,
+  RISC-V and OR1K alike) after everything else in `.bss`, so OR1K's and
+  RV32I's GCC output with such a static differs from GNU as's object in
+  the symbols' offsets in `.bss` (it links and runs the same). A
+  possible fix: an `elf` key, like `padSections` and `defaultSections`,
+  set in RV32I.json and OR1K.json.
 
 ## Dropped
 

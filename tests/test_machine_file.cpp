@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -24,6 +25,7 @@
 #include "ptasm/cpu/Cpu.h"
 #include "ptasm/cpu/Machine.h"
 #include "ptasm/cpu/MachineGrammar.h"
+#include "ptasm/cpu/TidyMachine.h"
 
 #include "harness.h"
 
@@ -311,6 +313,33 @@ TEST_CASE("Models: the default model is applied after its bases; the cpuName mea
     CHECK(cpuOf(loaded).cpu.isa().formsOf("MUL").empty());
 }
 
+TEST_CASE("elf.flags: a flag naming a model is set when that model is applied, as a base or itself") {
+    Folder const folder;
+    constexpr uint64_t kAlways = 0x10;
+    nlohmann::json base = elf32Cpu();
+    base["elf"]["flags"] = {{"EF_C", {{"value", 1}, {"model", "c"}}},
+                            {"EF_M", {{"value", 4}, {"model", "m"}}},
+                            {"EF_ALWAYS", {{"value", kAlways}}}};
+    std::ignore = folder.write("base.json", base);
+    nlohmann::json const models = {{"c", nlohmann::json::object()},
+                                   {"m", nlohmann::json::object()},
+                                   {"chip", {{"base", {"c"}}}}};
+    std::string const top = folder.write("top.json", withModels(models, "chip"));
+    auto const flagsOf = [](const Loaded& loaded) {
+        return loaded.cpu && loaded.cpu->machine.elf ? loaded.cpu->machine.elf->eFlags : ~uint64_t{0};
+    };
+    Loaded loaded = load(top);
+    CHECK(loaded.text.empty());
+    CHECK(flagsOf(loaded) == (kAlways | 1));
+    CHECK(flagsOf(loadModel(top, "m")) == (kAlways | 4));
+    CHECK(flagsOf(loadModel(top, "ELF32")) == kAlways);
+
+    base["elf"]["flags"]["EF_X"] = {{"value", 2}, {"model", "nosuch"}};
+    std::ignore = folder.write("base.json", base);
+    loaded = load(top);
+    CHECK(has(loaded.text, "elf.flags: 'EF_X' names model 'nosuch', which isn't one of the file's models"));
+}
+
 TEST_CASE("Models: a defaultModel is required, and must name a model or the cpuName") {
     Folder const folder;
     std::ignore = folder.write("base.json", elf32Cpu());
@@ -320,6 +349,8 @@ TEST_CASE("Models: a defaultModel is required, and must name a model or the cpuN
     CHECK(has(load(folder.write("none.json", none)).text, "a file with models needs a \"defaultModel\""));
     CHECK(has(load(folder.write("bad.json", withModels(models, "zz"))).text,
               "model 'zz' is neither one of the file's models nor its cpuName"));
+    CHECK(has(loadModel(folder.write("good.json", withModels(models, "m")), "zz").text,
+              "--model zz: not one of the file's models (m) nor its cpuName 'ELF32'"));
 }
 
 TEST_CASE("Models: bases must exist and not loop; a model holds only the instruction set") {
@@ -379,6 +410,10 @@ TEST_CASE("Grammar: an operand pattern's standard spelling") {
     CHECK(tidy("reg, % hi ( local )") == "reg, %hi(local)");
     CHECK(tidy("reg, [reg + lo(imm|local|reloc)]") == "reg, [reg + lo(imm|local|reloc)]");
     CHECK(tidy("rd : reg, imm : any") == "rd:reg, imm:any");
+    // Names and parts among one word's choices (plan 0.2:E2.A5), in their order.
+    CHECK(tidy("t:imm | local|@plt( local|reloc )") == "t:imm|local|@plt(local|reloc)");
+    CHECK(tidy("t:%hi(imm)|reloc|@plt(reloc)") == "t:%hi(imm)|reloc|@plt(reloc)");
+    CHECK_FALSE(ptasm::canonicalPattern("t:%hi(@plt(reloc))", error).has_value()); // a part in a part
     CHECK_FALSE(ptasm::canonicalPattern("reg, [reg + imm", error).has_value());
     CHECK(error.starts_with("at column "));
     CHECK_FALSE(ptasm::canonicalPattern("reg, - imm", error).has_value());
@@ -448,6 +483,72 @@ TEST_CASE("An untidily spelled pattern is a warning, read in the standard spelli
     CHECK(before == after);
 }
 
+TEST_CASE("--tidy-machine: the untidy file's warnings are gone, and it loads as before") {
+    Folder const folder;
+    nlohmann::json cpu = elf32Cpu();
+    nlohmann::json const forms = cpu["instructions"]["MOV"]["forms"];
+    cpu["instructions"]["MOV"]["forms"] = nlohmann::json::object();
+    for (const auto& [key, value] : forms.items()) {
+        std::string messy = key;
+        std::erase(messy, ' ');
+        cpu["instructions"]["MOV"]["forms"][messy] = value;
+    }
+    std::string error;
+    std::string const tidy = tidyMachine(cpu.dump(), error).value_or("");
+    REQUIRE_FALSE(tidy.empty());
+    Loaded const loaded = load(folder.write("tidied.json", nlohmann::json::parse(tidy)));
+    CHECK_FALSE(has(loaded.text, "untidily"));
+    REQUIRE(loaded.cpu.has_value());
+    CHECK(cpuOf(loaded).cpu.isa().formsOf("MOV") ==
+          cpuOf(load(folder.write("tidy.json", elf32Cpu()))).cpu.isa().formsOf("MOV"));
+}
+
+TEST_CASE("--tidy-machine: every pattern's spelling, at each level; keys in order; one line when it fits") {
+    std::string const messy = R"({"cpuName": "X", "modes": {"[reg+imm]": {}},
+        "operandSets": {"src": ["reg", "[reg+imm]"]},
+        "modeSets": {"alu": {"patterns": {"reg,src": {}}}},
+        "instructions": {"ADD": {"forms": {"reg,reg": {"size": 4}}, "only": ["reg,imm"]},
+                         "MV": {"operands": "rd : reg , rs:reg", "becomes": "ADD rd, rs"}},
+        "replace": {"instructions": {"SUB": {"remove": ["reg,reg"]}}},
+        "models": {"m": {"instructions": {"MUL": {"forms": {"reg,reg": {}}}}}},
+        "notAPattern": "a,b",
+        "long": [")" + std::string(100, 'x') + R"("]})";
+    std::string error;
+    std::string const tidy = tidyMachine(messy, error).value_or("");
+    CHECK(tidy == R"({
+  "cpuName": "X",
+  "modes": { "[reg + imm]": {} },
+  "operandSets": { "src": ["reg", "[reg + imm]"] },
+  "modeSets": { "alu": { "patterns": { "reg, src": {} } } },
+  "instructions": {
+    "ADD": { "forms": { "reg, reg": { "size": 4 } }, "only": ["reg, imm"] },
+    "MV": { "operands": "rd:reg, rs:reg", "becomes": "ADD rd, rs" }
+  },
+  "replace": { "instructions": { "SUB": { "remove": ["reg, reg"] } } },
+  "models": { "m": { "instructions": { "MUL": { "forms": { "reg, reg": {} } } } } },
+  "notAPattern": "a,b",
+  "long": [
+    ")" + std::string(100, 'x') + R"("
+  ]
+}
+)");
+    CHECK_FALSE(tidyMachine("{ not json", error).has_value());
+    CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("--tidy-machine: every shipped machine file is tidy already, so only its layout changes") {
+    for (const auto& entry : std::filesystem::directory_iterator(std::string(PTASM_SOURCE_DIR) + "/machines")) {
+        CAPTURE(entry.path().string());
+        std::ifstream file(entry.path());
+        std::string const text{std::istreambuf_iterator<char>(file), {}};
+        std::string error;
+        std::string const tidy = tidyMachine(text, error).value_or("");
+        REQUIRE_FALSE(tidy.empty());
+        CHECK(nlohmann::json::parse(tidy) == nlohmann::json::parse(text));
+        CHECK(tidyMachine(tidy, error) == tidy);
+    }
+}
+
 TEST_CASE("A pattern that doesn't parse is an error naming it") {
     Folder const folder;
     nlohmann::json cpu = elf32Cpu();
@@ -496,7 +597,7 @@ TEST_CASE("Registers: the short and long forms, aliases and parts load; -I shows
     printCpu(loaded.cpu, loaded.machine);
     std::cout.rdbuf(saved);
     CHECK(has(out.str(), "Registers: PC(IP), R0(ACC, AH, AL, AX), R1(), R2(), R3(BX), R4(), "));
-    CHECK(has(out.str(), ", status 1(SR)"));
+    CHECK(has(out.str(), "\nSpace status: 0x1(SR)\n"));
 }
 
 TEST_CASE("Registers: every entry's problems are reported") {

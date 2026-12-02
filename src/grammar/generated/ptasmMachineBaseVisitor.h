@@ -47,6 +47,10 @@ public:
     return visitChildren(ctx);
   }
 
+  virtual std::any visitWordChoice(ptasmMachineParser::WordChoiceContext *ctx) override {
+    return visitChildren(ctx);
+  }
+
   virtual std::any visitAlternatives(ptasmMachineParser::AlternativesContext *ctx) override {
     return visitChildren(ctx);
   }

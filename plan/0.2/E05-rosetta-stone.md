@@ -22,12 +22,19 @@ Both targets of E7 of 0.1, expressed as cpu.json, TableGen and TCG.
 
 ### A2: `--model NAME`
 
-**Status:** Unassigned -- polish, after 0.2.4
+**Status:** Completed (0.2.4), 2026-12-01 -- polish
 
 Proposed with E5.T2: by default ptasm accepts
 every instruction of a merged machine file; `--model NAME` makes an
 instruction outside that model's features an error, as GCC's and
 LLVM's `-mcpu` do.
+
+**Done:** `--model NAME` applies that model in place of the file's
+`defaultModel` (the `cpuName` for the globals alone), through every
+load: assembling, `-I` and `--dump-machine`. An instruction from a
+model not applied is then unknown: `ptasm -m RV32I --model RV32I`
+rejects `csrr`. A name that is neither a model nor the `cpuName` is an
+error listing the file's models. SPEC §1 and §6.1, the man page.
 
 ## Constraints
 
@@ -93,12 +100,26 @@ chip does.
 
 ### A8: Pretty-printing a machine file
 
-**Status:** Unassigned -- polish, after 0.2.4
+**Status:** Completed (0.2.4), 2026-12-01 -- polish
 
 `ptasm --tidy-machine FILE`: the file as written, with every pattern and
 string in its standard spelling and the JSON laid out one way, to
 stdout, never over the file. The loader's untidy-spelling warnings
 (E5.T3) then have a fix to point at.
+
+**Layout:** the shipped files' style -- 2-space
+indent, keys in the order written, a value on one line when it fits 100
+columns.
+
+**Done:** `src/cpu/TidyMachine.cpp`. The patterns rewritten are those
+the loader tidies: `modes`' keys, `operandSets`' members, each
+`modeSets` entry's `patterns` keys, an instruction's `forms` keys,
+`only`, `remove` and a pseudo-instruction's `operands`; at the top
+level, in `replace`, and in each model and its `replace`. A pattern
+that doesn't parse is left for the loader to report; a key that would
+repeat another once tidied is kept as written. The root is always one
+member per line. Every shipped file comes back as the same JSON and
+tidies to itself (test_machine_file); the warning names the flag.
 
 ### A9: Pseudo-instructions in `-I`, checked against GNU as
 

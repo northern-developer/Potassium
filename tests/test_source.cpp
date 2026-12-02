@@ -487,6 +487,72 @@ TEST_CASE("GNU as's RISC-V syntax, as GCC writes it (plan 0.2:E2.T2): GNU as's b
     CHECK(or1k.sections.front().lines.front().bytes == std::vector<std::uint8_t>{0xd4, 0x01, 0x48, 0x0c});
 }
 
+namespace {
+
+// One section's bytes.
+std::vector<std::uint8_t> sectionBytes(const Bom& bom, const std::string& name) {
+    std::vector<std::uint8_t> bytes;
+    for (const Section& section : bom.sections) {
+        for (const Statement& line : section.lines) {
+            if (section.sectionName == name) {
+                bytes.insert(bytes.end(), line.bytes.begin(), line.bytes.end());
+            }
+        }
+    }
+    return bytes;
+}
+
+} // namespace
+
+TEST_CASE("A register in a space, by name, where a form takes its space (plan 0.2:E1.A5)") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    // OR1K's SPRs: SR is 17, ESR 64, in any case; a label or .set of the
+    // same name is a symbol everywhere else.
+    Bom const or1k = assembleText(".text\nl.mfspr r3, r0, SR\nl.mfspr r3, r0, 17\nl.mtspr r0, r4, esr\n"
+                                  "SR:\n.set ESR, 5\nl.addi r3, r0, ESR\n",
+                                  base + "/machines/OR1K.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    // or1k-elf-as: l.mfspr r3,r0,17; l.mfspr r3,r0,17; l.mtspr r0,r4,64; l.addi r3,r0,5.
+    CHECK(sectionBytes(or1k, ".text") == std::vector<std::uint8_t>{0xb4, 0x60, 0x00, 0x11, 0xb4, 0x60, 0x00, 0x11,
+                                                                    0xc0, 0x00, 0x20, 0x40, 0x9c, 0x60, 0x00, 0x05});
+
+    // RISC-V's CSRs (the zicsr model): a CSR's name may be a label, and
+    // is the CSR only in a CSR operand, as in GNU as and llvm-mc.
+    Bom const rv32i = assembleText(".text\n.globl time\ntime:\ncsrr a0, time\ncsrw mstatus, a1\ncsrw mstatus, 8\n"
+                                   ".set mie, 4\naddi a0, a0, mie\ncsrr a0, mie\nrdcycleh a0\n",
+                                   base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    // riscv64-unknown-elf-as -march=rv32i_zicsr: rdtime a0; csrw mstatus,a1; csrwi mstatus,8;
+    // addi a0,a0,4; csrr a0,mie; rdcycleh a0.
+    CHECK(sectionBytes(rv32i, ".text") ==
+          std::vector<std::uint8_t>{0x73, 0x25, 0x10, 0xc0, 0x73, 0x90, 0x05, 0x30, 0x73, 0x50, 0x04, 0x30,
+                                    0x13, 0x05, 0x45, 0x00, 0x73, 0x25, 0x40, 0x30, 0x73, 0x25, 0x00, 0xc8});
+
+    // Where no form takes its space, it is a name like any other: here a
+    // symbol left for the linker.
+    Bom const symbol = assembleText(".text\nl.movhi r3, hi(SR)\n", base + "/machines/OR1K.json", diagnosticsText,
+                                    {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    CHECK(symbol.symbols.isExtern("SR"));
+}
+
+TEST_CASE("Lines before any section directive are .text's: .text resumes the file's first section") {
+    std::string diagnosticsText;
+    // As GNU as and llvm-mc read it: one .text of 2 bytes, then .data.
+    Bom const bom = assembleText("a: retq\n.data\n.long 1\n.text\nretq\n",
+                                 std::string(PTASM_SOURCE_DIR) + "/machines/AMD64.json", diagnosticsText,
+                                 {.syntax = Syntax::att, .format = "elf"});
+    CHECK(diagnosticsText.empty());
+    std::vector<std::string> names;
+    names.reserve(bom.sections.size());
+    for (const Section& section : bom.sections) {
+        names.push_back(section.sectionName);
+    }
+    CHECK(names == std::vector<std::string>{".text", ".data"});
+    CHECK(sectionBytes(bom, ".text") == std::vector<std::uint8_t>{0xc3, 0xc3});
+}
+
 TEST_CASE(".SPACE size, fill (plan 0.2:E2.A9): the fill's low byte, as GNU as and llvm-mc write it") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;

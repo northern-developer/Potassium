@@ -13,11 +13,18 @@ enum class MachineLanguage : std::uint8_t { operandPattern, semantics, condition
 
 // One word of an operand pattern: its alternatives ("imm|local|reloc",
 // or one name), the address part wrapping it ("%hi" in "%hi(local)"),
-// and whether it follows a "*" (a scale).
+// and whether it follows a "*" (a scale). Where a word's choices mix
+// names and parts (plan 0.2:E2.A5: "imm|local|reloc|@plt(local|reloc)"),
+// the first group is these and each further one is in `more`, in order.
+struct PatternChoice {
+	std::vector<std::string> names;
+	std::string part;
+};
 struct PatternWord {
 	std::vector<std::string> names;
 	std::string part;
 	bool scale = false;
+	std::vector<PatternChoice> more;
 };
 
 // One operand of a pattern: its name ("rd" in "rd:reg"; empty if none),

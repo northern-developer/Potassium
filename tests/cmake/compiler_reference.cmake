@@ -8,15 +8,17 @@
 # the source: a line of every form; or CSOURCE with CLANG, for E2.T1's
 # survey: the C file compiled by clang at -O0 and at -O2 -fno-vectorize
 # -fno-slp-vectorize, in AT&T and Intel, each output compared, .eh_frame
-# left out until ptasm writes it (plan 0.2:E4.T3).
+# left out until ptasm writes it (plan 0.2:E4.T3). CLANG_FLAGS (a
+# |-list) are added to clang's: -fPIC (plan 0.2:E2.A5).
 
+string(REPLACE "|" ";" CLANG_FLAGS "${CLANG_FLAGS}")
 file(MAKE_DIRECTORY "${WORK}")
 if(CSOURCE)
     set(failures "")
     foreach(level O0 O2)
         foreach(syntax att intel)
             set(variant "${WORK}/${level}-${syntax}")
-            set(flags "-${level}")
+            set(flags "-${level}" ${CLANG_FLAGS})
             if(level STREQUAL "O2")
                 list(APPEND flags -fno-vectorize -fno-slp-vectorize)
             endif()

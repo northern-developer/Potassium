@@ -3,6 +3,17 @@
 # positive example) and then:
 #   pie        links it with the C caller into a PIE (CC), runs it, and
 #              requires the same output from CC's own object for PROGRAM.
+#   rv32i-pic, or1k-pic
+#              (SOURCE unused) GCC's -fPIC code for PROGRAM, assembled by
+#              ptasm, linked statically with the freestanding caller (GNU
+#              ld fills the GOT) and run under QEMU, as GCC's own object
+#              is (plan 0.2:E2.A5).
+#   shared     (SOURCE unused) assembles CLANG's position-independent code
+#              for PROGRAM, with -fPIC (calls through the PLT) and with
+#              -fPIC -fno-plt (data, calls and jumps through the GOT), AT&T
+#              and Intel; links each, and CC's own object, into a shared
+#              library that the C caller, a PIE, loads; runs each (plan
+#              0.2:E2.A5).
 #   i386       links it statically with the freestanding caller (GNU ld,
 #              elf_i386: REL relocations), runs it, likewise against clang.
 #   msp430     links it with the freestanding caller (ld.lld) and checks the
@@ -18,7 +29,8 @@
 #
 # -D MODE, PTASM, SOURCE, CONFIG and WORK always; PROGRAM and CALLER for the
 # link modes; and the tools each mode uses: CC (pie), CLANG, LD (i386), LLD,
-# NM (msp430), OBJDUMP (msp430, elf-vs-bin), GCC, LD and QEMU (rv32i, or1k).
+# NM (msp430), OBJDUMP (msp430, elf-vs-bin), GCC, LD and QEMU (rv32i, or1k);
+# CC and CLANG (shared).
 
 file(MAKE_DIRECTORY "${WORK}")
 include("${CMAKE_CURRENT_LIST_DIR}/clang_reference.cmake")
@@ -69,6 +81,39 @@ function(check_pie)
     message(STATUS "ptasm's object and the compiler's print the same")
 endfunction()
 
+# ---------------------------------------------------------------- shared
+function(check_shared)
+    set(labels "")
+    foreach(variant pic noplt)
+        set(flags -O1 -fPIC)
+        if(variant STREQUAL "noplt")
+            list(APPEND flags -fno-plt)
+        endif()
+        foreach(syntax att intel)
+            run_or_fail("clang -S ${variant} -masm=${syntax}" "${CLANG}" --target=x86_64-linux-gnu ${flags}
+                        -masm=${syntax} -S "${PROGRAM}" -o "${WORK}/clang-${variant}-${syntax}.s")
+            execute_process(COMMAND "${PTASM}" "${WORK}/clang-${variant}-${syntax}.s" -m "${CONFIG}" -s ${syntax}
+                                    -f elf -o "${WORK}/ptasm-${variant}-${syntax}.o"
+                            RESULT_VARIABLE result ERROR_VARIABLE errors)
+            if(NOT result EQUAL 0 OR NOT errors STREQUAL "")
+                message(FATAL_ERROR "ptasm on clang's ${variant} ${syntax} output failed or warned (${result}):\n${errors}")
+            endif()
+            list(APPEND labels ptasm-${variant}-${syntax})
+        endforeach()
+        run_or_fail("compiling ${PROGRAM} (${variant})" "${CC}" ${flags} -c "${PROGRAM}"
+                    -o "${WORK}/reference-${variant}.o")
+        list(APPEND labels reference-${variant})
+    endforeach()
+    foreach(label IN LISTS labels)
+        run_or_fail("linking ${label} as a shared library" "${CC}" -shared "${WORK}/${label}.o"
+                    -o "${WORK}/lib${label}.so")
+        run_or_fail("linking the caller of lib${label}.so as PIE" "${CC}" -pie "${CALLER}" "${WORK}/lib${label}.so"
+                    "-Wl,-rpath,${WORK}" -o "${WORK}/${label}")
+        expect_output(${label} "${WORK}/${label}")
+    endforeach()
+    message(STATUS "ptasm's shared libraries and the compiler's print the same")
+endfunction()
+
 # ---------------------------------------------------------------- i386
 function(check_i386)
     clang_reference("${CLANG}" "${PROGRAM}" "${SOURCE}" "${WORK}" "intel;att"
@@ -105,6 +150,28 @@ function(check_rv32i)
         expect_output(${label} "${WORK}/${label}")
     endforeach()
     message(STATUS "ptasm's object and GCC's print the same under QEMU")
+endfunction()
+
+# ---------------------------------------------------------------- rv32i-pic, or1k-pic
+# GCC's -fPIC code for PROGRAM, assembled by ptasm unmodified, then linked
+# and run as GCC's own object is. `flags` GCC's; `emulation` GNU ld's -m;
+# `ld_extra` any further linker flags.
+function(check_gcc_pic flags emulation ld_extra)
+    run_or_fail("GCC -fPIC -S" "${GCC}" ${flags} -fPIC -S "${PROGRAM}" -o "${WORK}/gcc.s")
+    execute_process(COMMAND "${PTASM}" "${WORK}/gcc.s" -m "${CONFIG}" -s intel -f elf -o "${WORK}/ptasm.o"
+                    RESULT_VARIABLE result ERROR_VARIABLE errors)
+    if(NOT result EQUAL 0 OR NOT errors STREQUAL "")
+        message(FATAL_ERROR "ptasm on GCC's -fPIC output failed or warned (${result}):\n${errors}")
+    endif()
+    run_or_fail("compiling the C caller" "${GCC}" ${flags} -ffreestanding -fno-stack-protector -DPTASM_FREESTANDING
+                -c "${CALLER}" -o "${WORK}/caller.o")
+    run_or_fail("compiling ${PROGRAM}" "${GCC}" ${flags} -fPIC -c "${PROGRAM}" -o "${WORK}/reference.o")
+    foreach(label ptasm reference)
+        run_or_fail("linking ${label}" "${LD}" -m ${emulation} ${ld_extra} -static -e _start "${WORK}/caller.o"
+                    "${WORK}/${label}.o" -o "${WORK}/${label}")
+        expect_output(${label} "${WORK}/${label}")
+    endforeach()
+    message(STATUS "ptasm's object of GCC's -fPIC code and GCC's own print the same under QEMU")
 endfunction()
 
 # ---------------------------------------------------------------- or1k
@@ -265,6 +332,12 @@ endfunction()
 
 if(MODE STREQUAL "pie")
     check_pie()
+elseif(MODE STREQUAL "shared")
+    check_shared()
+elseif(MODE STREQUAL "rv32i-pic")
+    check_gcc_pic("-march=rv32i;-mabi=ilp32;-O1" elf32lriscv --no-relax)
+elseif(MODE STREQUAL "or1k-pic")
+    check_gcc_pic("-O1;-msoft-mul;-msoft-div" elf32or1k "")
 elseif(MODE STREQUAL "i386")
     check_i386()
 elseif(MODE STREQUAL "msp430")

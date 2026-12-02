@@ -7,6 +7,7 @@
 #include <exception>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -88,10 +89,11 @@ struct ReadWord {
     int bits = 0;
     std::string named;
     std::optional<int64_t> value;
+    std::string space;
 };
 
-std::optional<ReadWord> readWord(const PatternWord& written) {
-    if (written.names.size() != 1) {
+std::optional<ReadWord> readWord(const PatternWord& written, const std::set<std::string>& spaces) {
+    if (written.names.size() != 1 || !written.more.empty()) {
         return std::nullopt;
     }
     const std::string& name = written.names.front();
@@ -101,6 +103,8 @@ std::optional<ReadWord> readWord(const PatternWord& written) {
         read.bits = word->second;
     } else if (std::optional<int64_t> const value = valueWordOf(name)) {
         read.value = value;
+    } else if (written.part.empty() && !written.scale && spaces.contains(name)) {
+        read.space = name; // a number, written as a register of this space (plan 0.2:E1.A5)
     } else if (written.part.empty() && !written.scale) {
         // Any other name is a register's (plan 0.2:E1.A2); the loader
         // checks it is in the register list.
@@ -116,13 +120,13 @@ std::optional<ReadWord> readWord(const PatternWord& written) {
     return read;
 }
 
-std::optional<Mode> modeOf(const PatternOperand& operand) {
+std::optional<Mode> modeOf(const PatternOperand& operand, const std::set<std::string>& spaces) {
     if (!operand.name.empty()) {
         return std::nullopt; // "rd:reg" names a pseudo-instruction's operand; it isn't a form
     }
     Mode mode{.depth = operand.depth, .width = operand.width};
     for (const PatternWord& written : operand.words) {
-        std::optional<ReadWord> const read = readWord(written);
+        std::optional<ReadWord> const read = readWord(written, spaces);
         if (!read) {
             return std::nullopt;
         }
@@ -130,6 +134,7 @@ std::optional<Mode> modeOf(const PatternOperand& operand) {
         mode.bits.push_back(read->bits);
         mode.named.push_back(read->named);
         mode.values.push_back(read->value);
+        mode.spaces.push_back(read->space);
         if (!written.part.empty()) {
             if (!mode.part.empty() || !isNumber(*word)) {
                 return std::nullopt;
@@ -149,12 +154,15 @@ std::optional<Mode> modeOf(const PatternOperand& operand) {
     if (std::ranges::none_of(mode.values, [](const std::optional<int64_t>& value) { return value.has_value(); })) {
         mode.values.clear();
     }
+    if (std::ranges::all_of(mode.spaces, [](const std::string& space) { return space.empty(); })) {
+        mode.spaces.clear();
+    }
     return mode;
 }
 
 } // namespace
 
-std::optional<Form> parseForm(std::string_view text) {
+std::optional<Form> parseForm(std::string_view text, const std::set<std::string>& spaces) {
     std::string error;
     std::optional<PatternSyntax> const pattern = parsePattern(text, error);
     if (!pattern) {
@@ -162,7 +170,7 @@ std::optional<Form> parseForm(std::string_view text) {
     }
     Form form;
     for (const PatternOperand& operand : *pattern) {
-        std::optional<Mode> const mode = modeOf(operand);
+        std::optional<Mode> const mode = modeOf(operand, spaces);
         if (!mode) {
             return std::nullopt;
         }
@@ -179,7 +187,10 @@ std::string modeText(const Mode& mode) {
         } else if (i > 0) {
             text += " + ";
         }
-        std::string word = namedOf(mode, i).empty() ? std::string(wordName(mode.words[i])) : namedOf(mode, i);
+        std::string word = spaceOf(mode, i);
+        if (word.empty()) {
+            word = namedOf(mode, i).empty() ? std::string(wordName(mode.words[i])) : namedOf(mode, i);
+        }
         if (bitsOf(mode, i) != 0) {
             word += std::to_string(bitsOf(mode, i));
         }

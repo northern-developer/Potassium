@@ -11,6 +11,11 @@ outside a PC-relative field) are left out: the comparison is of .text
 bytes, with no relocations. A form GNU as writes differently is left
 out by name, with its reason, in SKIP.
 
+A word naming a register space (0.2:E1.A5: `spr`, `csr`) gets a random
+register of that space by name. For a machine in NAMES_AS_SETS, whose
+GNU as doesn't know the names, the source first defines each name used
+as its index with .set, which both assemblers then read alike.
+
 With --pseudos, the pseudo-instructions `ptasm -I` lists follow
 (0.2:E5.A9), in a block of their own after the real forms: random
 operands and the edges of each field their expansions fill, values
@@ -37,6 +42,9 @@ import sys
 SKIP = {
     ("RV32I", "FENCE imm, imm"): "GNU as takes letters (fence rw, io); test_encoding.cpp checks it",
 }
+
+# Machines whose GNU as has no names for their space registers (OR1K's SPRs).
+NAMES_AS_SETS = {"OR1K"}
 
 # A PC-relative field's edges are tested with .space blocks up to this
 # reach, so the output stays small (RV32I's jal reaches 1 MiB; OR1K's
@@ -134,7 +142,7 @@ def forms_from_ptasm(ptasm, machine_path, pseudos=None):
         fail(f"ptasm -I failed:\n{result.stderr}")
     forms = []
     for line in result.stdout.splitlines()[1:]:
-        if line.startswith("Registers: "):  # the register list, not a form
+        if line.startswith(("Registers: ", "Space ", " ")):  # the register display, not a form
             continue
         if PSEUDO_MARK in line:
             if pseudos is not None:
@@ -174,6 +182,8 @@ class Pseudo:
     def read_test(when, names):
         if not when:
             return None
+        if when == "isPic()":  # never taken: the generated source has no .option pic
+            return "isPic", None, "", 0
         constant = re.match(r"^constant\((\w+)\)$", when)
         if constant:
             return "constant", names.index(constant.group(1)), "", 0
@@ -188,6 +198,8 @@ class Pseudo:
             if test is None:
                 return size
             kind, operand, part, bits = test
+            if kind == "isPic":
+                continue
             value = values.get(operand)
             if value is None:
                 continue
@@ -249,6 +261,23 @@ def address_part_edges(field, address_bits):
     top = (1 << address_bits) - 1
     half = 1 << (k - 1)
     return [0, 1, half - 1, half, (1 << k) - 1, top, top - half + 1, top - half]
+
+
+def load_machine(ptasm, machine_path):
+    """The machine file as ptasm loads it: its includes merged, its model applied."""
+    result = subprocess.run([ptasm, "-m", machine_path, "--dump-machine"], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        fail(f"ptasm --dump-machine failed:\n{result.stderr}")
+    return json.loads(result.stdout)
+
+
+def space_registers(machine):
+    """Each register space's registers, (name, index)."""
+    spaces = {}
+    for name, entry in machine.get("registers", {}).items():
+        if isinstance(entry, dict) and "space" in entry:
+            spaces.setdefault(entry["space"], []).append((name.lower(), entry["index"]))
+    return spaces
 
 
 def number(value, rng):
@@ -329,13 +358,15 @@ def main():
 
     seed = int.from_bytes(os.urandom(4), "little") if args.seed == "random" else int(args.seed)
     rng = random.Random(seed)
-    with open(args.machine, encoding="utf-8") as file:
-        machine = json.load(file)
+    machine = load_machine(args.ptasm, args.machine)
     cpu = machine["cpuName"]
     reg_count = machine["description"]["regCount"]
     address_bits = machine["description"]["addressBits"]
     fields = {name: Field(name, spec) for name, spec in machine["fields"].items()}
     table = operand_fields(machine)
+    spaces = space_registers(machine)
+    space_words = "".join(rf"|\b{re.escape(space)}\b" for space in spaces)
+    named_used = {}
 
     # Each line: (mnemonic, size, operands), each operand a list of parts:
     # text, or ("label", field) for a PC-relative target chosen later.
@@ -371,8 +402,12 @@ def main():
                 if is_pcrel and num_field.name not in [edge[0].name for edge in edge_fields]:
                     edge_fields.append((num_field, mnemonic, form, size))
                 parts = []
-                for token in re.split(r"(%?[a-z]+\(imm\)|\breg\b|\bpc\b|\bimm\b|\blocal\b)", operand):
-                    if token == "reg":
+                for token in re.split(rf"(%?[a-z]+\(imm\)|\breg\b|\bpc\b|\bimm\b|\blocal\b{space_words})", operand):
+                    if token in spaces:
+                        name, index = rng.choice(spaces[token])
+                        named_used[name] = index
+                        parts.append(name)
+                    elif token == "reg":
                         parts.append(register)
                     elif token == "pc":
                         parts.append("PC")
@@ -405,6 +440,8 @@ def main():
         ".text",
         "",
     ]
+    if cpu in NAMES_AS_SETS:
+        out_lines += [f".set {name}, {index}" for name, index in sorted(named_used.items())] + [""]
     map_lines = []
     offset = 0
 

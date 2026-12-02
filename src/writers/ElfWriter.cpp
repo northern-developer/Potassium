@@ -82,6 +82,12 @@ SectionKind sectionKind(const Section& block) {
     return kind;
 }
 
+// The header's e_machine and e_flags, from the machine file.
+struct HeaderIds {
+    int machine{};
+    uint64_t flags{};
+};
+
 struct PlannedSymbol {
     size_t name{}; // .strtab offset
     unsigned bind{};
@@ -481,12 +487,14 @@ void addAttributes(const Bom& bom, ElfLayout& layout, std::vector<std::string>& 
 }
 
 // GNU as's empty .text, .data and .bss, where the source has none (the
-// machine file's elf.defaultSections).
+// machine file's elf.defaultSections); otherwise, for a source with no
+// section at all, llvm-mc's empty .text (plan 0.2:E4.A13).
 void addDefaultSections(const Bom& bom, ElfLayout& layout, std::vector<std::string>& names) {
-    if (!bom.machine.elf || !bom.machine.elf->defaultSections) {
+    bool const gnu = bom.machine.elf && bom.machine.elf->defaultSections;
+    if (!gnu && !bom.sections.empty()) {
         return;
     }
-    for (const char* name : {".text", ".data", ".bss"}) {
+    for (const char* name : gnu ? std::vector<const char*>{".text", ".data", ".bss"} : std::vector<const char*>{".text"}) {
         if (std::ranges::find(names, name) != names.end()) {
             continue;
         }
@@ -677,9 +685,9 @@ public:
         }
     }
 
-    void write(std::ostream& out, int eMachine) const {
+    void write(std::ostream& out, HeaderIds ids) const {
         std::vector<typename Types::Shdr> const headers = sectionHeaders();
-        typename Types::Ehdr const ehdr = fileHeader(eMachine, headers);
+        typename Types::Ehdr const ehdr = fileHeader(ids, headers);
         writeRaw(out, ehdr);
         for (const PlannedSection& section : layout->sections) {
             if (section.kind.type != SHT_NOBITS) {
@@ -733,7 +741,7 @@ private:
         return offset;
     }
 
-    [[nodiscard]] typename Types::Ehdr fileHeader(int eMachine, const std::vector<typename Types::Shdr>& headers) const {
+    [[nodiscard]] typename Types::Ehdr fileHeader(HeaderIds ids, const std::vector<typename Types::Shdr>& headers) const {
         typename Types::Ehdr ehdr{};
         ehdr.e_ident[EI_MAG0] = ELFMAG0;
         ehdr.e_ident[EI_MAG1] = ELFMAG1;
@@ -744,8 +752,9 @@ private:
         ehdr.e_ident[EI_VERSION] = EV_CURRENT;
         ehdr.e_ident[EI_OSABI] = ELFOSABI_NONE;
         set(ehdr.e_type, ET_REL);
-        set(ehdr.e_machine, eMachine);
+        set(ehdr.e_machine, ids.machine);
         set(ehdr.e_version, EV_CURRENT);
+        set(ehdr.e_flags, ids.flags);
         set(ehdr.e_shoff, fileEnd());
         set(ehdr.e_ehsize, sizeof(typename Types::Ehdr));
         set(ehdr.e_shentsize, sizeof(typename Types::Shdr));
@@ -989,17 +998,15 @@ void ElfWriter::check(const Bom& bom, Diagnostics& diagnostics) const {
 }
 
 void ElfWriter::write(const Bom& bom, std::ostream& out) const {
-    if (bom.sections.empty()) {
-        return;
-    }
     ElfLayout const layout = planElf(bom, debug);
     bool const big = bom.machine.description.byteOrder == ByteOrder::big;
-    int const eMachine = bom.machine.elf ? bom.machine.elf->eMachine : 0;
+    HeaderIds const ids{.machine = bom.machine.elf ? bom.machine.elf->eMachine : 0,
+                        .flags = bom.machine.elf ? bom.machine.elf->eFlags : 0};
     if (isElf32(bom.machine)) {
-        big ? ElfImage<ElfClass::elf32, ByteOrder::big>(layout).write(out, eMachine)
-            : ElfImage<ElfClass::elf32, ByteOrder::little>(layout).write(out, eMachine);
+        big ? ElfImage<ElfClass::elf32, ByteOrder::big>(layout).write(out, ids)
+            : ElfImage<ElfClass::elf32, ByteOrder::little>(layout).write(out, ids);
     } else {
-        big ? ElfImage<ElfClass::elf64, ByteOrder::big>(layout).write(out, eMachine)
-            : ElfImage<ElfClass::elf64, ByteOrder::little>(layout).write(out, eMachine);
+        big ? ElfImage<ElfClass::elf64, ByteOrder::big>(layout).write(out, ids)
+            : ElfImage<ElfClass::elf64, ByteOrder::little>(layout).write(out, ids);
     }
 }

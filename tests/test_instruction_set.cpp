@@ -237,6 +237,12 @@ TEST_CASE("Forms: an address part wraps a mode's number word") {
     CHECK(ptasm::partsOf("[reg + %lo(local)]").registers == 1);
     CHECK(ptasm::partsOf("[reg + %lo(local)]").numbers == 1);
     CHECK(ptasm::expandAlternatives("reg, %hi(imm|reloc)") == std::vector<std::string>{"reg, %hi(imm)", "reg, %hi(reloc)"});
+    // A part among a word's choices is one choice (plan 0.2:E2.A5).
+    CHECK(ptasm::expandAlternatives("t:imm|local|@plt(local|reloc)") ==
+          std::vector<std::string>{"t:imm", "t:local", "t:@plt(local)", "t:@plt(reloc)"});
+    CHECK(ptasm::expandAlternatives("reg, [reg + imm|%lo(local)]") ==
+          std::vector<std::string>{"reg, [reg + imm]", "reg, [reg + %lo(local)]"});
+    CHECK_FALSE(ptasm::parseForm("imm|@plt(local)").has_value()); // a form is one choice
 }
 
 TEST_CASE("A field's \"round\" needs a valueLsb; its \"relocation\" is a type, on an addr or pcrel field") {
@@ -260,6 +266,24 @@ TEST_CASE("A field's \"round\" needs a valueLsb; its \"relocation\" is a type, o
     loadSet(json, problems);
     CHECK(joined(problems).find(R"(field 'lo12_i': part '%pcrel_lo' is {"relocation": an ELF relocation type)") !=
           std::string::npos);
+    // A pairing may name several parts (plan 0.2:E2.A5), never none.
+    json["fields"]["lo12_i"]["parts"] =
+        Json::parse(R"({"%pcrel_lo": {"relocation": 24, "pairedWith": ["%pcrel_hi", "%got_pcrel_hi"]}})");
+    problems.clear();
+    ptasm::InstructionSet const paired = loadSet(json, problems);
+    CHECK(paired.field("lo12_i")->parts.at("%pcrel_lo").pairedWith ==
+          std::vector<std::string>{"%pcrel_hi", "%got_pcrel_hi"});
+    CHECK(problems.empty());
+    json["fields"]["lo12_i"]["parts"] = Json::parse(R"({"%pcrel_lo": {"relocation": 24, "pairedWith": []}})");
+    loadSet(json, problems);
+    CHECK(joined(problems).find(R"(part '%pcrel_lo' is {"relocation": an ELF relocation type, "pairedWith": "%part" or)") !=
+          std::string::npos);
+    // "distance" (plan 0.2:E2.A5): a pcrel field's only.
+    json = readJson("tests/fixtures/address-parts-cpu.json");
+    json["fields"]["lo12_i"]["distance"] = true;
+    problems.clear();
+    loadSet(json, problems);
+    CHECK(joined(problems).find(R"(field 'lo12_i': "distance" is a "pcrel" field's true or false)") != std::string::npos);
     // "marker" (plan 0.2:E3.A11): an addr field with a relocation and no bits.
     json = readJson("tests/fixtures/address-parts-cpu.json");
     json["fields"]["lo12_i"]["marker"] = true;
@@ -287,6 +311,24 @@ TEST_CASE("Forms: modes by bracket depth and words; local -> reloc is a word swa
     CHECK_FALSE(ptasm::parseForm("reg, [sp * imm]").has_value()); // a scale is a number
     CHECK_FALSE(ptasm::parseForm("reg, %lo(cl)").has_value());    // an address part wraps a number
     CHECK_FALSE(ptasm::parseForm("[reg").has_value());
+}
+
+TEST_CASE("Forms: a register space's name is a number word written as one of its registers (plan 0.2:E1.A5)") {
+    using ptasm::Word;
+    std::optional<ptasm::Form> const form = ptasm::parseForm("reg, reg, spr", {"spr"});
+    REQUIRE(form.has_value());
+    CHECK((*form)[2].words == std::vector<Word>{Word::imm});
+    CHECK((*form)[2].spaces == std::vector<std::string>{"spr"});
+    CHECK(ptasm::formText(*form) == "reg, reg, spr");
+    std::optional<ptasm::Form> const number = ptasm::parseForm("reg, reg, imm", {"spr"});
+    REQUIRE(number.has_value());
+    CHECK(*form != *number);
+    // Not a space: a register's name, as before.
+    std::optional<ptasm::Form> const named = ptasm::parseForm("reg, reg, spr");
+    REQUIRE(named.has_value());
+    CHECK(named->at(2).named == std::vector<std::string>{"spr"});
+    CHECK_FALSE(ptasm::parseForm("reg, %lo(spr)", {"spr"}).has_value()); // a space's name is a whole number
+    CHECK(ptasm::partsOf("spr", {"spr"}).numbers == 1);
 }
 
 TEST_CASE("A field with a negative lsb is reported and left out, not indexed (issue 40)") {

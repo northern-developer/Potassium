@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <sstream>
 #include <streambuf>
 #include <string>
@@ -23,6 +24,7 @@
 #include "ptasm/writers/ObjectWriter.h"
 #include "ptasm/assembler/Assembler.h"
 #include "ptasm/cpu/Cpu.h"
+#include "ptasm/cpu/MachineFile.h"
 #include "ptasm/assembler/Syntax.h"
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/writers/ElfWriter.h"
@@ -38,7 +40,14 @@ inline std::string readFile(const std::string& path) {
     contents << file.rdbuf();
     return contents.str();
 }
+// A machine file as ptasm reads it: its includes merged and its model
+// applied (plan 0.2:E5.T2); a file that can't be merged, as written.
 inline nlohmann::json readJson(const std::string& path) {
+    std::ostringstream ignored;
+    Diagnostics diagnostics(ignored);
+    if (std::optional<MachineFile> file = readMachineFile(path, diagnostics)) {
+        return file->json;
+    }
     return nlohmann::json::parse(readFile(path));
 }
 
@@ -112,6 +121,7 @@ struct AssembleOptions {
     bool reportCpuProblems = false;    // the cpu.json's problems in the diagnostics too, as the CLI
     std::string* trace = nullptr;      // where stdout goes (discarded if null)
     std::vector<std::pair<std::string, int64_t>> defsyms; // --defsym, as main defines them
+    bool pic = false;                  // --pic
 };
 
 // The harness: assembles `source` against a cpu.json as the CLI does and
@@ -132,6 +142,7 @@ inline Bom assembleText(const std::string& source, // NOLINT(bugprone-easily-swa
     Bom built{.machine = std::move(loaded.machine)};
     Assembler assembler(loaded.cpu, built, diagnostics, options.syntax);
     assembler.setVerbose(options.verbose);
+    assembler.setPic(options.pic);
     for (const auto& [name, value] : options.defsyms) {
         if (!assembler.defineSymbol(name, value)) {
             diagnostics.systemError("--defsym '" + name + "' is given more than once");

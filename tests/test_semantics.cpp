@@ -17,6 +17,7 @@
 #include "ptasm/assembler/Syntax.h"
 #include "ptasm/cpu/Cpu.h"
 #include "ptasm/cpu/InstructionSet.h"
+#include "ptasm/cpu/Machine.h"
 #include "ptasm/cpu/Semantics.h"
 
 #include "harness.h"
@@ -24,7 +25,7 @@
 namespace {
 
 nlohmann::json rv32iFile() {
-    return nlohmann::json::parse(readFile(std::string(PTASM_SOURCE_DIR) + "/machines/RV32I.json"));
+    return readJson(std::string(PTASM_SOURCE_DIR) + "/machines/RV32I.json");
 }
 
 // RV32I without its semantics, for the tests to add their own.
@@ -185,12 +186,14 @@ TEST_CASE("A branch writes PC under if, and a write to PC beside it isn't a doub
 TEST_CASE("Flags on the register list, and helpers, are names semantics may use") {
     nlohmann::json cpu = withSem("ECALL", "helper(sys); set(C, 0); trap(syscall, 1)");
     cpu["description"]["regBits"] = kRegBits;
-    cpu["registers"] = {{"SR", {{"space", "status"}, {"index", 0}, {"role", "flags"}, {"flags", {{"C", 0}, {"Z", 1}}}}}};
-    cpu["helpers"] = {{"sys", {{"uses", {"R10"}}, {"defs", {"R10"}}, {"sideEffects", true}}}};
+    cpu["registers"]["SR"] = {{"space", "status"}, {"index", 0}, {"role", "flags"}, {"flags", {{"C", 0}, {"Z", 1}}}};
+    cpu["helpers"]["sys"] = {{"uses", {"R10"}}, {"defs", {"R10"}}, {"sideEffects", true}};
     CHECK(problemsOf(cpu).empty());
     LoadedCpu const loaded = loadQuietly(cpu);
     CHECK(loaded.machine.helpers.at("sys").sideEffects);
-    CHECK(loaded.machine.registers.front().flags.at("Z") == 1);
+    auto const status = std::ranges::find(loaded.machine.registers, "SR", &Register::name);
+    REQUIRE(status != loaded.machine.registers.end());
+    CHECK(status->flags.at("Z") == 1);
 
     nlohmann::json bad = cpu;
     bad["registers"]["SR"]["flags"] = {{"C", kOutsideBit}, {"SR", 1}};
@@ -214,10 +217,16 @@ TEST_CASE("RV32I's own semantics load, on every form") {
     CHECK(without.empty());
 }
 
+TEST_CASE("A register named like a register space is an error: a form couldn't tell them apart (plan 0.2:E1.A5)") {
+    nlohmann::json cpu = rv32iFile();
+    cpu["registers"]["CSR"] = {{"space", "status"}, {"index", 1}};
+    CHECK(anyHas(problemsOf(cpu), "register 'CSR' has the name of a register space"));
+}
+
 TEST_CASE("Machine files load as before") {
     for (const char* name : {"RV32I", "OR1K", "MSP430", "AMD64", "I386", "SAP-1", "TESTCPU-0"}) {
         CAPTURE(name);
-        CHECK(problemsOf(nlohmann::json::parse(readFile(std::string(PTASM_SOURCE_DIR) + "/machines/" + name + ".json")))
+        CHECK(problemsOf(readJson(std::string(PTASM_SOURCE_DIR) + "/machines/" + name + ".json"))
                   .empty());
     }
 }
@@ -421,7 +430,11 @@ TEST_CASE("becomes: problems in a pseudo-instruction's definition") {
     CHECK(anyHas(with({{"operands", "v:imm"}, {"becomes", {{{"when", "fits(v, 12)"}, {"do", "ADDI R1, R0, v"}}}}}),
                  "the last of \"becomes\" must have no \"when\""));
     CHECK(anyHas(with({{"operands", "v:imm"}, {"becomes", {{{"when", "small(v)"}, {"do", "ADDI R1, R0, v"}}, "NOP"}}}),
-                 "\"when\" is fits(name, bits), fitsu(name, bits) or constant(name)"));
+                 "\"when\" is fits(name, bits), fitsu(name, bits), constant(name) or isPic()"));
+    // isPic() takes nothing (plan 0.2:E2.A5).
+    CHECK(anyHas(with({{"operands", "v:imm"}, {"becomes", {{{"when", "isPic(v)"}, {"do", "ADDI R1, R0, v"}}, "NOP"}}}),
+                 "constant(name) or isPic()"));
+    CHECK(with({{"operands", "v:imm"}, {"becomes", {{{"when", "isPic()"}, {"do", "ADDI R1, R0, v"}}, "ADDI R0, R0, 0"}}}).empty());
     CHECK(anyHas(with({{"operands", "rd:reg"}, {"becomes", "ADDI rd,, 0"}}), "isn't instructions separated by ';'"));
     CHECK(anyHas(with({{"operands", "rd:reg"}, {"becomes", "ADDI rd, rd, 0"}, {"modeSet", "r"}}),
                  "is for a pseudo-instruction, with no encoding"));

@@ -12,7 +12,8 @@
 # (and LD_FLAGS, a |-list), both objects are linked instead, their
 # undefined symbols left as 0, and the executables compared: where the
 # objects may differ and still link the same (plan 0.2:E3.T1, RISC-V's
-# medany code).
+# medany code). With OBJECTS too, the objects are also compared (plan
+# 0.2:E3.A12).
 
 foreach(list GCC_FLAGS AS_FLAGS COMPARE_FLAGS LD_FLAGS)
     string(REPLACE "|" ";" ${list} "${${list}}")
@@ -57,14 +58,20 @@ foreach(level O0 O2)
             endif()
         endforeach()
         set(compared "${variant}-as.elf" "${variant}-ptasm.elf")
+        if(OBJECTS)
+            list(PREPEND compared "${variant}-as.o" "${variant}-ptasm.o")
+        endif()
     endif()
-    execute_process(COMMAND "${PYTHON}" -I "${COMPARE}" ${compared} ${COMPARE_FLAGS}
-                    RESULT_VARIABLE result OUTPUT_VARIABLE output)
-    if(NOT result EQUAL 0)
-        string(APPEND failures "${variant}.s:\n${output}\n")
-    else()
-        message(STATUS "${level}: ${output}")
-    endif()
+    while(compared)
+        list(POP_FRONT compared expected actual)
+        execute_process(COMMAND "${PYTHON}" -I "${COMPARE}" "${expected}" "${actual}" ${COMPARE_FLAGS}
+                        RESULT_VARIABLE result OUTPUT_VARIABLE output)
+        if(NOT result EQUAL 0)
+            string(APPEND failures "${actual}:\n${output}\n")
+        else()
+            message(STATUS "${level}: ${output}")
+        endif()
+    endwhile()
 endforeach()
 if(failures)
     message(FATAL_ERROR "${failures}")
