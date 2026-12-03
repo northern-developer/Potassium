@@ -240,7 +240,11 @@ def evaluate(term, symbols):
     term = term.strip()
     if term.lower() in symbols:
         return symbols[term.lower()], "label"
-    return number(term), "number"
+    try:
+        return number(term), "number"
+    except ValueError:
+        fail(f"'{term}' is neither a number nor a label of this file: a linker fills it, so the round trip "
+             "can't compare it (it reads sources with no operand left to a linker)")
 
 
 # Each space register's name: (its space, its index) (0.2:E1.A5), set by main.

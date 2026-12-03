@@ -42,11 +42,11 @@ if(kind STREQUAL "trace")
     string(REGEX REPLACE "(^|\n)Input: [^\n]*\n" "\\1" trace "${trace}")
     file(WRITE "${result_file}" "${trace}")
 elseif(kind STREQUAL "listing")
-    execute_process(COMMAND "${PTASM}" "${source}" -m "${machine}" -o "${WORK}/${example}.listing.bin"
+    execute_process(COMMAND "${PTASM}" "${source}" -m "${machine}" --no-ident -o "${WORK}/${example}.listing.bin"
                             -l "${result_file}"
                     RESULT_VARIABLE result ERROR_VARIABLE errors)
 else()
-    execute_process(COMMAND "${PTASM}" "${source}" -m "${machine}" -f ${kind} -o "${result_file}"
+    execute_process(COMMAND "${PTASM}" "${source}" -m "${machine}" -f ${kind} --no-ident -o "${result_file}"
                     RESULT_VARIABLE result ERROR_VARIABLE errors)
 endif()
 if(NOT kind STREQUAL "trace" AND NOT EXISTS "${result_file}")

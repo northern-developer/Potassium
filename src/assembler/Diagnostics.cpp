@@ -151,6 +151,9 @@ void Diagnostics::report(Diagnostic diagnostic) {
         ++errors;
     } else {
         ++warnings;
+        if (diagnostic.category == Category::encoding || diagnostic.category == Category::config) {
+            ++downgraded;
+        }
     }
     held.emplace_back(std::move(diagnostic), asError);
 }

@@ -37,6 +37,7 @@ struct Options {
 	bool pad = false;
 	bool debug = false; // -g
 	bool pic = false;   // --pic: position-independent code (plan 0.2:E2.A5)
+	bool ident = true;  // ptasm's version in -f elf's .comment; --no-ident leaves it out
 	// --defsym NAME=value, in the order given.
 	std::vector<std::pair<std::string, int64_t>> defsyms;
 	std::vector<std::string> includeDirs; // --include-dir, in order

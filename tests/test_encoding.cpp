@@ -19,6 +19,7 @@
 
 #include "harness.h"
 
+// SPEC-EXPR-14
 TEST_CASE("[RIP + label] encodes the distance from the next instruction, not the label's address") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -31,6 +32,7 @@ TEST_CASE("[RIP + label] encodes the distance from the next instruction, not the
     CHECK(lines[2].bytes == std::vector<std::uint8_t>{0x48, 0x8d, 0x35, 0xf1, 0xff, 0xff, 0xff}); // 0x10 - 0x1F
 }
 
+// SPEC-SEC-3, SPEC-SEC-4, SPEC-ENC-6, SPEC-OUT-1
 TEST_CASE("-f bin lays sections out in order, each aligned, after any .ORG content") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -67,6 +69,7 @@ TEST_CASE("A jump target encodes as a distance, to a local or a .GLOBAL label") 
     CHECK(lines[1].bytes == std::vector<std::uint8_t>{0xe8, 0x01, 0x00, 0x00, 0x00}); // gfn at 11, field ends at 10
 }
 
+// SPEC-MF-23, SPEC-ENC-2
 TEST_CASE("Big-endian instructions are stored most significant byte first, as GAS does") {
     std::string diagnosticsText;
     const Bom bom = assembleText("start: MOVEL 0x12345678\nBRAS start\nNOP\n",
@@ -79,6 +82,7 @@ TEST_CASE("Big-endian instructions are stored most significant byte first, as GA
     CHECK(lines[2].bytes == std::vector<std::uint8_t>{0x4e, 0x71});
 }
 
+// SPEC-MF-23
 TEST_CASE("Big-endian data directives are stored most significant byte first") {
     std::string diagnosticsText;
     const Bom bom = assembleText(".WORD 0x2233\n.LONG 0x44556677\n.QUAD 0x8899aabbccddeeff\n",
@@ -88,6 +92,7 @@ TEST_CASE("Big-endian data directives are stored most significant byte first") {
                                                0xdd, 0xee, 0xff}); // or1k-elf-as .short/.long/.quad
 }
 
+// SPEC-MF-24
 TEST_CASE("machine.description.relOffset: a pcrel distance counts from the branch itself or from the next instruction") {
     std::string diagnosticsText;
     const std::string source = ".ORG 0x10\nstart: B fwd\nfwd: B start\n";
@@ -101,6 +106,7 @@ TEST_CASE("machine.description.relOffset: a pcrel distance counts from the branc
     CHECK(allBytes(bom) == std::vector<std::uint8_t>{0x10, 0x00, 0xaa, 0x10, 0xfa, 0xaa}); // 0x13 - 0x13, 0x10 - 0x16
 }
 
+// SPEC-DIR-17, SPEC-ENC-9
 TEST_CASE(".ADDR is addressBits rounded up to a power of two bytes, and may refer forward") {
     std::string diagnosticsText;
     Bom bom = assembleText(".ORG 0x10\n.ADDR here\nhere: NOP\n", dataCpu(kAddress16), diagnosticsText);
@@ -117,6 +123,19 @@ TEST_CASE(".ADDR is addressBits rounded up to a power of two bytes, and may refe
     CHECK(allBytes(bom) == std::vector<std::uint8_t>{0x00, 0x00, 0x00, 0x14, 0x00});
 }
 
+// SPEC-DIR-21
+TEST_CASE(".ADDR's values lie in the address range, a one-byte slot too (KD-12)") {
+    const std::string sap1 = std::string(PTASM_SOURCE_DIR) + "/machines/SAP-1.json"; // 4-bit addresses, 1-byte slots
+    std::string diagnosticsText;
+    Bom const bom = assembleText(".ORG 0\n.ADDR 15\n", sap1, diagnosticsText);
+    CHECK(diagnosticsText.empty());
+    CHECK(allBytes(bom) == std::vector<std::uint8_t>{0x0F});
+    assembleText(".ORG 0\n.ADDR 16\n.ADDR -1\n", sap1, diagnosticsText);
+    CHECK(diagnosticsText == "test.asm:2: error: 16 doesn't fit a 4-bit address\n"
+                             "test.asm:3: error: -1 doesn't fit a 4-bit address\n");
+}
+
+// SPEC-EXPR-17, SPEC-MF-61
 TEST_CASE("AT&T scaled-index operand encodes base, index, displacement and log2 scale into separate fields") {
     const std::array<ScaledIndexCase, 8> cases{{
         {.operand = "8(%R1,%R2,1)", .byte1 = 0b00'010'001, .byte2 = 8},
@@ -154,6 +173,7 @@ TEST_CASE("AT&T scaled-index operand: other operand shapes do not match the scal
     CHECK(!diagnosticsText.empty());
 }
 
+// SPEC-EXPR-10, SPEC-MF-56, SPEC-MF-64
 TEST_CASE("Address parts: %hi rounds, %lo sign-extends, and SW's %lo is split, as GNU as encodes them") {
     std::string diagnosticsText;
     const Bom bom = assembleText(kAddressPartsSource, addressPartsCpu(), diagnosticsText);
@@ -166,6 +186,7 @@ TEST_CASE("Address parts: %hi rounds, %lo sign-extends, and SW's %lo is split, a
     CHECK(lines[2].bytes == std::vector<std::uint8_t>{0x23, 0x2c, 0xb5, 0x66});
 }
 
+// SPEC-EXPR-10, SPEC-MF-64
 TEST_CASE("An address part checks the whole address, not the field; a part with no form is reported") {
     std::string diagnosticsText;
     assembleText(".TEXT\nLUI R10, %hi(0x100000000)\n", addressPartsCpu(), diagnosticsText);
@@ -177,6 +198,7 @@ TEST_CASE("An address part checks the whole address, not the field; a part with 
     CHECK_FALSE(diagnosticsText.empty()); // a part is an operand's, not data's
 }
 
+// SPEC-EXPR-10
 TEST_CASE("Address parts in AT&T syntax: $%hi(x) and %lo(x)(%reg)") {
     std::string diagnosticsText;
     const Bom bom = assembleText(".TEXT\nLUI $%hi(0x12345fff), %R10\nADDI $%lo(0x12345fff), %R10, %R10\n"
@@ -187,6 +209,7 @@ TEST_CASE("Address parts in AT&T syntax: $%hi(x) and %lo(x)(%reg)") {
           std::vector<std::uint8_t>{0x37, 0x65, 0x34, 0x12, 0x13, 0x05, 0xf5, 0xff, 0x23, 0x2c, 0xb5, 0x66});
 }
 
+// SPEC-MF-72, SPEC-MF-73, SPEC-MF-81
 TEST_CASE("A form chosen by operand width and value range, as llvm-mc chooses (plan 0.2:E1.T2)") {
     const std::string machine = std::string(PTASM_SOURCE_DIR) + "/tests/fixtures/widths-cpu.json";
     auto const bytesOf = [&](const std::string& source, Syntax syntax, std::string& diagnosticsText) {
@@ -233,6 +256,7 @@ TEST_CASE("A form chosen by operand width and value range, as llvm-mc chooses (p
     CHECK(diagnosticsText.find("'tbyte ptr' isn't a width this machine file names") != std::string::npos);
 }
 
+// SPEC-MF-76, SPEC-MF-77
 TEST_CASE("A form naming a register beats the general ones; an error form is reported (plan 0.2:E1.A2)") {
     const std::string machine = std::string(PTASM_SOURCE_DIR) + "/tests/fixtures/widths-cpu.json";
     std::string diagnosticsText;
@@ -265,6 +289,7 @@ TEST_CASE("A form naming a register beats the general ones; an error form is rep
     }));
 }
 
+// SPEC-MF-65
 TEST_CASE("An optional prefix byte, left out when it holds only its fixed bits (x86's REX, plan 0.2:E1.T2)") {
     const std::string machine = std::string(PTASM_SOURCE_DIR) + "/tests/fixtures/rex-cpu.json";
     std::string diagnosticsText;
@@ -300,6 +325,7 @@ TEST_CASE("An optional prefix byte, left out when it holds only its fixed bits (
     }));
 }
 
+// SPEC-EXPR-16, SPEC-EXPR-17, SPEC-EXPR-18, SPEC-MF-81
 TEST_CASE("A scaled index with no displacement or scale, *%reg, and Intel's [base + index*scale], as llvm-mc") {
     const std::string machine = std::string(PTASM_SOURCE_DIR) + "/machines/AMD64.json";
     auto const bytesOf = [&](const std::string& source, Syntax syntax) {
@@ -325,6 +351,7 @@ TEST_CASE("A scaled index with no displacement or scale, *%reg, and Intel's [bas
                   Syntax::intel) == expected);
 }
 
+// SPEC-MF-78
 TEST_CASE("A value word, imm=1, takes only that constant and beats the general forms (plan 0.2:E1.T2)") {
     const std::string machine = std::string(PTASM_SOURCE_DIR) + "/machines/AMD64.json";
     std::string diagnosticsText;

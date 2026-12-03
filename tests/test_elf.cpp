@@ -8,6 +8,7 @@
 #include <elf.h>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <string>
@@ -21,10 +22,12 @@
 #include "ptasm/writers/Dwarf.h"
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/assembler/Syntax.h"
+#include "ptasm/cpu/Machine.h"
 #include <nlohmann/json_fwd.hpp>
 
 #include "harness.h"
 
+// SPEC-ELF-11
 TEST_CASE("ELFCLASS32 -f elf: absolute labels relocate as addr16 (5), PC-relative ones as pcrel16 (2)") {
     // The ELF32 fixture plus a PC-relative jump.
     nlohmann::json cpu = elf32Cpu();
@@ -47,6 +50,7 @@ TEST_CASE("ELFCLASS32 -f elf: absolute labels relocate as addr16 (5), PC-relativ
     CHECK(relocs[1].addend == 0);
 }
 
+// SPEC-ELF-16, SPEC-LIM-1
 TEST_CASE("A difference of two labels: a constant within a section, a jump table's PC-relative entry, else an error") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -73,6 +77,7 @@ TEST_CASE("A difference of two labels: a constant within a section, a jump table
     CHECK(diagnosticsText.find("can't be one relocation") != std::string::npos);
 }
 
+// SPEC-ELF-10
 TEST_CASE("A label plus or minus constants becomes one relocation with the constants as its addend") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -86,6 +91,7 @@ TEST_CASE("A label plus or minus constants becomes one relocation with the const
     CHECK(reloc.addend == 2);
 }
 
+// SPEC-ELF-18, SPEC-DIAG-7
 TEST_CASE("-f elf rejects operands that aren't one label plus constants; other formats compute them") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string source = ".ORG 0\na:\n    AAA\nb:\n    AAA\n    AAD b - a\n    AAD 8 - a\n";
@@ -101,6 +107,7 @@ TEST_CASE("-f elf rejects operands that aren't one label plus constants; other f
     CHECK(bom.sections.front().lines.at(2).bytes == std::vector<std::uint8_t>{0x0d, 0x00, 0x00, 0x02}); // b - a = 2
 }
 
+// SPEC-DIR-7, SPEC-DIR-8, SPEC-ELF-3
 TEST_CASE("Conventional section names get the right ELF type and flags; .bss stores no bytes") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -130,6 +137,31 @@ TEST_CASE("Conventional section names get the right ELF type and flags; .bss sto
     CHECK(sections.at(".bss").size == 11);
 }
 
+// SPEC-DIR-38, SPEC-ELF-4
+TEST_CASE(".comment: the source's .ident lines, then ptasm's own line (plan 0.2:E13.A5)") {
+    const std::string base = PTASM_SOURCE_DIR;
+    const auto comment = [&](const std::string& source, const std::string& ident) -> std::optional<std::string> {
+        std::string diagnosticsText;
+        const Bom bom = assembleText(source, base + "/machines/AMD64.json", diagnosticsText, {.format = "elf"});
+        CHECK(diagnosticsText.empty());
+        std::ostringstream image;
+        ElfWriter(std::nullopt, ident).write(bom, image);
+        const std::map<std::string, SectionHeader> sections = readSectionHeaders(image.str());
+        auto const found = sections.find(".comment");
+        if (found == sections.end()) {
+            return std::nullopt;
+        }
+        CHECK(found->second.flags == (SHF_MERGE | SHF_STRINGS));
+        return image.str().substr(found->second.offset, found->second.size);
+    };
+    const std::string nul(1, '\0');
+    CHECK(comment(".ident \"GCC: 15\"\n.TEXT\nRET\n", "ptasm 9.9") == nul + "GCC: 15" + nul + "ptasm 9.9" + nul);
+    CHECK(comment(".TEXT\nRET\n", "ptasm 9.9") == nul + "ptasm 9.9" + nul);
+    CHECK(comment(".ident \"GCC: 15\"\n.TEXT\nRET\n", "") == nul + "GCC: 15" + nul);
+    CHECK(!comment(".TEXT\nRET\n", "").has_value()); // --no-ident, and no .ident: as GNU as writes it
+}
+
+// SPEC-MF-26, SPEC-ELF-1
 TEST_CASE("elf.elfClass 32 writes an ELFCLASS32 header") {
     const auto header = readAt<Elf32_Ehdr>(elf32Image(), 0);
     CHECK(header.e_ident[EI_CLASS] == ELFCLASS32);
@@ -140,6 +172,7 @@ TEST_CASE("elf.elfClass 32 writes an ELFCLASS32 header") {
     CHECK(header.e_shentsize == sizeof(Elf32_Shdr));
 }
 
+// SPEC-ELF-1
 TEST_CASE("elf.elfClass 32 writes Elf32_Sym and Elf32_Rela entries") {
     const std::string image = elf32Image();
     const Elf32_Shdr symtab = elf32Section(image, SHT_SYMTAB);
@@ -157,6 +190,7 @@ TEST_CASE("elf.elfClass 32 writes Elf32_Sym and Elf32_Rela entries") {
     CHECK(ELF32_ST_BIND(puts.st_info) == STB_GLOBAL);
 }
 
+// SPEC-MF-27, SPEC-ELF-1
 TEST_CASE("elf.relocationFormat rel writes SHT_REL with each addend in its field (i386)") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -180,6 +214,7 @@ TEST_CASE("elf.relocationFormat rel writes SHT_REL with each addend in its field
     CHECK(readAt<int32_t>(image, text.sh_offset + callTarget.r_offset) == -4);
 }
 
+// SPEC-SEC-1, SPEC-SEC-4, SPEC-ELF-6
 TEST_CASE("In -f elf, a .ORG section's sh_addr is its .ORG address; a named section's is 0") {
     std::string diagnosticsText;
     const Bom bom = assembleText(".ORG 0x100\nRET\n.ORG 0x2000\nRET\n.SECTION .rodata\nmsg: .ASCIZ \"hi\"\n",
@@ -196,6 +231,7 @@ TEST_CASE("In -f elf, a .ORG section's sh_addr is its .ORG address; a named sect
     CHECK(addresses == std::vector<Elf32_Addr>{0x100, 0x2000, 0});
 }
 
+// SPEC-MF-27
 TEST_CASE("elf.relocationFormat must be rela or rel") {
     nlohmann::json cpu = elf32Cpu();
     cpu["elf"]["relocationFormat"] = "relr";
@@ -209,6 +245,7 @@ TEST_CASE("elf.relocationFormat must be rela or rel") {
     CHECK(loadProblems(cpu) == std::vector<std::string>{R"(elf: "add32" and "sub32" need "relocationFormat" "rela")"});
 }
 
+// SPEC-MF-31
 TEST_CASE("elf.gotRelocations is a list of relocation types (plan 0.2:E2.A5)") {
     nlohmann::json cpu = elf32Cpu();
     constexpr int kRiscvGotHi20 = 20;
@@ -221,12 +258,14 @@ TEST_CASE("elf.gotRelocations is a list of relocation types (plan 0.2:E2.A5)") {
     }
 }
 
+// SPEC-MF-28
 TEST_CASE("elf.globalJumps must be relocate or resolve") {
     nlohmann::json cpu = elf32Cpu();
     cpu["elf"]["globalJumps"] = "keep";
     CHECK(loadProblems(cpu) == std::vector<std::string>{R"(elf: "globalJumps" must be "relocate" or "resolve")"});
 }
 
+// SPEC-DIR-6, SPEC-ELF-5
 TEST_CASE(".ALIGN is measured from the section's start and sets its ELF alignment") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -241,6 +280,34 @@ TEST_CASE(".ALIGN is measured from the section's start and sets its ELF alignmen
     CHECK(sections.at(".text").addralign == 1);
 }
 
+// SPEC-SEC-6, SPEC-SEC-7
+TEST_CASE("Absolute sections are named by what they hold; code's alignment padding is the machine file's NOPs") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    const auto image = [&](const std::string& source) {
+        const Bom bom = assembleText(source, base + "/machines/AMD64.json", diagnosticsText, {.format = "elf"});
+        CHECK(diagnosticsText.empty());
+        std::ostringstream out;
+        ElfWriter().write(bom, out);
+        return out.str();
+    };
+    // Code, data, reserved space, data again: .text, .bss, and the two data sections numbered, DATA_0 and DATA_1.
+    const std::string absolute = image(".ORG 0\nRET\n.ORG 0x10\n.BYTE 1\n.ORG 0x20\n.SPACE 4\n.ORG 0x30\n.BYTE 2\n");
+    const std::map<std::string, SectionHeader> sections = readSectionHeaders(absolute);
+    for (const char* name : {".text", "DATA_0", ".bss", "DATA_1"}) {
+        CHECK(sections.contains(name));
+    }
+    CHECK(!sections.contains(".data"));
+    // .ALIGN 8 after a 1-byte RET: the 7-byte NOP; in data, zeros.
+    const std::string named = image(".TEXT\nRET\n.ALIGN 8\nRET\n.DATA\n.BYTE 1\n.ALIGN 4\n.BYTE 2\n");
+    const std::map<std::string, SectionHeader> namedSections = readSectionHeaders(named);
+    const SectionHeader& text = namedSections.at(".text");
+    CHECK(named.substr(text.offset, text.size) == std::string("\xC3\x0F\x1F\x80\x00\x00\x00\x00\xC3", 9));
+    const SectionHeader& data = namedSections.at(".data");
+    CHECK(named.substr(data.offset, data.size) == std::string("\x01\x00\x00\x00\x02", 5));
+}
+
+// SPEC-SEC-3
 TEST_CASE("Reopening a section resumes it: one block, one ELF section") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -255,6 +322,7 @@ TEST_CASE("Reopening a section resumes it: one block, one ELF section") {
     CHECK(bom.symbols.values().at("X") == 2); // .data laid out after the 2-byte .text
 }
 
+// SPEC-ELF-11
 TEST_CASE("A rel field to another section gets the cpu.json's PC-relative relocation") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -269,6 +337,7 @@ TEST_CASE("A rel field to another section gets the cpu.json's PC-relative reloca
     CHECK(reloc.offset == 3);
 }
 
+// SPEC-MF-35, SPEC-ELF-11
 TEST_CASE("A relocation the cpu.json has no type for is reported") {
     std::string diagnosticsText;
     assembleText(".TEXT\nJE far\n.SECTION .other\nfar: RET\n", amd64ShortJeOnly(), diagnosticsText,
@@ -277,6 +346,7 @@ TEST_CASE("A relocation the cpu.json has no type for is reported") {
           std::string::npos);
 }
 
+// SPEC-ELF-23, SPEC-DIAG-9
 TEST_CASE("The PIE warning: ELF64 absolute relocations a PIE can't load, never ELF32 or other formats") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -297,6 +367,7 @@ TEST_CASE("The PIE warning: ELF64 absolute relocations a PIE can't load, never E
     CHECK(diagnosticsText.empty());
 }
 
+// SPEC-ELF-23
 TEST_CASE("The PIE warning names an .ORG block by its final name, and a data-only one isn't code") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -306,6 +377,7 @@ TEST_CASE("The PIE warning names an .ORG block by its final name, and a data-onl
                              "load it here (link with -no-pie, or use a PC-relative form)\n");
 }
 
+// SPEC-MF-35, SPEC-MF-54, SPEC-ELF-11
 TEST_CASE("AMD64's sign-extended imm32 (REX.W ADD/AND/TEST): R_X86_64_32S, and a value must fit signed") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -328,6 +400,7 @@ TEST_CASE("AMD64's sign-extended imm32 (REX.W ADD/AND/TEST): R_X86_64_32S, and a
     CHECK(diagnosticsText.find("has no type for 'addr32:signed'") != std::string::npos);
 }
 
+// SPEC-ENC-5
 TEST_CASE("AMD64 JE: the short form to a local label, the long one where the linker fills it in (as GAS)") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -348,6 +421,7 @@ TEST_CASE("AMD64 JE: the short form to a local label, the long one where the lin
     CHECK(relocs[1].addend == 0x10 - 4);
 }
 
+// SPEC-DIR-4, SPEC-ELF-12
 TEST_CASE("In -f elf, a jump to a .GLOBAL label relocates; one to a local label doesn't") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -362,6 +436,7 @@ TEST_CASE("In -f elf, a jump to a .GLOBAL label relocates; one to a local label 
     CHECK(reloc.offset == 6);
 }
 
+// SPEC-MF-28, SPEC-ELF-12
 TEST_CASE("x86, globalJumps resolve: a jump resolves a .GLOBAL label in the same section; a call or data reference relocates (as GAS)") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -376,6 +451,7 @@ TEST_CASE("x86, globalJumps resolve: a jump resolves a .GLOBAL label in the same
     CHECK(relocs[1].type == 2); // LEA: R_X86_64_PC32 ("pcrel32")
 }
 
+// SPEC-MF-28, SPEC-ELF-12
 TEST_CASE("OR1K: a jump, branch or call to a .GLOBAL label in the same section relocates (as GAS)") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -393,6 +469,7 @@ TEST_CASE("OR1K: a jump, branch or call to a .GLOBAL label in the same section r
     }
 }
 
+// SPEC-ELF-12
 TEST_CASE("RV32I: a jump, branch or call to a .GLOBAL label in the same section relocates (as GAS)") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -408,6 +485,7 @@ TEST_CASE("RV32I: a jump, branch or call to a .GLOBAL label in the same section 
     CHECK(relocs[2].offset == 8);
 }
 
+// SPEC-ELF-15
 TEST_CASE("A jump to a fixed address is a distance in bin, a symbol-less relocation in -f elf") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -425,6 +503,7 @@ TEST_CASE("A jump to a fixed address is a distance in bin, a symbol-less relocat
     CHECK(reloc.offset == 2);
 }
 
+// SPEC-ELF-13, SPEC-LIM-8
 TEST_CASE("A relocation field that isn't byte-aligned is reported for elf only") {
     const nlohmann::json cpu = nlohmann::json::parse(R"({"cpuName":"unaligned",
         "description":{"regCount":8,"addressBits":16,"byteOrder":"little"},
@@ -456,6 +535,7 @@ TEST_CASE("A fixed-address pcrel field that isn't byte-aligned is reported for e
                              "byte-aligned, so -f elf can't relocate it\n");
 }
 
+// SPEC-ELF-14
 TEST_CASE("machine.description.relOffset sets a pcrel relocation's addend") {
     std::string diagnosticsText;
     const std::string source = ".EXTERN far\nB far\n";
@@ -469,6 +549,7 @@ TEST_CASE("machine.description.relOffset sets a pcrel relocation's addend") {
     CHECK(sectionRelocations(bom.sections.front()).front().addend == -2); // the next instruction is 2 bytes past it
 }
 
+// SPEC-DIR-9, SPEC-DIR-22, SPEC-ELF-11
 TEST_CASE("In -f elf, a label in a data slot gets an addr relocation of the slot's width") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -492,6 +573,7 @@ TEST_CASE("In -f elf, a label in a data slot gets an addr relocation of the slot
     CHECK(relocs[3].size == 2);
 }
 
+// SPEC-SRC-22
 TEST_CASE(".SET names are not exported to the ELF symbol table") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -500,6 +582,7 @@ TEST_CASE(".SET names are not exported to the ELF symbol table") {
     CHECK(bom.symbols.values().contains("LAB"));
 }
 
+// SPEC-MF-59, SPEC-ELF-13, SPEC-LIM-8
 TEST_CASE("A field with its own relocation type relocates the whole instruction, against the symbol") {
     std::string diagnosticsText;
     const Bom bom = assembleText(kAddressPartsSource, addressPartsCpu(), diagnosticsText, {.format = "elf"});
@@ -516,6 +599,7 @@ TEST_CASE("A field with its own relocation type relocates the whole instruction,
     CHECK(relocations[2].addend == 4);
 }
 
+// SPEC-MF-59, SPEC-ELF-13
 TEST_CASE("RELA clears just a whole-instruction relocation's field; REL can't hold one") {
     std::string diagnosticsText;
     const Bom bom = assembleText(kAddressPartsSource, addressPartsCpu(), diagnosticsText, {.format = "elf"});
@@ -562,6 +646,7 @@ uint32_t bigEndianSectionOffset(const std::string& image, uint32_t type) {
 }
 } // namespace
 
+// SPEC-MF-23, SPEC-ELF-1
 TEST_CASE("A big-endian CPU's ELF is ELFDATA2MSB, every header, symbol and relocation field most significant byte first") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -584,6 +669,7 @@ TEST_CASE("A big-endian CPU's ELF is ELFDATA2MSB, every header, symbol and reloc
     CHECK(bigEndian32(image, rela + offsetof(Elf32_Rela, r_addend)) == 0x12345);
 }
 
+// SPEC-ELF-24
 TEST_CASE("-g: the DWARF sections and their relocations, only when asked for") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string source = base + "/examples/AMD64.asm";
@@ -608,6 +694,21 @@ TEST_CASE("Without -g, no DWARF sections") {
     CHECK(!without.contains(".debug_line"));
 }
 
+// SPEC-ELF-26
+TEST_CASE("-g with no instructions in a code section: no debug sections") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    const Bom bom = assembleText(".DATA\nvalue: .LONG 7\n", base + "/machines/AMD64.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    std::ostringstream image;
+    ElfWriter(DebugSource{.name = "data.asm", .directory = "/work", .producer = "ptasm test"}).write(bom, image);
+    const std::map<std::string, SectionHeader> sections = readSectionHeaders(image.str());
+    CHECK(sections.contains(".data"));
+    CHECK(!sections.contains(".debug_info"));
+    CHECK(!sections.contains(".debug_line"));
+}
+
+// SPEC-ELF-25
 TEST_CASE("-g needs an absolute relocation type for 32-bit offsets and for addresses") {
     const std::string base = PTASM_SOURCE_DIR;
     nlohmann::json machine = readJson(base + "/machines/MSP430.json");
@@ -627,6 +728,7 @@ TEST_CASE("-g needs an absolute relocation type for 32-bit offsets and for addre
     CHECK(quiet.str().find("-g needs") == std::string::npos);
 }
 
+// SPEC-ELF-25
 TEST_CASE("dwarfAddressSize: the address bits rounded up to 2, 4 or 8 bytes") {
     CHECK(dwarfAddressSize(16) == 2);
     CHECK(dwarfAddressSize(24) == 4);
@@ -634,6 +736,7 @@ TEST_CASE("dwarfAddressSize: the address bits rounded up to 2, 4 or 8 bytes") {
     CHECK(dwarfAddressSize(64) == 8);
 }
 
+// SPEC-SRC-16, SPEC-EXPR-11, SPEC-MF-60, SPEC-SEM-27, SPEC-ELF-9, SPEC-ELF-21
 TEST_CASE("RV32I's %pcrel_hi/%pcrel_lo pairs and numbered labels (plan 0.2:E3.T1): llvm-mc's bytes") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -686,6 +789,7 @@ TEST_CASE("RV32I's %pcrel_hi/%pcrel_lo pairs and numbered labels (plan 0.2:E3.T1
     CHECK(object.str().find(".L1@") == std::string::npos);
 }
 
+// SPEC-EXPR-12, SPEC-MF-31, SPEC-ELF-20
 TEST_CASE("GOT access (plan 0.2:E2.A5): the linker's, against the symbol itself, as GNU as and llvm-mc write it") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -728,6 +832,7 @@ TEST_CASE("GOT access (plan 0.2:E2.A5): the linker's, against the symbol itself,
     CHECK(relocations[1].fieldMask.empty());
 }
 
+// SPEC-DIR-33, SPEC-DIR-34, SPEC-MF-70, SPEC-SEM-20, SPEC-SEM-21, SPEC-SEM-25
 TEST_CASE("isPic() (plan 0.2:E2.A5): .option pic and --pic make RISC-V's la the GOT's, as GNU as and llvm-mc") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -751,11 +856,15 @@ TEST_CASE("isPic() (plan 0.2:E2.A5): .option pic and --pic make RISC-V's la the 
     CHECK(typesOf(".option pic\nla a0, 12\n", false).empty());
     // call f@plt is call f: R_RISCV_CALL_PLT (19), as both read it.
     CHECK(typesOf("call f@plt\ntail f@plt\n", false) == std::vector<int>{19, 19});
+    // .option norelax is accepted: ptasm asks for no relaxation anyway.
+    assembleText(".text\n.option norelax\n", base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
     // Another .option is still an error.
     assembleText(".text\n.option rvc\n", base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
     CHECK(diagnosticsText == "test.asm:2: error: .option is read as .option pic, .option nopic or .option norelax only\n");
 }
 
+// SPEC-SRC-16, SPEC-EXPR-11, SPEC-ELF-21
 TEST_CASE("Numbered labels and %pcrel_lo: what isn't one") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -784,6 +893,7 @@ TEST_CASE("Numbered labels and %pcrel_lo: what isn't one") {
     CHECK(errorsOf("07: nop\n7: j 7b\nj 7f\n7: nop\n").empty());
 }
 
+// SPEC-SEM-20, SPEC-SEM-21
 TEST_CASE("RV32I's lla of a constant (plan 0.2:E3.A13): li's instructions, as GNU as and llvm-mc write them") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -797,6 +907,17 @@ TEST_CASE("RV32I's lla of a constant (plan 0.2:E3.A13): li's instructions, as GN
                                                      0x97, 0x07, 0x00, 0x00, 0x93, 0x87, 0x07, 0x00});
 }
 
+// SPEC-LIM-4
+TEST_CASE("RV32I: TLS models other than local-exec are refused, never written wrongly") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    assembleText(".text\nauipc a0, %tls_ie_pcrel_hi(x)\nla.tls.gd a1, x\n", base + "/machines/RV32I.json", diagnosticsText,
+                 {.format = "elf"});
+    CHECK(diagnosticsText.find("test.asm:2: error: AUIPC has no 'reg, %tls_ie_pcrel_hi(") != std::string::npos);
+    CHECK(diagnosticsText.find("test.asm:3: error: 'LA.TLS.GD' isn't an instruction of RV32I") != std::string::npos);
+}
+
+// SPEC-DIR-25, SPEC-MF-57, SPEC-ELF-7, SPEC-ELF-19
 TEST_CASE("RV32I's TLS markers (plan 0.2:E3.A11): %tprel_add relocates and fills no bits, against the symbol") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -819,6 +940,7 @@ TEST_CASE("RV32I's TLS markers (plan 0.2:E3.A11): %tprel_add relocates and fills
     // gcc-tls-rv32i's (GCC's static __thread buffer, against GNU as's object).
 }
 
+// SPEC-DIR-31, SPEC-MF-32
 TEST_CASE("e_flags from the machine file's elf.flags (plan 0.2:E4.A11): OR1K's .nodelay, as GNU as writes it") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -847,6 +969,7 @@ TEST_CASE("e_flags from the machine file's elf.flags (plan 0.2:E4.A11): OR1K's .
     }));
 }
 
+// SPEC-MF-30, SPEC-ELF-2
 TEST_CASE("An empty source writes a valid empty object (plan 0.2:E4.A13), as GNU as and llvm-mc do") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -900,6 +1023,7 @@ TEST_CASE("An empty source writes a valid empty object (plan 0.2:E4.A13), as GNU
     CHECK((whole && bigEndian32(nodelay, kFlagsOffset) == 1));
 }
 
+// SPEC-MF-35, SPEC-ELF-17, SPEC-LIM-1
 TEST_CASE("RV32I's label differences in data (plan 0.2:E3.A12): ADD/SUB pairs, as GNU as and llvm-mc write them") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -931,6 +1055,7 @@ TEST_CASE("RV32I's label differences in data (plan 0.2:E3.A12): ADD/SUB pairs, a
           std::vector<std::uint8_t>{0x89, 0x67, 0x45, 0x23, 0x01, 0x00, 0x00, 0x00});
 }
 
+// SPEC-DIR-16, SPEC-MF-80
 TEST_CASE(".dword only where the machine file gives its width (plan 0.2:E3.A12): RISC-V's, not x86's") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -944,4 +1069,25 @@ TEST_CASE(".dword only where the machine file gives its width (plan 0.2:E3.A12):
     CHECK(std::ranges::any_of(problems, [](const std::string& problem) {
         return problem == R"(syntaxes.gas: "dword" is .dword's width in bits: 16, 32 or 64)";
     }));
+}
+
+// SPEC-DIAG-9
+TEST_CASE("-f elf for a machine with no eMachine warns: EM_NONE objects are refused by standard linkers") {
+    Machine machine;
+    machine.elf = Elf{};
+    std::ostringstream none;
+    Diagnostics noneDiagnostics(none);
+    ElfWriter().checkMachine(machine, noneDiagnostics);
+    noneDiagnostics.flush();
+    CHECK(noneDiagnostics.errorCount() == 0);
+    CHECK(noneDiagnostics.warningCount() == 1);
+    CHECK(none.str().find("EM_NONE") != std::string::npos);
+
+    constexpr int kAmd64 = 62;
+    machine.elf->eMachine = kAmd64;
+    std::ostringstream named;
+    Diagnostics namedDiagnostics(named);
+    ElfWriter().checkMachine(machine, namedDiagnostics);
+    namedDiagnostics.flush();
+    CHECK(namedDiagnostics.warningCount() == 0);
 }

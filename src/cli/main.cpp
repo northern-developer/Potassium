@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "ptasm/assembler/Bom.h"
+#include "ptasm/cli/Identity.h"
 #include "ptasm/cpu/Form.h"
 #include "ptasm/writers/ObjectWriter.h"
 #include "ptasm/cli/Cli.h"
@@ -281,11 +282,12 @@ bool writeTo(const std::string& path, std::ios::openmode mode, const std::string
 
 // -l/--list: a bare -l prints the listing to stdout, otherwise to the
 // given file. False only when the listing file can't be opened.
-bool writeListOutput(const std::optional<std::string>& listPath, const Bom& bom, Diagnostics& diagnostics) {
+bool writeListOutput(const std::optional<std::string>& listPath, const std::string& ident, const Bom& bom,
+                     Diagnostics& diagnostics) {
     if (!listPath.has_value()) {
         return true;
     }
-    const ListingWriter exporter;
+    const ListingWriter exporter(ident);
     return writeTo(listPath->empty() ? std::string("-") : *listPath, std::ios::out, "listing file", diagnostics,
                    [&](std::ostream& stream) { exporter.write(bom, stream); });
 }
@@ -403,11 +405,15 @@ int run(const Options& options, Diagnostics& diagnostics) {
     // A broken cpu.json would only produce a cascade of follow-on errors,
     // so stop here if it has any.
     auto const sourceMap = std::make_shared<SourceMap>();
+    std::optional<LoadedCpu> loaded = loadCpuFile(options.cpuPath, diagnostics, options.model);
+    // Before the Bom takes the Machine: the identity names it.
+    std::string const ident = loaded.has_value() && options.ident ? identity(*loaded) : std::string();
     std::unique_ptr<ObjectWriter> const writer = options.format->make(WriterSettings{
-        .pad = options.pad, .debug = options.debug, .sourceName = options.sourcePath,
+        .pad = options.pad, .debug = options.debug,
+        .ident = ident,
+        .sourceName = options.sourcePath,
         .directory = options.debug ? std::filesystem::current_path().string() : std::string(),
         .sourceMap = sourceMap});
-    std::optional<LoadedCpu> loaded = loadCpuFile(options.cpuPath, diagnostics, options.model);
     if (loaded.has_value()) {
         writer->checkMachine(loaded->machine, diagnostics);
     }
@@ -431,7 +437,7 @@ int run(const Options& options, Diagnostics& diagnostics) {
                  diagnostics, [&](std::ostream& stream) { writer->write(bom, stream); })) {
         return 1;
     }
-    if (!writeListOutput(options.listPath, bom, diagnostics)) {
+    if (!writeListOutput(options.listPath, ident, bom, diagnostics)) {
         return 1;
     }
     std::vector<std::string> read = loaded->files;
@@ -443,7 +449,8 @@ int run(const Options& options, Diagnostics& diagnostics) {
     }
     diagnostics.flush(); // any warnings, before -v's summary
     printVerboseSummary(options);
-    return 0;
+    // -w wrote the output with something left out (SPEC §1): not a success.
+    return diagnostics.downgradedCount() > 0 ? 2 : 0;
 }
 
 } // namespace

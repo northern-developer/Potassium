@@ -9,6 +9,11 @@ when it moves into an Epic.
   with clang's objects.
 
 - **Macros** (`.MACRO`/`.ENDM`): a whole Epic, and a grammar design.
+- **GCC's `-g` line directives** (the user, 2026-12-02, 0.2:E14.T6): `.file N "name"`
+  and `.loc`, read into the DWARF line table as GNU as builds it from them, so a C
+  program assembled by ptasm is debugged by its C lines under QEMU and Renode. Until
+  then they are a clear error (0.2.5). A grammar change: `.file` takes a number
+  before its string.
   The machine file's psABI code sequences (GOT setup, TLS access) could
   then be offered as ready-made macros.
 - **Instruction-set states**, designed alongside
@@ -98,6 +103,21 @@ when it moves into an Epic.
   front end for writing machine files -- an editor, validator and
   tester, with some auto-completion and helpers. Possibly a task for
   another developer.
+  - **A machine-file linter** (the user, 2026-12-02, 0.2:E14.T6): doubtful but legal
+    content, reported as advice rather than as the assembler's warnings: a field no format
+    uses, a format no instruction uses, a mode set with one member, an alias that shadows
+    nothing. The assembler keeps every machine-file problem an error (`-w` aside).
+  - **Instruction-format diagrams** (tried 2026-12-02, 0.2:E13.A8): each
+    form's bit layout drawn from `--dump-forms` as a Graphviz HTML-like
+    table (bit numbers above, each field's width proportional to its
+    bits, fixed bits' values shown), which Doxygen embeds from a `\dot`
+    block as inline SVG. A prototype draws RV32I's ADD, BEQ and JAL
+    correctly, split immediates included (BEQ's offset as `[12]`,
+    `[10:5]`, `[4:1]`, `[11]`, with a line saying how they assemble).
+    Limits: a table, so no arrows from pieces to the value's bits; 1-bit
+    pieces need short labels; HTML output only. Alternatives that draw
+    bitfields natively (WaveDrom's, Mermaid's packet diagram) Doxygen
+    can't render without pre-rendered SVGs or a script.
 - **Editor support**: a syntax-highlighting grammar, later a language
   server.
 
@@ -123,6 +143,13 @@ when it moves into an Epic.
   the symbols' offsets in `.bss` (it links and runs the same). A
   possible fix: an `elf` key, like `padSections` and `defaultSections`,
   set in RV32I.json and OR1K.json.
+- **A round trip that reads compiler output** (from 0.2:E13.T3,
+  2026-12-02): `tests/isa_roundtrip.py` reads plain instruction sources
+  only: no syntax option, and no operand left to a linker. Reading a
+  user's compiler output needs both, comparing a relocated operand by
+  its relocation. It would give I386 and MSP430, which have no
+  reference assembler, an independent check of real programs, and the
+  CPUs with one a second check besides the reference comparison.
 
 ## Dropped
 

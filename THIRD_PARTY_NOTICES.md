@@ -9,8 +9,10 @@ components, under their own licenses:
 | CLI11 2.7.2 | compiled into `ptasm` | BSD-3-Clause |
 | nlohmann/json 3.12.0 | header-only, compiled into `ptasm` | MIT |
 | doctest | the tests only | MIT |
+| doxygen-awesome-css 2.5.0 | the API documentation's theme (the `docs` preset) only; fetched by stlab cpp-library | MIT |
 | CPM.cmake | the build; a copy is `cmake/CPM.cmake` (Copyright (c) 2019-2023 Lars Melchior and contributors) | MIT |
-| stlab cpp-library 5.7.0 | the build; `.clang-format`, `.gitignore`, `.gitattributes`, `.vscode/` and `CMakePresets.json` began as its templates | BSL-1.0 |
+| stlab cpp-library 5.7.0 | the build; `.clang-format`, `.gitignore`, `.gitattributes`, `.vscode/`, `CMakePresets.json` and `docs/DoxygenLayout.xml` began as its templates | BSL-1.0 |
+| Eclipse S-CORE `process_description` (commit 7d05f03) | the standards' clause and practice titles in `docs/qualification/COMPLIANCE.md`, and the sections of its Tool Verification Report template that `scripts/validate.py`'s report follows; no code | Apache-2.0 |
 
 ## ANTLR 4 runtime and tool 4.13.2 (BSD-3-Clause)
 
@@ -154,3 +156,13 @@ FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
 ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
+
+## Eclipse S-CORE process_description (Apache-2.0)
+
+The Automotive SPICE base-practice and generic-practice titles, and the
+clause IDs, in `docs/qualification/COMPLIANCE.md` were taken from
+<https://github.com/eclipse-score/process_description> at commit 7d05f03,
+which is licensed under the Apache License, Version 2.0
+(<https://www.apache.org/licenses/LICENSE-2.0>); its copyright holders are
+named in that repository. Only the IDs and short titles are used, not its
+text, and none of it is compiled into ptasm.

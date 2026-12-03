@@ -72,15 +72,31 @@ A bare `-m` name is looked up in `$PTASM_MACHINES`, then the installed
 
 - `docs/DESIGN.md` -- what ptasm is for, and the model it's built on.
   Start here.
+- `docs/REQUIREMENTS.md` -- what ptasm must do for its users; SPEC
+  refines each.
 - `docs/SPEC.md` -- the command line, source language, directives,
   the cpu.json format, output formats and diagnostics. Its command
   line is also the man page, `ptasm.1` (`man ptasm` once installed).
 - `docs/USERS_GUIDE.md` -- writing a cpu.json for your own CPU.
 - `docs/cpus/` -- notes on each included target.
-- `docs/GETTING_STARTED.md` -- building, testing and contributing.
+- `docs/GETTING_STARTED.md` -- building, testing and contributing;
+  `docs/VERIFICATION.md` -- how ptasm is verified, and each release's
+  report.
 - `docs/ARCHITECTURE.md` -- how the code is organized.
 - `ROADMAP.md` and `plan/` -- where ptasm is going, release by release.
-- `CHANGELOG.md` -- what changed in each release; `CONTRIBUTING.md` -- how to contribute.
+- `CHANGELOG.md` -- what changed in each release; `CONTRIBUTING.md` -- how to contribute;
+  `docs/PROCESS.md` -- how problems and changes are handled;
+  `docs/CONFIGURATION.md` -- versions, releases and dependencies.
+- `docs/SAFETY_MANUAL.md`, `docs/KNOWN_DEFECTS.md` and
+  `docs/qualification/` -- for qualifying ptasm as a software tool
+  (ISO 26262-8 clause 11): its assumptions of use, every defect found
+  in a release, the tools it is built and checked with, its bill of
+  materials and cybersecurity note, a tool classification to start from, each requirement's
+  tests (`TRACE.md`), the change record (`CHANGES.md`), a compliance map (`COMPLIANCE.md`), and a validation kit to run in your own setup
+  (`scripts/validate.py`). ptasm is designed to support qualification;
+  it is not certified, and at 0.x it is for evaluation and early adoption
+  (the safety manual, "Intended use").
+- `SECURITY.md` -- how to report a defect or a vulnerability.
 
 ## License
 

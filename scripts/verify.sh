@@ -17,7 +17,11 @@
 #                           report (build/coverage/report.txt, no gate);
 #                           clang's static analyzer on src/; and fuzzing
 #                           (scripts/fuzz.sh, PTASM_FUZZ_SECONDS each,
-#                           default 60). Implies --tidy.
+#                           default 60). Implies --tidy. Once all pass,
+#                           it writes the verification report,
+#                           docs/qualification/VERIFICATION-REPORT.md
+#                           (scripts/verification-report.py), for the
+#                           release's commit.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -40,7 +44,7 @@ for preset in test asan; do
     echo "== $preset"
     [ -d "build/$preset" ] || cmake --preset "$preset" > /dev/null
     cmake --build --preset "$preset"
-    ctest --preset "$preset" --output-on-failure
+    ctest --preset "$preset" --output-on-failure --output-junit "$PWD/build/$preset/verify-junit.xml"
 done
 
 if $check_golden; then
@@ -106,7 +110,7 @@ if $release; then
     echo "== release: -O2 build; every example under Valgrind, determinism and ELF lint"
     cmake --preset release "${configure_args[@]}" > /dev/null
     cmake --build --preset release
-    ctest --preset release --output-on-failure
+    ctest --preset release --output-on-failure --output-junit "$PWD/build/release/verify-junit.xml"
 
     echo "== release: coverage"
     cmake --preset coverage "${configure_args[@]}" > /dev/null
@@ -144,6 +148,14 @@ PYTHON
     echo "== release: fuzzing, ${PTASM_FUZZ_SECONDS:-60}s per harness"
     scripts/fuzz.sh "${PTASM_FUZZ_SECONDS:-60}"
     echo "== release: MemorySanitizer -- optional, skipped (needs an MSan-instrumented libc++)"
+
+    echo "== release: the API documentation (libptasm's headers, every declaration documented)"
+    cmake --preset docs > /dev/null
+    cmake --build --preset docs
+
+    echo "== release: the verification report"
+    python3 -I scripts/verification-report.py --out docs/qualification/VERIFICATION-REPORT.md \
+        --fuzz-seconds "${PTASM_FUZZ_SECONDS:-60}"
 fi
 
 echo "verify: all checks passed"

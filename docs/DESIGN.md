@@ -13,10 +13,12 @@ studied. The instruction set is data, not code: one JSON file (a
 *cpu.json*, or *machine file*) describes a CPU, and the same assembler
 serves every CPU described that way.
 
-It is the first of a planned set of tools sharing that one description:
-an assembler (this), then a QEMU CPU model and an LLVM backend
-(`ROADMAP.md`, Goals). So the cpu.json is designed to say what a CPU
-*is*, not just how an assembler should behave.
+It is the first of a planned set of tools sharing that one description
+(`ROADMAP.md`, Goals): the assembler (this); `ptsim`, which writes QEMU
+and Renode CPU models; `ptbsp`, which writes board support and runtimes;
+`ptllvm`, which writes an LLVM backend; and a Ghidra processor module.
+So the machine file is designed to say what a CPU *is* and what each
+instruction *does*, not just how an assembler should encode it.
 
 ## 2. Principles
 
@@ -29,13 +31,17 @@ an assembler (this), then a QEMU CPU model and an LLVM backend
    with any error writes no output at all. A wrong byte is worse than
    no byte.
 3. **Familiar source.** Source looks like what GNU `as` (GAS) and MASM
-   users already write: Intel or AT&T syntax, GAS directive names and
-   behavior, MASM-style listings. Where ptasm differs, it says so.
+   users already write: Intel or AT&T syntax, or a CPU's own syntax as
+   GAS writes it (RISC-V's `sw ra, 12(sp)`); GAS's directive names and
+   behavior, as compilers write them; MASM-style listings. Where GNU as
+   and llvm-mc agree, ptasm follows them; where ptasm differs, it says
+   so.
 4. **Real outputs, checked by real tools.** ELF objects link with `ld`
-   and `ld.lld` and read with `objdump` and `readelf`; the real targets
-   (AMD64, i386, MSP430, RV32I, OpenRISC 1000) are compared with what
-   GCC or clang produce for the same program, linked, and run where an
-   emulator or the host can run them.
+   and `ld.lld` and read with `objdump` and `readelf`; for the real
+   targets (AMD64, i386, MSP430, RV32I, OpenRISC 1000), GCC's and
+   clang's output assembles to the same object GNU as or llvm-mc
+   makes, and programs are linked and run where an emulator or the host
+   can run them.
 5. **One concept, one word.** The same term means the same thing in the
    docs, the code and the messages (`docs/SPEC.md` §12, the glossary).
 
@@ -68,38 +74,62 @@ source line ──► operands ──► modes ──► form ──► encoding
    order, plus *relocations* for any field the linker must finish.
 
 Because modes are the same for every CPU, a cpu.json never parses
-source, and a source file never names a field.
+source, and a source file never names a field. A register is written
+`R<n>` or by its name in the machine file's register list (`rax`, `a0`,
+`r9`); both are the same register.
 
-## 4. The cpu.json
+## 4. The machine file
 
-A cpu.json has two halves:
+A machine file (a *cpu.json*) has three parts:
 
-- **What the CPU is** -- `description` (registers, address width, byte
-  order, where PC-relative distances count from) and, optionally, `elf`
-  (the ELF machine number, class and relocation types). Every tool that
-  shares the file reads this half.
-- **How its instructions are encoded** -- `fields`, `formats`, `modes`,
-  `operandSets`, `modeSets` and `instructions`. A *mode set* describes
-  a family of instructions that share encodings and differ only in
-  their opcode, so a regular ISA is a few families, not hundreds of
-  rules; an irregular instruction lists its own `forms`.
+- **What the CPU is**: `description` (address width, byte order, the
+  general registers, where PC-relative distances count from), the
+  register list (`registers`: names, widths, parts of registers,
+  register spaces such as OR1K's SPRs and RISC-V's CSRs, flags), and,
+  optionally, `elf` (the ELF machine, class, relocation types, header
+  flags, build attributes) and `abi` (the calling convention).
+- **How its instructions are encoded**: `fields`, `formats`, `modes`,
+  `operandSets`, `modeSets` and `instructions`, with `syntaxes` for the
+  directives whose meaning differs by CPU and `nops` for padding. A
+  *mode set* describes a family of instructions that share encodings
+  and differ only in their opcode, so a regular ISA is a few families,
+  not hundreds of rules; an irregular instruction lists its own `forms`.
+  A *pseudo-instruction* (`becomes`) is written as the instructions it
+  expands to.
+- **What its instructions do**: each instruction's *semantics*
+  (`sem`), in a small notation of micro-operations, from which ptasm
+  works out facts every tool needs: the registers read and written, the
+  control flow, loads and stores. The assembler doesn't need them; the
+  other tools do, and ptasm checks them when the file loads.
+
+A file may build on others: `include` reads other machine files first,
+`replace` changes what they gave, and *models* (`models`,
+`defaultModel`, `--model`) name variants of one CPU, such as RISC-V's
+extensions. The system and board layers, what an emulator and board
+support need beyond the instruction set, come with 0.3.
 
 The file is checked completely when it loads: every name it refers to
 exists, every bit of every instruction form is filled exactly once,
-every constant fits. A broken cpu.json is reported before any source is
-read. `machines/cpu_schema.json` checks its structure too.
+every constant fits, every semantics parses. A broken machine file is
+reported before any source is read. `machines/cpu_schema.json` checks
+its structure too.
 
 ## 5. Source, sections and symbols
 
-- **Two syntaxes, one language.** Intel and AT&T differ only in how an
-  instruction's operands are written; directives, labels, data and
-  comments are shared.
+- **Syntaxes, one language.** Intel, AT&T and a CPU's own syntax
+  differ only in how an instruction's operands are written;
+  directives, labels, data and comments are shared.
+- **Compiler output** is read as GNU as reads it: GAS's expressions,
+  sections with flags, `.type` and `.size`, `.cfi_*` unwind
+  directives, `.include`, position-independent code (`.option pic`,
+  the GOT), build attributes.
 - **Sections** follow GAS: `.TEXT`/`.DATA`/`.BSS`/`.SECTION` open named
   sections, each with its own location counter, laid out after any
   absolute content; `.ORG` starts an absolute section at a fixed
   address, for flat images and ROMs.
-- **Symbols**: labels, constants (`.EQU`, fixed; `.SET`, redefinable,
-  seen at that point in the file, as in GAS), `.GLOBAL` and `.EXTERN`.
+- **Symbols**: labels, constants (`N .EQU v`, fixed; `.SET`, and GAS's
+  `.equ N, v`, redefinable, seen at that point in the file, as in GAS),
+  `.GLOBAL` and `.EXTERN`.
   Labels may be used before they're defined.
 
 ## 6. Outputs
@@ -108,39 +138,45 @@ read. `machines/cpu_schema.json` checks its structure too.
 |---|---|
 | `bin` | A flat memory image: ROMs, simulators, boot code. |
 | `hex`, `srec` | Intel HEX and Motorola S-records, for programmers and loaders; 32-bit addresses. |
-| `elf` | A relocatable object, 32- or 64-bit, either byte order, for `ld`/`ld.lld`; the only format that can leave symbols to a linker. |
+| `elf` | A relocatable object, 32- or 64-bit, either byte order, for `ld`/`ld.lld`; the only format that can leave symbols to a linker. With `-g`, DWARF 5 line information; from `.cfi_*`, unwind tables. |
 | listing (`-l`) | Every line with its address and bytes, then the sections and symbols, as MASM prints them. |
 
 Every format is written from the same finished build (the *BOM*), so
-they always agree on addresses and bytes.
+they always agree on addresses and bytes. Each format with room for it
+(ELF's `.comment` and DWARF producer, the S-record header, the listing)
+names what made it: ptasm's version and commit, the machine, its model
+and a hash of the machine as loaded; `--no-ident` leaves it out.
 
 ## 7. Diagnostics
 
 Every message has a file, a line where there is one, and a category
-that decides whether it's an error or a warning (`docs/SPEC.md` §9).
-A run reports every problem it finds, sorted, then writes nothing if
-any is an error. `-w` turns cpu.json problems and missing encodings
-into warnings while a cpu.json is being written, so a partial CPU can
-still be tried.
+that sets its level (`docs/SPEC.md` §9): *fatal* (ptasm can't go on
+with that input), *error* (reported, and the run goes on to find the
+rest) or *warning* (the output is still written). A run reports every
+problem it finds, sorted, then writes nothing if any is fatal or an
+error, and exits 1; as text, JSON or SARIF (`--diagnostics-format`).
+`-w` turns cpu.json problems and missing encodings into warnings while a
+cpu.json is being written, so a partial CPU can still be tried; a run
+that left something out that way exits 2, never 0.
 
 ## 8. What ptasm is not (yet)
 
 - Not a linker: `-f elf` leaves linking to `ld`.
-- Not a GAS replacement for compiler output: GCC's full output (its
-  directives, pseudo-instructions, debug info) isn't accepted yet
-  (0.2:E2.T1).
-- No macros, no multiplication or parentheses in expressions, no
-  forward references in `.EQU`/`.ORG`/`.ALIGN`/`.SPACE`
-  (`docs/SPEC.md` §11).
-- Register names are `R0`, `R1`, ...; CPU-specific names (`RAX`, `SP`)
-  come with 0.2:E1.T1.
+- No source macros (`.macro`, `.rept`).
+- No linker relaxation, and no TLS model but local-exec
+  (`docs/SPEC.md` §11, with the other known limitations).
+- `.ORG` and `.ALIGN` can't refer forward; values are at most 64 bits.
+- GCC's `-g` line directives (`.file N`, `.loc`) aren't read: ptasm
+  writes its own line information with `-g`.
 
 ## 9. Where to read next
 
 | To | Read |
 |---|---|
+| see what ptasm must do, requirement by requirement | `docs/REQUIREMENTS.md`, then `docs/SPEC.md` |
 | use the command line, directives, operand syntax | `docs/SPEC.md` §1-5 |
 | describe a CPU | `docs/USERS_GUIDE.md`, then `docs/SPEC.md` §6-7 |
 | see a real target | `docs/cpus/` and `machines/` |
 | build and test ptasm | `docs/GETTING_STARTED.md` |
 | change ptasm | `docs/ARCHITECTURE.md` |
+| use ptasm where a tool must be qualified | `docs/SAFETY_MANUAL.md`, `docs/qualification/` |

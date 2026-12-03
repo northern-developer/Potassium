@@ -17,11 +17,21 @@ Make ptasm installable and its outputs richer.
 
 **Status:** Completed (0.1.3), 2026-11-17: long data wraps in rows of 16 bytes as four-byte words (`005C  64 6F 6E 65  0A`); the most words, a power of two, that fit 80 columns beside the address. Reopened as polish 2026-11-23, and closed as done by the user 2026-12-01.
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.1.3
+
 Show data as sets of words, up to what fits an 80-column page.
 
 ### A3: An install-time machine file location
 
 **Status:** Completed (0.1.2), 2026-11-12: `cmake --install --component ptasm` installs `ptasm`, `machines/` (`share/ptasm/machines`) and the licenses; a bare `-m` name is looked up in `$PTASM_MACHINES`, the installed folder, then the source tree's (`install-finds-machines`)
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** install-finds-machines
+- **Released in:** 0.1.2
 
 Today `-m`'s bare names resolve to a path compiled in from the source tree; an installed ptasm needs an install folder, a prefix-relative default and an override.
 
@@ -34,11 +44,21 @@ E12.A4, the linking Epic.
 
 **Status:** Completed (0.1.3), 2026-11-16: each folder with "(not found)" if missing; files without a `cpuName` (`cpu_schema.json`) are left out
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.1.3
+
 List the machine files a bare `-m` name can find, with each CPU's name; useful once ptasm is installed. Each folder in lookup order (`$PTASM_MACHINES`, the installed folder, the source tree's), then its machine files with their `cpuName`; a name hidden by the same name in an earlier folder is marked "(shadowed)".
 
 ### A6: Dependency output (`-MD`)
 
 **Status:** Completed (0.1.3), 2026-11-16: as GCC, the default file is the output's path with its extension replaced by `.d` (`prog.o` -> `prog.d`); written only when the output is (`cli-errors-block-output`). GCC's one-dash spellings are mapped to CLI11's `--MD`/`--MF` before parsing
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** cli-errors-block-output
+- **Released in:** 0.1.3
 
 Write the files a run read (source, includes, the machine file) as a make rule, for build systems. As GCC's flags: `-MD` writes `<output>.d`, and `-MF file` names it; in 0.1.3 the rule lists the source and the machine file (`.INCLUDE` adds its files in 0.2).
 
@@ -46,12 +66,22 @@ Write the files a run read (source, includes, the machine file) as a make rule, 
 
 **Status:** Completed (0.1.3), 2026-11-17: `--diagnostics-format=text|json|sarif`; JSON Lines (file, line, column, severity, message; absent fields left out); one SARIF 2.1.0 log at the end of the run, valid against OASIS's `sarif-schema-2.1.0.json` (checked by hand, the schema isn't vendored); no text summary in either
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.1.3
+
 Messages as JSON or SARIF, for IDEs and CI annotations, beside today's GCC-style text. Both, as `--diagnostics-format=text|json|sarif`, after GCC's `-fdiagnostics-format`: JSON as one object per diagnostic (file, line, column, severity, message); SARIF 2.1.0 for CI annotations; text stays the default.
 
 ### A8: A man page
 
 **Status:** Completed (0.2.3), 2026-11-22 -- at the end of 0.2, once the
 command line settled.
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** man-page-generated; man-page-lint
+- **Released in:** 0.2.3
 
 `ptasm.1`, generated from `docs/SPEC.md`'s option table and installed with the binary.
 
@@ -79,12 +109,22 @@ the whole chain. DWARF register numbers come from the register list
 
 **Status:** Completed (0.1.3), 2026-11-17: `-o -`, `-l -` (the same as a bare `-l`) and `-MF -`; several on stdout come out as the object, the listing, then the rule; `-MD` with `-o -` needs `-MF` (no path to name the rule after); checked against the same outputs written to files (`cli-errors-block-output`)
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** cli-errors-block-output
+- **Released in:** 0.1.3
+
 A listing written with `-l -` landed in a file named `-`, committed by
 mistake with A2 and removed before the 0.1.3 release. GNU tools read `-` as stdout; ptasm now does too.
 
 ### A11: ELF header flags
 
 **Status:** Completed (0.2.4), 2026-11-24 -- for 0.2.4; from the survey of existing CPUs, 2026-11-17
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** test_elf; test_machine_file
+- **Released in:** 0.2.4
 
 `e_flags` from the machine file, by name and value
 (`"flags": { "EF_OR1K_NODELAY": 1 }`), set when the model they
@@ -128,6 +168,11 @@ doesn't have is an error. No shipped target uses it yet: RV32I has no
 
 **Status:** Completed (0.2.3), 2026-11-22 -- found during E4.T3
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.2.3
+
 **Done:** set on every `.rela.*`/`.rel.*` section (checked: GNU as and
 llvm-mc set it for i386's REL too). `compare_elf.py` now compares each
 relocation section's type, flags and entry size; every compiler and GCC
@@ -144,6 +189,11 @@ compare section flags, so a difference like this is caught.
 ### A13: An empty source writes a valid empty object
 
 **Status:** Completed (0.2.4), 2026-11-24 -- the user, 2026-11-24 (an Addendum to E4, "follow gcc/llvm, write a valid empty elf file"); found during E4.A11
+
+- **Type:** problem
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** test_elf
+- **Released in:** 0.2.4
 
 `ptasm -f elf` on a source with nothing in it (or only `.text`, or only
 `.nodelay`) exited 0 and wrote a 0-byte file, which isn't an ELF object

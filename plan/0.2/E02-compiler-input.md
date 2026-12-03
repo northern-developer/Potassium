@@ -17,6 +17,11 @@ Assemble what compilers write: GCC's directives and pseudo-instructions, fuller 
 
 **Status:** Completed (0.2.3), 2026-11-21: `formula`, as the user decided (below).
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** test_errors
+- **Released in:** 0.2.3
+
 **Tested (2026-11-21), GNU as 2.46 (x86-64) and llvm-mc 21: they agree**
 on every case: `2*3+4` 10, `(2+3)*4` 20, `10/3` 3, `-10/3` -3 (toward
 zero), `7%3` 1, `1<<4` 16, `256>>2` 64, `6^3` 5, `~0` -1, `-(5)` -5,
@@ -67,6 +72,11 @@ immediates, displacements, later names, relaxation) and
 
 **Status:** Completed (0.2.3), 2026-11-21: `.equ` and `.space` deferred, as the user decided (below); `.org` stays an error (the wish list), `.align` one too (as both assemblers).
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** compiler-deferred-amd64; test_errors
+- **Released in:** 0.2.3
+
 **Tested (2026-11-21), GNU as 2.46 and llvm-mc 21:** `.equ N, M+1` before
 `M` is defined: both 6; `.equ SIZE, end-start` before the labels: both 3;
 `.space N` before `N`: both allow it; `.balign A` before `A`: both an
@@ -113,6 +123,11 @@ that fits, repeatedly, as llvm-mc does (the user's rule: follow GNU as
 and llvm-mc where they agree -- both pad code with NOPs). Also then:
 zeros in `.bss` are reserved space, and a `.p2align` fill of 0 is.
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.2.3
+
 Needs the cpu.json to say what a NOP is.
 
 ### A4: Addressing-mode decidability
@@ -124,6 +139,11 @@ Whether equivalent Intel and AT&T operands always map to the same mode; fixed if
 ### A5: GOT access to shared-library data
 
 **Status:** Completed (0.2.4), 2026-11-25 -- for 0.2.4
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** link-pic-or1k; link-pic-rv32i; link-shared-amd64
+- **Released in:** 0.2.4
 
 `R_X86_64_GOTPCREL`: a PIE can't reach a library variable through `PC32` or `PLT32`.
 
@@ -223,11 +243,21 @@ on the wish list and in SPEC §11's known limitations.
 
 **Status:** Completed (0.1.3), 2026-11-16: `--defsym` (repeatable); defining the name again in the source, as a label, `.EQU` or `.SET`, is "'X' is already defined by --defsym"; the same name twice, or a register name, is an error. Tests in `test_cli.cpp` and `test_errors.cpp`
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** test_cli; test_errors
+- **Released in:** 0.1.3
+
 Define a constant from the command line, as GAS's `--defsym` and NASM's `-D` do. The value is a number only, so the grammar is untouched; it defines a constant as `.EQU` does, seen in every pass; the same name defined again in the source is an error ("'X' is already defined by --defsym").
 
 ### A7: `.INCLUDE`
 
 **Status:** Completed (0.2.3), 2026-11-22 -- for 0.2.3
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** test_source
+- **Released in:** 0.2.3
 
 Read another source file in place; diagnostics name the included file and line.
 
@@ -253,6 +283,11 @@ the scaling test's code take 1.02 s, from 3.61 s, with identical output.
 Its first half was superseded by E5.T4 (`becomes` compiled into macros)
 the same day.
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.2.3
+
 Found by the release test `perf-scaling-rv32i` (0.2.2): ptasm is
 linear, but slow per line, about 1.5 million instructions a line, 86%
 of it in the ANTLR parse; 1,300 RV32I lines take 1.0 s, 0.35 s without
@@ -270,6 +305,11 @@ Measured with `tests/perf/scaling.py`.
 ### A9: `.space size, fill`
 
 **Status:** Completed (0.2.3), 2026-11-22 -- found during E4.T3
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** test_source
+- **Released in:** 0.2.3
 
 **Done:** tested with GNU as and llvm-mc (x86-64). Both write the
 fill's low byte (`0x1ff` is `ff`, -200 is `38`, 256 is `00`), a size 0

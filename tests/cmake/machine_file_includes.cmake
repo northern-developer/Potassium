@@ -1,6 +1,7 @@
 # Runs the real ptasm CLI (cmake -P) with a machine file that includes
 # another (plan 0.2:E5.T2): it assembles as the included file alone does,
 # and -MD's make rule names both files, so a change to either rebuilds.
+# --no-ident: the identity names each machine, which differ on purpose.
 # Expects PTASM, CONFIG (a complete machine file), SOURCE and WORK.
 
 file(REMOVE_RECURSE "${WORK}")
@@ -8,9 +9,9 @@ file(MAKE_DIRECTORY "${WORK}/lib")
 file(COPY_FILE "${CONFIG}" "${WORK}/lib/base.json")
 file(WRITE "${WORK}/top.json" "{ \"include\": [\"lib/base.json\"], \"replace\": { \"cpuName\": \"TOP\" } }\n")
 
-execute_process(COMMAND "${PTASM}" "${SOURCE}" -m "${CONFIG}" -f elf -o "${WORK}/alone.o"
+execute_process(COMMAND "${PTASM}" "${SOURCE}" -m "${CONFIG}" -f elf --no-ident -o "${WORK}/alone.o"
                 RESULT_VARIABLE alone_result ERROR_VARIABLE alone_errors)
-execute_process(COMMAND "${PTASM}" "${SOURCE}" -m "${WORK}/top.json" -f elf -o "${WORK}/top.o" -MD
+execute_process(COMMAND "${PTASM}" "${SOURCE}" -m "${WORK}/top.json" -f elf --no-ident -o "${WORK}/top.o" -MD
                 RESULT_VARIABLE top_result ERROR_VARIABLE top_errors)
 if(NOT alone_result EQUAL 0 OR NOT top_result EQUAL 0)
     message(FATAL_ERROR "expected both runs to succeed:\n${alone_errors}\n${top_errors}")

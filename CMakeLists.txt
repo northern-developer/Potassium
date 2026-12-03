@@ -7,7 +7,7 @@ include(${cpp-library_SOURCE_DIR}/cpp-library.cmake)
 
 cpp_library_enable_dependency_tracking()
 # The release version, set here; ptasm --version reports it.
-set(PTASM_VERSION 0.2.4)
+set(PTASM_VERSION 0.2.5)
 project(ptasm-core VERSION ${PTASM_VERSION} LANGUAGES CXX)
 # cpp-library otherwise takes its version from the latest git tag.
 set(CPP_LIBRARY_VERSION ${PTASM_VERSION})
@@ -37,12 +37,22 @@ cpp_library_setup(
     NAMESPACE ptasm
     HEADERS assembler/Assembler.h assembler/Encoder.h cpu/Form.h assembler/SourceStatement.h assembler/SymbolTable.h assembler/Layout.h assembler/OperandClassifier.h assembler/AsmParser.h assembler/Bom.h writers/ObjectWriter.h writers/BinWriter.h writers/IntelHexWriter.h writers/SRecordWriter.h
             assembler/Diagnostics.h assembler/SyntaxErrorListener.h cpu/InstructionSet.h
-            writers/ListingWriter.h writers/ElfWriter.h writers/RecordWriter.h cpu/Machine.h cpu/Cpu.h assembler/Syntax.h cli/Formats.h cli/Cli.h
+            writers/ListingWriter.h writers/ElfWriter.h writers/RecordWriter.h cpu/Machine.h cpu/Cpu.h assembler/Syntax.h cli/Formats.h cli/Cli.h cli/Identity.h
     SOURCES assembler/Assembler.cpp assembler/Encoder.cpp assembler/SymbolTable.cpp assembler/Layout.cpp assembler/OperandClassifier.cpp assembler/AsmParser.cpp assembler/GasDirectives.cpp assembler/Includes.cpp writers/BinWriter.cpp writers/IntelHexWriter.cpp writers/SRecordWriter.cpp writers/RecordWriter.cpp writers/ListingWriter.cpp
-            writers/ElfWriter.cpp writers/DwarfWriter.cpp cli/Formats.cpp cli/Cli.cpp writers/ObjectWriter.cpp
+            writers/ElfWriter.cpp writers/DwarfWriter.cpp cli/Formats.cpp cli/Cli.cpp cli/Identity.cpp writers/ObjectWriter.cpp
     TESTS test_examples.cpp test_source.cpp test_encoding.cpp test_elf.cpp test_errors.cpp test_frames.cpp
           test_instruction_set.cpp test_cli.cpp test_diagnostics.cpp test_machine_file.cpp test_semantics.cpp
     REQUIRES_CPP_VERSION 20
+    # The API documentation (plan 0.2:E13.A8): libptasm's headers, the
+    # interface the other tools link; every declaration documented, or the
+    # docs build fails (WARN_AS_ERROR, from cpp-library's template).
+    DOCS_OPTIONS
+        "INPUT = ${CMAKE_CURRENT_SOURCE_DIR}/include/ptasm/cpu ${CMAKE_CURRENT_SOURCE_DIR}/include/ptasm/assembler/Diagnostics.h"
+        # Written into docs/doxygen/ (git-ignored); docs/index.html opens it.
+        "OUTPUT_DIRECTORY = ${CMAKE_CURRENT_SOURCE_DIR}/docs/doxygen"
+        "HTML_OUTPUT = ."
+        # The template's layout without the index groups ptasm has no pages for.
+        "LAYOUT_FILE = ${CMAKE_CURRENT_SOURCE_DIR}/docs/DoxygenLayout.xml"
 )
 
 CPMAddPackage("gh:nlohmann/json@3.12.0")
@@ -74,6 +84,36 @@ target_link_libraries(ptasm-core PRIVATE CLI11::CLI11)
 # Cli.cpp's last folder for a bare -m name: <source>/machines/.
 target_compile_definitions(ptasm-core PRIVATE PTASM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
                                               PTASM_VERSION="${PTASM_VERSION}")
+
+# The commit the source tree is at, for ptasm's identity in its output (plan
+# 0.2:E14.A6): "unknown" outside git. CMake configures again when HEAD moves,
+# so a new commit is never named by an old build. Only Identity.cpp sees it.
+set(PTASM_COMMIT "unknown")
+find_package(Git QUIET)
+if(GIT_FOUND)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --short=12 HEAD
+                    OUTPUT_VARIABLE git_commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE git_result)
+    if(git_result EQUAL 0 AND git_commit)
+        set(PTASM_COMMIT "g${git_commit}")
+        foreach(git_file IN ITEMS HEAD packed-refs)
+            execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --path-format=absolute --git-path ${git_file}
+                            OUTPUT_VARIABLE git_path OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+            if(git_path AND EXISTS "${git_path}")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${git_path}")
+            endif()
+        endforeach()
+        execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}" symbolic-ref -q HEAD
+                        OUTPUT_VARIABLE git_ref OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        if(git_ref)
+            execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}" rev-parse --path-format=absolute --git-path ${git_ref}
+                            OUTPUT_VARIABLE git_path OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+            if(git_path AND EXISTS "${git_path}")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${git_path}")
+            endif()
+        endif()
+    endif()
+endif()
+set_source_files_properties(src/cli/Identity.cpp PROPERTIES COMPILE_DEFINITIONS "PTASM_COMMIT=\"${PTASM_COMMIT}\"")
 if(BUILD_TESTING)
     target_compile_definitions(test_cli PRIVATE PTASM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
                                                 PTASM_VERSION="${PTASM_VERSION}")
@@ -169,6 +209,33 @@ endfunction()
 if(BUILD_TESTING)
     # The real CLI must refuse to write output when there are errors, and
     # write it when -w has downgraded them to warnings.
+    # The options only the binary shows: -p, --org, -v, -I's views, -g's
+    # format check, stdout's order (plan 0.2:E13.T2).
+    add_test(NAME cli-options
+             COMMAND ${CMAKE_COMMAND} -DPTASM=$<TARGET_FILE:ptasm> -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli-options
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/cli_options.cmake)
+    # -f elf's .comment names ptasm's version, unless --no-ident (plan 0.2:E13.A5).
+    # SPEC-CLI-21, SPEC-ELF-4, SPEC-OUT-5, SPEC-OUT-15, SPEC-LST-1
+    add_test(NAME ident-rv32i
+             COMMAND ${CMAKE_COMMAND}
+                     -DPTASM=$<TARGET_FILE:ptasm>
+                     -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/examples/RV32I.asm
+                     -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
+                     -DVERSION=${PTASM_VERSION} -DCOMMIT=${PTASM_COMMIT} -DMODEL=bare-metal
+                     "-DFORMATS=elf$<SEMICOLON>listing"
+                     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ident-rv32i
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/ident.cmake)
+    # SPEC-CLI-21, SPEC-OUT-5, SPEC-OUT-15, SPEC-LST-1
+    add_test(NAME ident-testcpu-0
+             COMMAND ${CMAKE_COMMAND}
+                     -DPTASM=$<TARGET_FILE:ptasm>
+                     -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/examples/TESTCPU-0.asm
+                     -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/TESTCPU-0.json
+                     -DVERSION=${PTASM_VERSION} -DCOMMIT=${PTASM_COMMIT} -DMODEL=
+                     "-DFORMATS=srec$<SEMICOLON>hex$<SEMICOLON>listing$<SEMICOLON>elf"
+                     -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ident-testcpu-0
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/ident.cmake)
+    # SPEC-CLI-5, SPEC-CLI-6, SPEC-CLI-9, SPEC-CLI-24, SPEC-CLI-25, SPEC-CLI-30, SPEC-CLI-33, SPEC-MF-36, SPEC-DIAG-4, SPEC-DIAG-13
     add_test(NAME cli-errors-block-output
              COMMAND ${CMAKE_COMMAND}
                      -DPTASM=$<TARGET_FILE:ptasm>
@@ -177,6 +244,7 @@ if(BUILD_TESTING)
                      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli-errors-block-output
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/cli_errors_block_output.cmake)
     # A machine file that includes another assembles the same; -MD names both.
+    # SPEC-CLI-24
     add_test(NAME machine-file-includes
              COMMAND ${CMAKE_COMMAND}
                      -DPTASM=$<TARGET_FILE:ptasm>
@@ -185,6 +253,7 @@ if(BUILD_TESTING)
                      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/machine-file-includes
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/machine_file_includes.cmake)
     # Each example with an AT&T twin gives the same output from both.
+    # SPEC-SRC-1, SPEC-SRC-2, SPEC-SRC-3, SPEC-EXPR-21
     add_test(NAME att-twins-match-intel
              COMMAND ${CMAKE_COMMAND}
                      -DPTASM=$<TARGET_FILE:ptasm>
@@ -230,6 +299,7 @@ if(BUILD_TESTING)
 
     # RV32I: linked statically with GNU ld and run under QEMU, against GCC.
     if(PTASM_RISCV_GCC AND PTASM_RISCV_LD AND PTASM_QEMU_RISCV32)
+        # SPEC-ELF-27
         ptasm_link_check(link-rv32i rv32i RV32I GCC=${PTASM_RISCV_GCC} LD=${PTASM_RISCV_LD} QEMU=${PTASM_QEMU_RISCV32})
         # And GCC's position-independent code (plan 0.2:E2.A5).
         ptasm_link_check(link-pic-rv32i rv32i-pic RV32I GCC=${PTASM_RISCV_GCC} LD=${PTASM_RISCV_LD}
@@ -248,10 +318,24 @@ if(BUILD_TESTING)
                          -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
                          -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/RV32I-all.asm
                          -DAS=${PTASM_RISCV_AS}
-                         "-DAS_FLAGS=-march=rv32i_zicsr$<SEMICOLON>-mabi=ilp32$<SEMICOLON>-mno-relax"
+                         "-DAS_FLAGS=-march=rv32i_zicsr_zifencei$<SEMICOLON>-mabi=ilp32$<SEMICOLON>-mno-relax"
                          -DOBJCOPY=${PTASM_RISCV_OBJCOPY}
                          -DREGISTER_PREFIX=x
                          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/isa-rv32i
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/isa_reference.cmake)
+    endif()
+    # The same against llvm-mc (plan 0.2:E3.A14).
+    if(PTASM_LLVM_MC AND PTASM_RISCV_OBJCOPY)
+        add_test(NAME isa-rv32i-llvm-mc
+                 COMMAND ${CMAKE_COMMAND}
+                         -DPTASM=$<TARGET_FILE:ptasm>
+                         -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
+                         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/RV32I-all.asm
+                         -DAS=${PTASM_LLVM_MC}
+                         "-DAS_FLAGS=-triple=riscv32$<SEMICOLON>-mattr=+zicsr,+zifencei,-relax$<SEMICOLON>-filetype=obj"
+                         -DOBJCOPY=${PTASM_RISCV_OBJCOPY}
+                         -DREGISTER_PREFIX=x
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/isa-rv32i-llvm-mc
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/isa_reference.cmake)
     endif()
 
@@ -273,10 +357,12 @@ if(BUILD_TESTING)
     if(Python3_FOUND)
         foreach(cpu IN ITEMS rv32i or1k testcpu-0)
             string(TOUPPER ${cpu} machine)
+            # SPEC-SEM-3, SPEC-SEM-4, SPEC-SEM-6, SPEC-SEM-7, SPEC-SEM-12, SPEC-SEM-17
             add_test(NAME semantics-${cpu}
                      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/ptsem.py
                              $<TARGET_FILE:ptasm> ${CMAKE_CURRENT_SOURCE_DIR}/machines/${machine}.json
                              ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${cpu})
+            # SPEC-SEM-17
             add_test(NAME semantics-${cpu}-fail
                      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/ptsem.py
                              $<TARGET_FILE:ptasm> ${CMAKE_CURRENT_SOURCE_DIR}/machines/${machine}.json
@@ -291,6 +377,7 @@ if(BUILD_TESTING)
                 set(qemu ${PTASM_QEMU_SYSTEM_OR1K})
             endif()
             if(qemu)
+                # SPEC-SEM-7, SPEC-SEM-18
                 add_test(NAME semantics-qemu-${cpu}
                          COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/qemu_check.py
                                  $<TARGET_FILE:ptasm> ${CMAKE_CURRENT_SOURCE_DIR}/machines/${machine}.json
@@ -311,6 +398,7 @@ if(BUILD_TESTING)
 
     # The machine files' "abi" blocks against each CPU's GCC (0.2:E5.T1).
     if(Python3_FOUND AND PTASM_RISCV_GCC AND PTASM_RISCV_OBJDUMP)
+        # SPEC-SEM-15
         add_test(NAME abi-rv32i
                  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/abi/check-abi.py
                          ${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json ${PTASM_RISCV_GCC} ${PTASM_RISCV_OBJDUMP}
@@ -318,6 +406,7 @@ if(BUILD_TESTING)
         set_tests_properties(abi-rv32i PROPERTIES LABELS abi)
     endif()
     if(Python3_FOUND AND PTASM_OR1K_GCC AND PTASM_OR1K_OBJDUMP)
+        # SPEC-SEM-15
         add_test(NAME abi-or1k
                  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/abi/check-abi.py
                          ${CMAKE_CURRENT_SOURCE_DIR}/machines/OR1K.json ${PTASM_OR1K_GCC} ${PTASM_OR1K_OBJDUMP})
@@ -327,6 +416,7 @@ if(BUILD_TESTING)
     # Compiler input (0.2:E2.T1): the same source through ptasm and
     # llvm-mc, the objects compared as the Ticket's decision 3 defines.
     if(Python3_FOUND AND PTASM_LLVM_MC)
+        # SPEC-DIR-4, SPEC-DIR-25, SPEC-DIR-26, SPEC-DIR-27, SPEC-DIR-28, SPEC-DIR-30, SPEC-ELF-3, SPEC-ELF-7, SPEC-LIM-6
         add_test(NAME compiler-directives-amd64
                  COMMAND ${CMAKE_COMMAND}
                          -DPTASM=$<TARGET_FILE:ptasm>
@@ -340,6 +430,7 @@ if(BUILD_TESTING)
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
         set_tests_properties(compiler-directives-amd64 PROPERTIES LABELS compiler)
         # Branch relaxation (0.2:E3.T2): jumps at the edge of rel8's reach.
+        # SPEC-SRC-18, SPEC-ENC-4, SPEC-ENC-5
         add_test(NAME compiler-relaxation-amd64
                  COMMAND ${CMAKE_COMMAND}
                          -DPTASM=$<TARGET_FILE:ptasm>
@@ -353,6 +444,7 @@ if(BUILD_TESTING)
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
         set_tests_properties(compiler-relaxation-amd64 PROPERTIES LABELS compiler)
         # Formulas (0.2:E2.A1), in both syntaxes.
+        # SPEC-EXPR-1, SPEC-EXPR-3, SPEC-EXPR-5, SPEC-EXPR-6, SPEC-EXPR-9
         foreach(stem formulas formulas-intel)
             set(syntax att)
             if(stem STREQUAL "formulas-intel")
@@ -373,6 +465,7 @@ if(BUILD_TESTING)
             set_tests_properties(compiler-${stem}-amd64 PROPERTIES LABELS compiler)
         endforeach()
         # Unwind information (0.2:E4.T3).
+        # SPEC-DIR-13, SPEC-DIR-29, SPEC-DIR-37, SPEC-DIR-38, SPEC-DIR-40, SPEC-DIR-41, SPEC-DIR-42, SPEC-DIR-43, SPEC-DIR-44, SPEC-DIR-45, SPEC-ELF-29
         add_test(NAME compiler-frames-amd64
                  COMMAND ${CMAKE_COMMAND}
                          -DPTASM=$<TARGET_FILE:ptasm>
@@ -386,6 +479,7 @@ if(BUILD_TESTING)
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
         set_tests_properties(compiler-frames-amd64 PROPERTIES LABELS compiler)
         # Values known only later (0.2:E2.A2).
+        # SPEC-ENC-10
         add_test(NAME compiler-deferred-amd64
                  COMMAND ${CMAKE_COMMAND}
                          -DPTASM=$<TARGET_FILE:ptasm>
@@ -399,6 +493,7 @@ if(BUILD_TESTING)
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compiler_reference.cmake)
         set_tests_properties(compiler-deferred-amd64 PROPERTIES LABELS compiler)
         # Every form of AMD64.json, one line each, from scripts/gen-amd64.py.
+        # SPEC-EXPR-14, SPEC-EXPR-16, SPEC-MF-72, SPEC-MF-73, SPEC-MF-76, SPEC-MF-78
         add_test(NAME compiler-forms-amd64
                  COMMAND ${CMAKE_COMMAND}
                          -DPTASM=$<TARGET_FILE:ptasm>
@@ -417,6 +512,7 @@ if(BUILD_TESTING)
     if(Python3_FOUND AND PTASM_LLVM_MC AND PTASM_CLANG)
         foreach(csource IN ITEMS link/program compiler/loops compiler/data compiler/calls)
             get_filename_component(stem ${csource} NAME)
+            # SPEC-ELF-1, SPEC-ELF-7, SPEC-ELF-8, SPEC-ELF-10
             add_test(NAME compiler-survey-${stem}
                      COMMAND ${CMAKE_COMMAND}
                              -DPTASM=$<TARGET_FILE:ptasm>
@@ -462,6 +558,7 @@ if(BUILD_TESTING)
     if(Python3_FOUND AND PTASM_OR1K_GCC AND PTASM_OR1K_AS)
         foreach(csource IN ITEMS link/program compiler/loops compiler/data compiler/calls)
             get_filename_component(stem ${csource} NAME)
+            # SPEC-MF-29
             add_test(NAME gcc-survey-or1k-${stem}
                      COMMAND ${CMAKE_COMMAND}
                              -DPTASM=$<TARGET_FILE:ptasm>
@@ -500,6 +597,7 @@ if(BUILD_TESTING)
     if(Python3_FOUND AND PTASM_RISCV_GCC AND PTASM_RISCV_AS)
         foreach(csource IN ITEMS link/program compiler/loops compiler/data compiler/calls)
             get_filename_component(stem ${csource} NAME)
+            # SPEC-MF-30, SPEC-MF-33, SPEC-SEM-25, SPEC-SEM-26
             add_test(NAME gcc-survey-rv32i-${stem}
                      COMMAND ${CMAKE_COMMAND}
                              -DPTASM=$<TARGET_FILE:ptasm>
@@ -520,6 +618,7 @@ if(BUILD_TESTING)
     # GCC's RV32I thread-local variables (plan 0.2:E3.A11): local-exec TLS,
     # its %tprel_add markers, .tbss and .tdata; the object is GNU as's.
     if(Python3_FOUND AND PTASM_RISCV_GCC AND PTASM_RISCV_AS)
+        # SPEC-ELF-19
         add_test(NAME gcc-tls-rv32i
                  COMMAND ${CMAKE_COMMAND}
                          -DPTASM=$<TARGET_FILE:ptasm>
@@ -548,6 +647,7 @@ if(BUILD_TESTING)
             if(stem STREQUAL "calls")
                 set(objects OFF)
             endif()
+            # SPEC-ELF-27
             add_test(NAME gcc-medany-rv32i-${stem}
                      COMMAND ${CMAKE_COMMAND}
                              -DPTASM=$<TARGET_FILE:ptasm>
@@ -618,6 +718,7 @@ if(BUILD_TESTING)
                 set(arguments -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/OR1K.json -DGCC=${PTASM_OR1K_GCC}
                     -DGCC_FLAGS=-fasynchronous-unwind-tables -DAS=${PTASM_OR1K_AS} "-DCOMPARE_FLAGS=--without|.eh_frame")
             endif()
+            # SPEC-ELF-29
             add_test(NAME gcc-unwind-${target}
                      COMMAND ${CMAKE_COMMAND}
                              -DPTASM=$<TARGET_FILE:ptasm> ${arguments}
@@ -633,6 +734,7 @@ if(BUILD_TESTING)
     # The man page is what scripts/gen-man.py writes from SPEC section 1
     # (plan 0.2:E4.A8), and groff reads it without a warning.
     if(Python3_FOUND)
+        # SPEC-CLI-32
         add_test(NAME man-page-generated
                  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen-man.py --check)
     endif()
@@ -670,7 +772,7 @@ if(BUILD_TESTING)
                                  -DPYTHON=${Python3_EXECUTABLE}
                                  -DSEED=${seed}
                                  -DAS=${PTASM_RISCV_AS}
-                                 "-DAS_FLAGS=-march=rv32i_zicsr$<SEMICOLON>-mabi=ilp32$<SEMICOLON>-mno-relax"
+                                 "-DAS_FLAGS=-march=rv32i_zicsr_zifencei$<SEMICOLON>-mabi=ilp32$<SEMICOLON>-mno-relax"
                                  -DOBJCOPY=${PTASM_RISCV_OBJCOPY}
                                  -DREGISTER_PREFIX=x
                                  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/isa-rv32i-random${suffix}
@@ -707,11 +809,12 @@ if(BUILD_TESTING)
         endif()
         if(PTASM_RISCV_AS AND PTASM_RISCV_OBJDUMP)
             foreach(source RV32I-all RV32I-sections)
+                # SPEC-ELF-24
                 add_test(NAME debug-line-${source}
                          COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/debug_line_reference.py
                                  --ptasm $<TARGET_FILE:ptasm> --machine ${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
                                  --source ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/${source}.asm
-                                 --as ${PTASM_RISCV_AS} --as-flag=-march=rv32i_zicsr --as-flag=-mabi=ilp32
+                                 --as ${PTASM_RISCV_AS} --as-flag=-march=rv32i_zicsr_zifencei --as-flag=-mabi=ilp32
                                  --as-flag=-mno-relax --objdump ${PTASM_RISCV_OBJDUMP} --register-prefix x
                                  ${debug_dwarfdump} --work ${CMAKE_CURRENT_BINARY_DIR}/debug-line-${source})
             endforeach()
@@ -726,6 +829,7 @@ if(BUILD_TESTING)
         endif()
     endif()
     if(PTASM_LLVM_DWARFDUMP)
+        # SPEC-ELF-24
         add_test(NAME debug-info-verifies
                  COMMAND ${CMAKE_COMMAND} -DPTASM=$<TARGET_FILE:ptasm> -DDWARFDUMP=${PTASM_LLVM_DWARFDUMP}
                          -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/debug-info-verifies
@@ -813,6 +917,7 @@ if(BUILD_TESTING)
     # determinism and ELF lint on AMD64 alone (its Valgrind run is above);
     # the release tier runs all three on every example.
     if(PTASM_READELF)
+        # SPEC-OUT-14
         add_test(NAME example-checks-amd64
                  COMMAND ${CMAKE_COMMAND}
                          -DPTASM=$<TARGET_FILE:ptasm>
@@ -909,11 +1014,44 @@ if(BUILD_TESTING)
     # Repo consistency, no build needed: every cpu.json matches
     # machines/cpu_schema.json, and each plan/<V.R>/README.md's table matches its plan files.
     if(Python3_FOUND)
+        # SPEC-MF-1
         add_test(NAME cpu-json-schema
                  COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/check-cpu-json.py")
         set_tests_properties(cpu-json-schema PROPERTIES SKIP_RETURN_CODE 77)
         add_test(NAME ticket-tracker-in-sync
                  COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/scripts/update-tracker.py" --check)
+        add_test(NAME sbom-in-sync
+                 COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen-sbom.py" --check)
+        # SPEC's requirement IDs, each tested or marked inspection, and the
+        # trace table current (plan 0.2:E13.T2); then trace.py's own tests.
+        add_test(NAME spec-trace
+                 COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/scripts/trace.py" --check)
+        add_test(NAME trace-self-test
+                 COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_trace.py")
+        # The validation kit, scripts/validate.py (plan 0.2:E13.T3), on a
+        # made-up ctest result and on programs of its own.
+        add_test(NAME validate-kit
+                 COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_validate.py"
+                         $<TARGET_FILE:ptasm> ${PTASM_LLVM_MC})
+        # The change record (plan 0.2:E14.T5): every closed item's fields, and
+        # docs/qualification/CHANGES.md current. Only where the plan's Ticket
+        # files and issue logs are, which the published tree doesn't have.
+        file(GLOB PTASM_ISSUE_LOGS "${CMAKE_CURRENT_SOURCE_DIR}/plan/*/ISSUES*")
+        if(PTASM_ISSUE_LOGS)
+            add_test(NAME change-record
+                     COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/scripts/records.py" --check)
+        endif()
+        # The compliance map: every clause and practice in scope mapped once,
+        # every document it names there (plan 0.2:E14.T4).
+        add_test(NAME compliance-map
+                 COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compliance.py")
+        add_test(NAME records-self-test
+                 COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_records.py")
+        # The release's verification report, scripts/verification-report.py
+        # (plan 0.2:E14.T3), on a made-up build folder.
+        add_test(NAME verification-report-kit
+                 COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_verification_report.py"
+                         $<TARGET_FILE:ptasm>)
     endif()
 endif()
 
@@ -1022,6 +1160,7 @@ install(DIRECTORY machines/ DESTINATION ${CMAKE_INSTALL_DATADIR}/ptasm/machines 
 install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ptasm COMPONENT ptasm)
 install(FILES docs/ptasm.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1 COMPONENT ptasm)
 if(BUILD_TESTING)
+    # SPEC-CLI-2
     add_test(NAME install-finds-machines
              COMMAND ${CMAKE_COMMAND}
                      -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
@@ -1052,4 +1191,41 @@ add_custom_target(run-my-source
 # mistake; setting the property only on these targets avoids it.
 if(DEFINED PTASM_CLANG_TIDY)
     set_target_properties(ptasm-lib ptasm-core ptasm test_examples test_source test_encoding test_elf test_errors test_frames test_machine_file test_semantics PROPERTIES CXX_CLANG_TIDY "${PTASM_CLANG_TIDY}")
+endif()
+
+# Labels for a user's minimum check of a ptasm build (the safety manual's
+# AoU-2): `standalone` on the tests that need nothing beyond the built
+# binaries, and one label per CPU on the tests named for it, so that
+# `ctest -L standalone` and `ctest -L rv32i` (say) run that minimum. Which
+# tests are standalone is reviewed with each release (GETTING_STARTED).
+if(BUILD_TESTING)
+    get_property(ptasm_all_tests DIRECTORY PROPERTY TESTS)
+    foreach(ptasm_test IN LISTS ptasm_all_tests)
+        set(ptasm_labels "")
+        if(ptasm_test MATCHES "^(test_[a-z_]+|cli-[a-z-]+|ident-[a-z0-9-]+|machine-file-includes|att-twins-match-intel)$")
+            list(APPEND ptasm_labels standalone)
+        endif()
+        string(TOLOWER "${ptasm_test}" ptasm_lower)
+        foreach(ptasm_cpu IN ITEMS rv32i or1k amd64 i386 msp430 testcpu-0 sap-1)
+            if(ptasm_lower MATCHES "(^|-)${ptasm_cpu}(-|$)")
+                list(APPEND ptasm_labels ${ptasm_cpu})
+            endif()
+        endforeach()
+        # Named for what they compile, not the CPU: clang's x86-64 output,
+        # and the RV32I program the LLDB sessions debug.
+        if(ptasm_lower MATCHES "^compiler-(survey|pic|noplt)-" AND NOT ptasm_lower MATCHES "amd64")
+            list(APPEND ptasm_labels amd64)
+        elseif(ptasm_lower MATCHES "^testcpu0-")
+            list(APPEND ptasm_labels testcpu-0)
+        elseif(ptasm_lower MATCHES "^debug-lldb-")
+            list(APPEND ptasm_labels rv32i)
+        endif()
+        if(ptasm_labels)
+            get_test_property(${ptasm_test} LABELS ptasm_existing)
+            if(NOT ptasm_existing)
+                set(ptasm_existing "")
+            endif()
+            set_tests_properties(${ptasm_test} PROPERTIES LABELS "${ptasm_existing};${ptasm_labels}")
+        endif()
+    endforeach()
 endif()

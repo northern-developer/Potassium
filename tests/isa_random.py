@@ -228,8 +228,8 @@ class Field:
         self.name = name
         self.build = spec["build"]
         if "pieces" in spec:
-            self.width = max(piece["valueLsb"] + piece["bits"] for piece in spec["pieces"])
-            low = min(piece["valueLsb"] for piece in spec["pieces"])
+            self.width = max(piece.get("valueLsb", 0) + piece["bits"] for piece in spec["pieces"])
+            low = min(piece.get("valueLsb", 0) for piece in spec["pieces"])
         else:  # a marker (plan 0.2:E3.A11) has no bits
             low = spec.get("valueLsb", 0)
             self.width = spec.get("bits", 0) + low

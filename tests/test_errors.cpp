@@ -23,6 +23,7 @@
 
 #include "harness.h"
 
+// SPEC-DIAG-1, SPEC-DIAG-7
 TEST_CASE("Syntax errors are reported with line and column") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -30,6 +31,7 @@ TEST_CASE("Syntax errors are reported with line and column") {
     CHECK(diagnosticsText.find("test.asm:2:13: error: no viable alternative at input '    AAB R1 ,,'") != std::string::npos);
 }
 
+// SPEC-MF-3, SPEC-DIAG-8
 TEST_CASE("An unknown mnemonic is an error, or a warning with -w") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -40,6 +42,7 @@ TEST_CASE("An unknown mnemonic is an error, or a warning with -w") {
     CHECK(diagnosticsText == "test.asm:2: warning: 'NOPE' isn't an instruction of TESTCPU-0 (coverage fixture -- not a real CPU, see examples/TESTCPU-0.asm) eMachine:0\n");
 }
 
+// SPEC-SRC-25, SPEC-ELF-22, SPEC-DIAG-7
 TEST_CASE("An undefined symbol is external, as GAS makes it: an error in every format but ELF") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -81,6 +84,17 @@ TEST_CASE("An undefined symbol is external, as GAS makes it: an error in every f
     CHECK(diagnosticsText.empty());
 }
 
+// SPEC-ENC-9, SPEC-LIM-2
+TEST_CASE(".ORG and .ALIGN can't refer forward: their value is needed while reading") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    assembleText(".ORG 0\n.ORG later\nlater: .BYTE 1\n", base + "/machines/SAP-1.json", diagnosticsText);
+    CHECK(diagnosticsText == "test.asm:2: error: undefined symbol 'later'\n");
+    assembleText(".ORG 0\n.ALIGN N\nN .EQU 4\n", base + "/machines/SAP-1.json", diagnosticsText);
+    CHECK(diagnosticsText.find("test.asm:2: error: undefined symbol 'N'\n") == 0);
+}
+
+// SPEC-SRC-23, SPEC-DIAG-7
 TEST_CASE("A .EXTERN symbol can't be used where its value is needed now") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -88,6 +102,7 @@ TEST_CASE("A .EXTERN symbol can't be used where its value is needed now") {
     CHECK(diagnosticsText == "test.asm:2: error: 'Elsewhere' is .EXTERN; its value isn't known in this file\n");
 }
 
+// SPEC-SRC-15, SPEC-DIAG-7
 TEST_CASE("A duplicate label is an error") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -95,6 +110,7 @@ TEST_CASE("A duplicate label is an error") {
     CHECK(diagnosticsText == "test.asm:4: error: 'here' is already defined\n");
 }
 
+// SPEC-SRC-13, SPEC-EXPR-22, SPEC-MF-4, SPEC-DIAG-7, SPEC-LIM-5
 TEST_CASE("Too many operands, a bad .ALIGN and an oversized number are errors") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -109,6 +125,7 @@ TEST_CASE("Too many operands, a bad .ALIGN and an oversized number are errors") 
     CHECK(diagnosticsText == "test.asm:2: error: number '99999999999999999999' does not fit in 64 bits\n");
 }
 
+// SPEC-MF-1, SPEC-MF-26, SPEC-MF-35
 TEST_CASE("The \"elf\" block needs elfClass and relocations; an old \"machine\" block is an unknown key") {
     nlohmann::json cpu = elf32Cpu();
     cpu["elf"].erase("elfClass");
@@ -123,6 +140,7 @@ TEST_CASE("The \"elf\" block needs elfClass and relocations; an old \"machine\" 
     CHECK(loadProblems(cpu) == std::vector<std::string>{R"(unknown key "machine")", R"(missing or non-object "description")"});
 }
 
+// SPEC-MF-1, SPEC-MF-48, SPEC-MF-93, SPEC-DIAG-3
 TEST_CASE("cpu.json problems are collected with the key or field they belong to") {
     const nlohmann::json cpuJson = nlohmann::json::parse(R"({
         "cpuName": "bad", "CpuName": "old key", "maxOperands": 12,
@@ -150,6 +168,7 @@ TEST_CASE("cpu.json problems are collected with the key or field they belong to"
     CHECK(loadQuietly(cpuJson).cpu.maxOperands() == 3);
 }
 
+// SPEC-MF-63, SPEC-DIAG-7
 TEST_CASE("A pcrel distance is signed: out of range is an error, never a jump the other way") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -165,6 +184,7 @@ TEST_CASE("A pcrel distance is signed: out of range is an error, never a jump th
     CHECK(diagnosticsText.empty()); // -128: B is 3 bytes
 }
 
+// SPEC-OUT-4, SPEC-OUT-7, SPEC-DIAG-7, SPEC-LIM-7
 TEST_CASE("hex and srec report an address beyond 32 bits") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string cpu = base + "/machines/AMD64.json"; // 64-bit addresses: only the format limits them
@@ -177,6 +197,7 @@ TEST_CASE("hex and srec report an address beyond 32 bits") {
     CHECK(diagnosticsText == "test.asm:2: error: -f srec has 32-bit addresses; this line reaches 0x100000000\n");
 }
 
+// SPEC-MF-22
 TEST_CASE("An address outside machine.description.addressBits is an error, reported once per section") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string cpu = base + "/machines/TESTCPU-0.json"; // 16-bit addresses
@@ -198,12 +219,14 @@ TEST_CASE("An address outside machine.description.addressBits is an error, repor
     CHECK(diagnosticsText.empty());
 }
 
+// SPEC-MF-24
 TEST_CASE("machine.description.relOffset is required when the CPU has a pcrel field, and must be before or after") {
     CHECK(loadProblems(branchCpu("")) ==
           std::vector<std::string>{R"(description: missing "relOffset" ("before" or "after"), needed by pcrel field 'disp8')"});
     CHECK(loadProblems(branchCpu("during")) == std::vector<std::string>{R"(description: "relOffset" must be "before" or "after")"});
 }
 
+// SPEC-SRC-6, SPEC-SRC-15
 TEST_CASE("An indented duplicate label is still a duplicate") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -211,6 +234,7 @@ TEST_CASE("An indented duplicate label is still a duplicate") {
     CHECK(diagnosticsText == "test.asm:3: error: 'here' is already defined\n");
 }
 
+// SPEC-MF-61, SPEC-DIAG-7
 TEST_CASE("AT&T scaled-index operand: a scale other than 1, 2, 4 or 8 is an error") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string cpu = base + "/machines/TESTCPU-0.json";
@@ -225,6 +249,7 @@ TEST_CASE("AT&T scaled-index operand: a scale other than 1, 2, 4 or 8 is an erro
     }
 }
 
+// SPEC-MF-20, SPEC-DIAG-7
 TEST_CASE("A register out of range is an error inside a memory operand too, not truncated") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string cpu = base + "/machines/TESTCPU-0.json";
@@ -245,6 +270,7 @@ TEST_CASE("A register out of range is an error inside a memory operand too, not 
     }
 }
 
+// SPEC-SRC-21, SPEC-DIAG-7
 TEST_CASE(".SET errors: use before the first .SET, and clashes with labels and .EQU") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string cpu = base + "/machines/TESTCPU-0.json";
@@ -291,6 +317,7 @@ TEST_CASE("Source that isn't valid UTF-8 is a syntax error at its line and colum
     CHECK(diagnosticsText.empty()); // well-formed 2-, 3- and 4-byte characters are fine
 }
 
+// SPEC-MF-93, SPEC-DIAG-3
 TEST_CASE("A cpu.json number too large for a double is invalid JSON, named by its file (issue 38)") {
     const std::string base = PTASM_SOURCE_DIR;
     std::ostringstream text;
@@ -302,6 +329,7 @@ TEST_CASE("A cpu.json number too large for a double is invalid JSON, named by it
     CHECK(text.str().find("number overflow") != std::string::npos);
 }
 
+// SPEC-MF-2
 TEST_CASE("A machine file may name its schema with \"$schema\", a string (E2.A8)") {
     nlohmann::json cpu = elf32Cpu();
     cpu["$schema"] = "./cpu_schema.json";
@@ -312,6 +340,7 @@ TEST_CASE("A machine file may name its schema with \"$schema\", a string (E2.A8)
 }
 
 
+// SPEC-SRC-19
 TEST_CASE("--defsym: a constant as .EQU makes; the source can't define it again") {
     const std::string cpu = std::string(PTASM_SOURCE_DIR) + "/machines/RV32I.json";
     std::string diagnosticsText;
@@ -335,6 +364,7 @@ TEST_CASE("--defsym: a constant as .EQU makes; the source can't define it again"
     CHECK(diagnosticsText.empty());
 }
 
+// SPEC-SRC-17, SPEC-EXPR-5, SPEC-ENC-10
 TEST_CASE("Values known only later: a deferred .EQU and .SPACE on a CPU without widths; a cycle is an error") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -354,6 +384,7 @@ TEST_CASE("Values known only later: a deferred .EQU and .SPACE on a CPU without 
 }
 
 
+// SPEC-SRC-18, SPEC-EXPR-1, SPEC-EXPR-6, SPEC-EXPR-7, SPEC-EXPR-8
 TEST_CASE("Formulas (plan 0.2:E2.A1): a constant, with labels only in differences; what can't be worked out") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;

@@ -37,8 +37,10 @@ public:
           dwordSlotBytes(settings.dwordSlotBytes), verbose(settings.verbose),
           registers(settings.registers), elfFlags(settings.elfFlags) {}
 
-    // The statements so far, handed over (the parser keeps none).
-    [[nodiscard]] std::vector<SourceStatement> takeStatements() { return std::move(statements); }
+    // The statements so far, handed over (the parser keeps none). A name
+    // GAS's comma form `.equ` defines more than once is .SET's from the
+    // first (plan 0.2:E14.T6), as GNU as and llvm-mc read it.
+    [[nodiscard]] std::vector<SourceStatement> takeStatements();
 
 private:
     Diagnostics* diagnostics;
@@ -51,6 +53,8 @@ private:
     const std::vector<Register>* registers;
     const std::map<std::string, Elf::Flag>* elfFlags;
     std::vector<SourceStatement> statements;
+    // Each statement GAS's comma form `.equ name, value` made, by index.
+    std::vector<size_t> gasEqus;
 
     // A register a name stands for: R<n>, PC, or a register-list entry.
     struct RegisterRef {

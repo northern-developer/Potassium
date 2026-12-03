@@ -94,6 +94,7 @@ constexpr int kWideAddressBits = 32;
 
 } // namespace
 
+// SPEC-MF-5
 TEST_CASE("A file without includes loads as before") {
     Folder const folder;
     Loaded const loaded = load(folder.write("base.json", elf32Cpu()));
@@ -103,6 +104,7 @@ TEST_CASE("A file without includes loads as before") {
     CHECK(cpuOf(loaded).files.size() == 1);
 }
 
+// SPEC-MF-9, SPEC-MF-12
 TEST_CASE("include: a superset adds to its subset, inherits cpuName, and replaces it") {
     Folder const folder;
     std::ignore = folder.write("base.json", elf32Cpu());
@@ -124,6 +126,7 @@ TEST_CASE("include: a superset adds to its subset, inherits cpuName, and replace
     CHECK(cpuOf(loaded).machine.description.addressBits == kWideAddressBits);
 }
 
+// SPEC-MF-10
 TEST_CASE("Changing an inherited value needs replace; repeating it as it is doesn't") {
     Folder const folder;
     std::ignore = folder.write("base.json", elf32Cpu());
@@ -136,6 +139,7 @@ TEST_CASE("Changing an inherited value needs replace; repeating it as it is does
     CHECK(has(loaded.text, "base.json as 16; to change it, put it in \"replace\""));
 }
 
+// SPEC-MF-10
 TEST_CASE("A value is written plainly or in replace, not both") {
     Folder const folder;
     std::ignore = folder.write("base.json", elf32Cpu());
@@ -146,6 +150,7 @@ TEST_CASE("A value is written plainly or in replace, not both") {
               "'cpuName' is written both plainly and in \"replace\"; give it once"));
 }
 
+// SPEC-MF-10
 TEST_CASE("null in replace removes an inherited key; replacing what isn't inherited is an error") {
     Folder const folder;
     std::ignore = folder.write("base.json", elf32Cpu());
@@ -164,6 +169,7 @@ TEST_CASE("null in replace removes an inherited key; replacing what isn't inheri
               "'description/relOffset' isn't inherited, so there's nothing to replace"));
 }
 
+// SPEC-MF-8, SPEC-MF-11
 TEST_CASE("Two includes: disjoint keys merge, a shared file is read once, different values are an error") {
     Folder const folder;
     std::ignore = folder.write("base.json", elf32Cpu());
@@ -188,6 +194,7 @@ TEST_CASE("Two includes: disjoint keys merge, a shared file is read once, differ
     CHECK(has(loaded.text, "both included here; set it in \"replace\""));
 }
 
+// SPEC-MF-7, SPEC-MF-14
 TEST_CASE("Includes are relative to the file naming them; problems name the included file") {
     Folder const folder;
     std::ignore = folder.write("lib/base.json", elf32Cpu());
@@ -198,6 +205,7 @@ TEST_CASE("Includes are relative to the file naming them; problems name the incl
     CHECK(has(loaded.text, "lib/base.json as 16"));
 }
 
+// SPEC-MF-8, SPEC-MF-13
 TEST_CASE("An include cycle, a missing include and a fragment are reported") {
     Folder const folder;
     std::ignore = folder.write("a.json", {{"include", {"b.json"}}, {"cpuName", "A"}});
@@ -217,6 +225,7 @@ TEST_CASE("An include cycle, a missing include and a fragment are reported") {
     CHECK(has(loaded.text, "no \"cpuName\", so this is a fragment"));
 }
 
+// SPEC-MF-7
 TEST_CASE("include and replace have to be a list and an object") {
     Folder const folder;
     CHECK(has(load(folder.write("x.json", {{"include", "base.json"}, {"cpuName", "X"}})).text,
@@ -225,6 +234,7 @@ TEST_CASE("include and replace have to be a list and an object") {
               "\"replace\" must be an object, shaped like the file"));
 }
 
+// SPEC-MF-12, SPEC-MF-13
 TEST_CASE("--list-machines lists a superset by its replaced cpuName, and no fragment") {
     Folder const folder;
     std::string const base = folder.write("base.json", elf32Cpu());
@@ -242,6 +252,7 @@ TEST_CASE("--list-machines lists a superset by its replaced cpuName, and no frag
     CHECK_FALSE(has(text, "  part"));
 }
 
+// SPEC-MF-14
 TEST_CASE("A problem in a value an included file wrote is reported at that file") {
     Folder const folder;
     nlohmann::json base = elf32Cpu();
@@ -283,6 +294,7 @@ Loaded loadModel(const std::string& path, const std::string& model) {
 
 } // namespace
 
+// SPEC-MF-15, SPEC-MF-16
 TEST_CASE("Models: the default model is applied after its bases; the cpuName means the globals alone") {
     Folder const folder;
     std::ignore = folder.write("base.json", elf32Cpu());
@@ -313,6 +325,7 @@ TEST_CASE("Models: the default model is applied after its bases; the cpuName mea
     CHECK(cpuOf(loaded).cpu.isa().formsOf("MUL").empty());
 }
 
+// SPEC-MF-32
 TEST_CASE("elf.flags: a flag naming a model is set when that model is applied, as a base or itself") {
     Folder const folder;
     constexpr uint64_t kAlways = 0x10;
@@ -340,6 +353,7 @@ TEST_CASE("elf.flags: a flag naming a model is set when that model is applied, a
     CHECK(has(loaded.text, "elf.flags: 'EF_X' names model 'nosuch', which isn't one of the file's models"));
 }
 
+// SPEC-MF-6, SPEC-MF-16
 TEST_CASE("Models: a defaultModel is required, and must name a model or the cpuName") {
     Folder const folder;
     std::ignore = folder.write("base.json", elf32Cpu());
@@ -353,6 +367,7 @@ TEST_CASE("Models: a defaultModel is required, and must name a model or the cpuN
               "--model zz: not one of the file's models (m) nor its cpuName 'ELF32'"));
 }
 
+// SPEC-MF-15, SPEC-MF-16, SPEC-MF-19
 TEST_CASE("Models: bases must exist and not loop; a model holds only the instruction set") {
     Folder const folder;
     std::ignore = folder.write("base.json", elf32Cpu());
@@ -366,6 +381,7 @@ TEST_CASE("Models: bases must exist and not loop; a model holds only the instruc
               "model 'a': \"description\" belongs to the file, not to a model"));
 }
 
+// SPEC-MF-16
 TEST_CASE("Models: changing the globals needs the model's own replace; two bases may not disagree") {
     Folder const folder;
     std::ignore = folder.write("base.json", elf32Cpu());
@@ -384,6 +400,7 @@ TEST_CASE("Models: changing the globals needs the model's own replace; two bases
     CHECK(has(load(folder.write("clash.json", withModels(clash, "ab"))).text, "model 'b': 'instructions/NEW/forms//size' is inherited from"));
 }
 
+// SPEC-MF-18
 TEST_CASE("Models: a file including another can add to an inherited model, and is credited with it") {
     Folder const folder;
     std::ignore = folder.write("base.json", elf32Cpu());
@@ -399,6 +416,7 @@ TEST_CASE("Models: a file including another can add to an inherited model, and i
     CHECK(cpuOf(loaded).history.at("MUL").front().file.ends_with("middle.json"));
 }
 
+// SPEC-MF-74
 TEST_CASE("Grammar: an operand pattern's standard spelling") {
     std::string error;
     auto const tidy = [&](const char* text) { return ptasm::canonicalPattern(text, error).value_or("(none)"); };
@@ -419,6 +437,7 @@ TEST_CASE("Grammar: an operand pattern's standard spelling") {
     CHECK_FALSE(ptasm::canonicalPattern("reg, - imm", error).has_value());
 }
 
+// SPEC-SEM-6
 TEST_CASE("Grammar: every language accepts its examples and rejects bad syntax") {
     using ptasm::MachineLanguage;
     std::string error;
@@ -461,6 +480,7 @@ TEST_CASE("An expansion parses into its instructions, operands and values") {
     CHECK(error.find("an address part inside another") != std::string::npos);
 }
 
+// SPEC-MF-74, SPEC-DIAG-9
 TEST_CASE("An untidily spelled pattern is a warning, read in the standard spelling; the file is left as it is") {
     Folder const folder;
     nlohmann::json cpu = elf32Cpu();
@@ -483,6 +503,7 @@ TEST_CASE("An untidily spelled pattern is a warning, read in the standard spelli
     CHECK(before == after);
 }
 
+// SPEC-CLI-17
 TEST_CASE("--tidy-machine: the untidy file's warnings are gone, and it loads as before") {
     Folder const folder;
     nlohmann::json cpu = elf32Cpu();
@@ -503,6 +524,7 @@ TEST_CASE("--tidy-machine: the untidy file's warnings are gone, and it loads as 
           cpuOf(load(folder.write("tidy.json", elf32Cpu()))).cpu.isa().formsOf("MOV"));
 }
 
+// SPEC-CLI-17
 TEST_CASE("--tidy-machine: every pattern's spelling, at each level; keys in order; one line when it fits") {
     std::string const messy = R"({"cpuName": "X", "modes": {"[reg+imm]": {}},
         "operandSets": {"src": ["reg", "[reg+imm]"]},
@@ -536,6 +558,7 @@ TEST_CASE("--tidy-machine: every pattern's spelling, at each level; keys in orde
     CHECK_FALSE(error.empty());
 }
 
+// SPEC-CLI-17
 TEST_CASE("--tidy-machine: every shipped machine file is tidy already, so only its layout changes") {
     for (const auto& entry : std::filesystem::directory_iterator(std::string(PTASM_SOURCE_DIR) + "/machines")) {
         CAPTURE(entry.path().string());
@@ -549,6 +572,7 @@ TEST_CASE("--tidy-machine: every shipped machine file is tidy already, so only i
     }
 }
 
+// SPEC-MF-75
 TEST_CASE("A pattern that doesn't parse is an error naming it") {
     Folder const folder;
     nlohmann::json cpu = elf32Cpu();
@@ -576,6 +600,7 @@ bool anyHas(const std::vector<std::string>& problems, const std::string& part) {
 
 } // namespace
 
+// SPEC-MF-38, SPEC-MF-39, SPEC-MF-40, SPEC-MF-41, SPEC-MF-43, SPEC-MF-44, SPEC-MF-47
 TEST_CASE("Registers: the short and long forms, aliases and parts load; -I shows them by family") {
     nlohmann::json const registers = {{"BX", 3},
                                       {"AX", {{"number", 0}, {"bits", 16}}},
@@ -600,6 +625,7 @@ TEST_CASE("Registers: the short and long forms, aliases and parts load; -I shows
     CHECK(has(out.str(), "\nSpace status: 0x1(SR)\n"));
 }
 
+// SPEC-MF-21, SPEC-MF-37
 TEST_CASE("Registers: every entry's problems are reported") {
     CHECK(anyHas(registerProblems({{"9X", 1}}), "a register's name is a letter, then letters, digits and '_'"));
     CHECK(anyHas(registerProblems({{"R3", 4}}), "R<n> already names general register n on every CPU"));
@@ -622,6 +648,7 @@ TEST_CASE("Registers: every entry's problems are reported") {
     CHECK(anyHas(loadProblems(wide), "\"regBits\" must be between 1 and 64"));
 }
 
+// SPEC-MF-47
 TEST_CASE("Registers: a superset adds, replaces and removes registers; --origins history records it") {
     Folder const folder;
     nlohmann::json const base = withRegisters({{"EAX", 0}, {"EIP", {{"role", "pc"}}}});
@@ -645,6 +672,7 @@ TEST_CASE("Registers: a superset adds, replaces and removes registers; --origins
     CHECK(cpuOf(loaded).registerHistory.at("EAX").back().action == "changed");
 }
 
+// SPEC-MF-47
 TEST_CASE("Registers: a model may add registers, not change them") {
     Folder const folder;
     std::ignore = folder.write("base.json", withRegisters({{"EAX", 0}}));

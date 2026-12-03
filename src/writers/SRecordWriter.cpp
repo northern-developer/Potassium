@@ -1,5 +1,6 @@
 #include "ptasm/writers/SRecordWriter.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <iomanip>
@@ -61,7 +62,11 @@ void SRecordWriter::writeRecords(const std::vector<Record>& records, std::ostrea
         terminator = '8';
         addressBytes = 3;
     }
-    writeSRecord(out, '0', 2, 0, {}); // an empty header, no module name
+    // The header's text, cut to one record's data if longer.
+    std::vector<std::uint8_t> const name(header.begin(),
+                                         header.begin() + static_cast<std::ptrdiff_t>(
+                                                              std::min(header.size(), kMaxDataBytes)));
+    writeSRecord(out, '0', 2, 0, name);
     for (const Record& record : records) {
         writeSRecord(out, data, addressBytes, record.address, record.bytes);
     }

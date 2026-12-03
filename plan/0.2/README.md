@@ -1,7 +1,7 @@
 # ptasm 0.2
 
-**Status:** In progress -- 0.2.4 published (2026-12-01); 0.2.5 is the
-next. Its Epics may move into later V.Rs.
+**Status:** Published -- 0.2.5, the last release of 0.2, published
+(2026-12-03). Its open Epics may move into later V.Rs.
 
 The machine file and the assembler: the machine file in layers, with
 semantics and one grammar for its small languages; CPU-specific
@@ -25,6 +25,8 @@ there.
 | **E10** | [Documentation](E10-documentation.md) | Dropped (2026-11-19) -- moved to 0.6:E1, the documentation release. |
 | **E11** | [Renode](E11-renode.md) | Completed (0.1.3) -- T1; the rest moved to 0.3:E2 (2026-11-17). |
 | **E12** | [Linking](E12-linking.md) | Assigned -- worked on as it is needed, its discussions and its implementation alike. |
+| **E13** | [Support for tool qualification](E13-tool-qualification.md) | Completed for 0.2.5 (2026-12-02) -- every Addendum and Ticket done, A8 (the API documentation) included, but T4's tool, `isa_random.py` for any machine file, left with 0.3. Approved by the user, 2026-12-01. |
+| **E14** | [The work products, by Automotive SPICE 4.0](E14-work-products.md) | Completed for 0.2.5 (2026-12-02) -- approved by the user the same day; every Ticket and Addendum done, A7 and A8 added from AI-0's clause-lists answer |
 <!-- plan:end -->
 
 ## Releases
@@ -59,6 +61,16 @@ The order follows the dependencies: the machine file's cpu layer
   header flags from the machine file); E4.A13 (an empty source's valid
   empty object, added by the user, 2026-11-24). The polish (E1.A1, E4.A2, E5.A2,
   E5.A8) comes after it.
+- **0.2.5, the documentation release** (published 2026-12-03; the user, 2026-12-01): every
+  specification and document tool qualification needs, generated or
+  written (E13): the known defects, the tool report, the safety manual,
+  the TCL analysis, requirement IDs in SPEC with a generated trace, the
+  validation kit, release integrity, guidance for custom CPUs. Added on
+  2026-12-02 (the user): the API documentation (E13.A8, from 0.6) and
+  RV32I's privileged instructions (E3.A14), which a bare-metal kernel
+  needs. E14, the work products by Automotive SPICE 4.0 (approved
+  2026-12-02). The last release of 0.2, "the docs
+  end of 0.2".
 
 Alongside, as each allows: E8.A3 after 0.2.1, E3's Addenda as a
 release needs them (E3.A6 after 0.2.3, the user, 2026-11-23). The documentation pass is 0.6's.

@@ -206,6 +206,7 @@ struct SectionHeader {
     Elf64_Xword flags{};
     Elf64_Xword size{};
     Elf64_Xword addralign{};
+    Elf64_Off offset{};
 };
 
 // Every section header in an ELF64 image, by name.
@@ -220,7 +221,11 @@ inline std::map<std::string, SectionHeader> readSectionHeaders(const std::string
     for (const Elf64_Shdr& header : headers) {
         const std::string name = names.substr(header.sh_name, names.find('\0', header.sh_name) - header.sh_name);
         byName[name] = {
-            .type = header.sh_type, .flags = header.sh_flags, .size = header.sh_size, .addralign = header.sh_addralign};
+            .type = header.sh_type,
+            .flags = header.sh_flags,
+            .size = header.sh_size,
+            .addralign = header.sh_addralign,
+            .offset = header.sh_offset};
     }
     return byName;
 }

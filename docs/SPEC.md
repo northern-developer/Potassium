@@ -22,42 +22,45 @@ ptasm -I [-m machine]
 ptasm --list-machines
 ```
 
-The man page, `docs/ptasm.1`, is this section, written by
+[SPEC-CLI-32] The man page, `docs/ptasm.1`, is this section, written by
 `scripts/gen-man.py` (plan 0.2:E4.A8) and installed with the binary.
 
 | Option | Meaning | Default |
 |---|---|---|
-| `source` | Source file to assemble. | required (except `-I`) |
-| `-m`, `--machine`, `--arch` | cpu.json: a bare name is looked up as `<name>.json` (`.json` appended if missing) in `$PTASM_MACHINES`, then the installed `share/ptasm/machines` beside the binary's `bin/`, then the source tree's `machines/`; the first folder that has it wins. Anything containing `/`, or absolute, is used as a path. | `my-cpu` |
-| `--model NAME` | Apply the machine file's model `NAME` in place of its `defaultModel` (§6.1); the file's `cpuName` applies its globals alone. An instruction from a model not applied is then unknown, as with GCC's and LLVM's `-mcpu`. A name that is neither a model nor the `cpuName` is an error. | the file's `defaultModel` |
-| `-f`, `--format` | `bin`, `hex`, `srec` or `elf` (§8). | `bin` |
-| `-o`, `--output` | Output file; `-` for stdout. | the source path with its extension replaced: `.bin`, `.hex`, `.srec`, or `.o` for `elf` |
-| `-l`, `--list [path]` | Also write a listing (§8.5) to `path`, or to stdout if no path is given or it is `-`. | off |
-| `--org N` | Start address (decimal or `0x` hex). Overrides every `.ORG` in the source. | 0 |
-| `-s`, `--syntax` | `intel` or `att` (§2.1). | `att` if the source ends in `.s`, else `intel` |
-| `-w`, `--warn` | Downgrade cpu.json problems and "no encoding rule" errors to warnings (§9.2). | off |
-| `--diagnostics-format text\|json\|sarif` | How warnings and errors are written (§9.3): GCC-style text, JSON (one object per line) or one SARIF 2.1.0 log. | `text` |
-| `-v`, `--verbose` | Print the CPU header, internal trace output, a summary of the effective settings and `Done.`. Never changes what counts as an error. | off |
-| `-I`, `--isa` | Print the cpu.json's CPU header and every supported mnemonic/operand combination, then each pseudo-instruction form, marked, with its alternatives' sizes (`LI reg, imm  -> becomes: 4, 4 or 8 bytes`), then exit. | — |
-| `--semantics` | With `-I`: each form, then its semantics and what ptasm works out from them (§6.9), or "no semantics". | off |
-| `--origins` | With `-I`: each form with the machine file (and model) that defined its instruction, and every file that changed or removed it; then the instructions a later file or model removed (§6.1). | off |
-| `--dump-machine` | Print `-m`'s machine file as ptasm loaded and checked it: includes merged, its model applied, as JSON. Then exit; no source needed. | -- |
-| `--dump-forms` | Print every instruction form as ptasm expanded it, as JSON: its size, each field's placement and build, its fixed values, which operand part fills each field, its semantics and delay slot; with the description, the register list and the `abi` block. What the semantics tester decodes from. Then exit; no source needed. | -- |
-| `--tidy-machine FILE` | Print the machine file `FILE` (a bare name as for `-m`, or a path) tidied, then exit; no source needed. Every operand pattern is in its standard spelling (§6.5's untidy-spelling warning), at the top level, in `replace` and in each model; keys keep their order, and each value is on one line when it fits 100 columns, else one member per line. Only `FILE` itself: its includes are neither read nor merged. The file is never changed: redirect stdout to keep the result. | -- |
-| `-p`, `--pad` | `-f bin` only: zero-fill from address 0 up to the lowest section address. | off |
-| `-g` | `-f elf` only (with another format it is an error): add DWARF 5 source-line information (§8.4), so a debugger can map addresses to source lines. | off |
-| `--defsym NAME=value` | Define a constant, as `NAME .EQU value` would before the first line (§2.4). `value` is a decimal or `0x` number, optionally negative; `NAME` is spelled as in the source and can't be a register (`R<n>`, `PC`, `RIP`, or a name in the CPU's register list). Repeatable; the same name twice is an error. | -- |
-| `--pic` | Position-independent code from the first line, as `.option pic` (§4.3) sets it, until a `.option nopic`: a pseudo-instruction's `isPic()` alternative (§6.11) is taken, RISC-V's `la` through the GOT. GNU as's `-fpic`, llvm-mc's `-position-independent` (plan 0.2:E2.A5). | off |
-| `--include-dir DIR` | Where `.include` (§4.3) looks for a file after the current directory, in the order given; GNU as's `-I`, which is `--isa` here. Repeatable. | -- |
-| `-MD` | Also write a make rule naming the files the run read: `output: source machine-file included-machine-files... included-sources...` (the machine file's `include`s, §6.1; then each file `.include` read, §4.3), spaces and `#` escaped with `\`, `$` as `$$`. Written only when the output is. | off |
-| `-MF path` | With `-MD`: the rule's file; `-` for stdout. Without `-MD` it is an error, and `-MD` with `-o -` needs it. | the output's path with its extension replaced by `.d` |
-| `--list-machines` | Print each folder a bare `-m` name is looked up in, in order (`$PTASM_MACHINES` if set, the installed folder, the source tree's), marked "(not found)" if missing, then the machine files in it (those with a `cpuName`, after their includes are merged, §6.1), each with its `cpuName`; a name an earlier folder already has is marked "(shadowed by ...)". Then exit; no source needed. | -- |
-| `-h`, `--help` | Usage. | — |
-| `--version` | Print `ptasm` and its version (e.g. `ptasm 0.1.3`), then exit. | — |
+| [SPEC-CLI-1] `source` | Source file to assemble. | required (except `-I`) |
+| [SPEC-CLI-2] `-m`, `--machine`, `--arch` | cpu.json: a bare name is looked up as `<name>.json` (`.json` appended if missing) in `$PTASM_MACHINES`, then the installed `share/ptasm/machines` beside the binary's `bin/`, then the source tree's `machines/`; the first folder that has it wins. Anything containing `/`, or absolute, is used as a path. | `my-cpu` |
+| [SPEC-CLI-3] `--model NAME` | Apply the machine file's model `NAME` in place of its `defaultModel` (§6.1); the file's `cpuName` applies its globals alone. An instruction from a model not applied is then unknown, as with GCC's and LLVM's `-mcpu`. A name that is neither a model nor the `cpuName` is an error. | the file's `defaultModel` |
+| [SPEC-CLI-4] `-f`, `--format` | `bin`, `hex`, `srec` or `elf` (§8). | `bin` |
+| [SPEC-CLI-5] `-o`, `--output` | Output file; `-` for stdout. | the source path with its extension replaced: `.bin`, `.hex`, `.srec`, or `.o` for `elf` |
+| [SPEC-CLI-6] `-l`, `--list [path]` | Also write a listing (§8.5) to `path`, or to stdout if no path is given or it is `-`. | off |
+| [SPEC-CLI-7] `--org N` | Start address (decimal or `0x` hex). Overrides every `.ORG` in the source. | 0 |
+| [SPEC-CLI-8] `-s`, `--syntax` | `intel` or `att` (§2.1). | `att` if the source ends in `.s`, else `intel` |
+| [SPEC-CLI-9] `-w`, `--warn` | Downgrade cpu.json problems and "no encoding rule" errors to warnings (§9.2); what they are about is left out of the output, and the run exits 2. | off |
+| [SPEC-CLI-10] `--diagnostics-format text\|json\|sarif` | How warnings and errors are written (§9.3): GCC-style text, JSON (one object per line) or one SARIF 2.1.0 log. | `text` |
+| [SPEC-CLI-11] `-v`, `--verbose` | Print the CPU header, internal trace output, a summary of the effective settings and `Done.`. Never changes what counts as an error. | off |
+| [SPEC-CLI-12] `-I`, `--isa` | Print the cpu.json's CPU header and every supported mnemonic/operand combination, then each pseudo-instruction form, marked, with its alternatives' sizes (`LI reg, imm  -> becomes: 4, 4 or 8 bytes`), then exit. | — |
+| [SPEC-CLI-13] `--semantics` | With `-I`: each form, then its semantics and what ptasm works out from them (§6.9), or "no semantics". | off |
+| [SPEC-CLI-14] `--origins` | With `-I`: each form with the machine file (and model) that defined its instruction, and every file that changed or removed it; then the instructions a later file or model removed (§6.1). | off |
+| [SPEC-CLI-15] `--dump-machine` | Print `-m`'s machine file as ptasm loaded and checked it: includes merged, its model applied, as JSON. Then exit; no source needed. | -- |
+| [SPEC-CLI-16] `--dump-forms` | Print every instruction form as ptasm expanded it, as JSON: its size, each field's placement and build, its fixed values, which operand part fills each field, its semantics and delay slot; with the description, the register list and the `abi` block. What the semantics tester decodes from. Then exit; no source needed. | -- |
+| [SPEC-CLI-17] `--tidy-machine FILE` | Print the machine file `FILE` (a bare name as for `-m`, or a path) tidied, then exit; no source needed. Every operand pattern is in its standard spelling (§6.5's untidy-spelling warning), at the top level, in `replace` and in each model; keys keep their order, and each value is on one line when it fits 100 columns, else one member per line. Only `FILE` itself: its includes are neither read nor merged. The file is never changed: redirect stdout to keep the result. | -- |
+| [SPEC-CLI-18] `-p`, `--pad` | `-f bin` only: zero-fill from address 0 up to the lowest section address. | off |
+| [SPEC-CLI-19] `-g` | `-f elf` only (with another format it is an error): add DWARF 5 source-line information (§8.4), so a debugger can map addresses to source lines. | off |
+| [SPEC-CLI-20] `--defsym NAME=value` | Define a constant, as `NAME .EQU value` would before the first line (§2.4). `value` is a decimal or `0x` number, optionally negative; `NAME` is spelled as in the source and can't be a register (`R<n>`, `PC`, `RIP`, or a name in the CPU's register list). Repeatable; the same name twice is an error. | -- |
+| [SPEC-CLI-21] `--no-ident` | Leave ptasm's identity (§8) out of every output: ELF's `.comment`, the S-record header, the listing's first line; `-g`'s producer is then `ptasm <version>`. So the output can be compared with GNU as's or llvm-mc's, which name no assembler, or with a golden file. | off: the identity is written |
+| [SPEC-CLI-22] `--pic` | Position-independent code from the first line, as `.option pic` (§4.3) sets it, until a `.option nopic`: a pseudo-instruction's `isPic()` alternative (§6.11) is taken, RISC-V's `la` through the GOT. GNU as's `-fpic`, llvm-mc's `-position-independent` (plan 0.2:E2.A5). | off |
+| [SPEC-CLI-23] `--include-dir DIR` | Where `.include` (§4.3) looks for a file after the current directory, in the order given; GNU as's `-I`, which is `--isa` here. Repeatable. | -- |
+| [SPEC-CLI-24] `-MD` | Also write a make rule naming the files the run read: `output: source machine-file included-machine-files... included-sources...` (the machine file's `include`s, §6.1; then each file `.include` read, §4.3), spaces and `#` escaped with `\`, `$` as `$$`. Written only when the output is. | off |
+| [SPEC-CLI-25] `-MF path` | With `-MD`: the rule's file; `-` for stdout. Without `-MD` it is an error, and `-MD` with `-o -` needs it. | the output's path with its extension replaced by `.d` |
+| [SPEC-CLI-26] `--list-machines` | Print each folder a bare `-m` name is looked up in, in order (`$PTASM_MACHINES` if set, the installed folder, the source tree's), marked "(not found)" if missing, then the machine files in it (those with a `cpuName`, after their includes are merged, §6.1), each with its `cpuName`; a name an earlier folder already has is marked "(shadowed by ...)". Then exit; no source needed. | -- |
+| [SPEC-CLI-27] `-h`, `--help` | Usage. | — |
+| [SPEC-CLI-28] `--version` | Print `ptasm` and its version (e.g. `ptasm 0.1.3`), then exit. | — |
 
-A successful run prints nothing (unless `-v`) and exits 0. A run with any
-error writes no output file (neither `-o` nor `-l`) and exits 1 (§9).
-Outputs sent to stdout (`-`) come in a fixed order: the object, the
+[SPEC-CLI-29] A successful run prints nothing (unless `-v`) and exits 0. [SPEC-CLI-30] A run with any
+error writes no output file (neither `-o` nor `-l`) and exits 1 (§9). [SPEC-CLI-33] A run
+under `-w` that left out a line or a machine-file entry writes its output and exits 2, so
+a build can't take it as a success; with nothing left out, `-w` changes nothing.
+[SPEC-CLI-31] Outputs sent to stdout (`-`) come in a fixed order: the object, the
 listing, the make rule, then `-v`'s summary.
 
 ## 2. Source language
@@ -67,19 +70,19 @@ listing, the make rule, then `-v`'s summary.
 One grammar (`src/grammar/ptasm.g4`) has two entry points, chosen once per
 file:
 
-- **Intel** (default): `MNEMONIC dst, src1, src2, ...`; registers bare
+- [SPEC-SRC-1] **Intel** (default): `MNEMONIC dst, src1, src2, ...`; registers bare
   (`R3`), memory operands in brackets (`[R3 + 4]`).
-- **AT&T** (`-s att`, or a `.s` file): `mnemonic src, ..., dst`;
+- [SPEC-SRC-2] **AT&T** (`-s att`, or a `.s` file): `mnemonic src, ..., dst`;
   registers `%R3`, immediates `$5`, memory `disp(%R3)`. Operands are
   reversed into Intel order before encoding, so one cpu.json serves both.
 
-Everything except the instruction line (directives, labels, data,
+[SPEC-SRC-3] Everything except the instruction line (directives, labels, data,
 comments) is shared by both variants.
 
 ### 2.2 Lines
 
-Every line ends with a newline, except that the last may end at the end of
-the file. A line is one of:
+[SPEC-SRC-4] Every line ends with a newline, except that the last may end at the end of
+the file. [SPEC-SRC-5] A line is one of:
 
 | Form | Example |
 |---|---|
@@ -90,68 +93,71 @@ the file. A line is one of:
 | other directive (no label) | `.ORG 0x100` |
 | constant definition | `WIDTH .EQU 8`, `N .SET 1` |
 
-Any line may be indented, a labelled one too (`  y: ADD R1, 1`): the `:`
+[SPEC-SRC-6] Any line may be indented, a labelled one too (`  y: ADD R1, 1`): the `:`
 is what marks a label.
-A comment starts with `;`, `--` or `#` and runs to the end of the line.
+[SPEC-SRC-7] A comment starts with `;`, `--` or `#` and runs to the end of the line.
 
 ### 2.3 Lexical rules
 
-- **Case**: keywords, directive names, register names and mnemonics are
+- [SPEC-SRC-8] **Case**: keywords, directive names, register names and mnemonics are
   case-insensitive (mnemonics are upper-cased before lookup).
-- **Names**: `[_A-Za-z][_A-Za-z0-9.]*`, or the same after a `.`
+- [SPEC-SRC-9] **Names**: `[_A-Za-z][_A-Za-z0-9.]*`, or the same after a `.`
   (`.LBB0_2`, `.L.str.1`, as compilers write local labels). A line
   starting with a dotted name is a label when a `:` follows it, else a
   directive (§4.3).
-- **Registers**: `R` followed by decimal digits, `R0` to `R<regCount-1>`,
+- [SPEC-SRC-10] **Registers**: `R` followed by decimal digits, `R0` to `R<regCount-1>`,
   on every CPU (§6.2); and the names in the machine file's register
   list (§6.2), case-insensitive (`RAX`, `rax`). `PC` names the program
   counter on every CPU, and a list entry with the `pc` role (AMD64's
-  `RIP`) names it too. A register's name can't be a label, a constant
+  `RIP`) names it too. [SPEC-SRC-11] A register's name can't be a label, a constant
   (`.EQU`, `.SET`, `--defsym`) or a `.GLOBAL`/`.EXTERN` symbol, and a
   register isn't a value (`.QUAD RAX`, `.EQU RAX + 1`, `RAX + 2` as an
-  operand are errors). A register in a space (`SR`, `mstatus`; §6.2) is
+  operand are errors). [SPEC-SRC-12] A register in a space (`SR`, `mstatus`; §6.2) is
   the exception (plan 0.2:E1.A5): its name is the register only as a
   whole operand where the instruction has a form taking its space
   (§6.5); anywhere else it is a name like any other, so `time:` and
   `.set mie, 4` are allowed, as in GNU as and llvm-mc.
-- **Numbers**: decimal (`42`) or hexadecimal with `0x` (`0x2A`); always
+- [SPEC-SRC-13] **Numbers**: decimal (`42`) or hexadecimal with `0x` (`0x2A`); always
   non-negative magnitudes, parsed as unsigned 64-bit and stored as
   `int64_t` two's complement. A literal over 64 bits is an error.
-- **Strings**: `"..."`, with GAS's escapes: `\n`, `\t`, `\r`, `\b`,
+- [SPEC-SRC-14] **Strings**: `"..."`, with GAS's escapes: `\n`, `\t`, `\r`, `\b`,
   `\f`, `\v`, `\a`, `\"`, `\\`, `\NNN` (octal, one to three digits;
   `\0` is NUL) and `\xHH`; any other escaped character is itself.
 
 ### 2.4 Symbols
 
-- A **label** (`name:`) is an address in its section (§5). Defining the
+- [SPEC-SRC-15] A **label** (`name:`) is an address in its section (§5). Defining the
   same name twice is an error.
-- A **numbered label** (`1:`, as GNU as writes it, plan 0.2:E3.T1) may
+- [SPEC-SRC-16] A **numbered label** (`1:`, as GNU as writes it, plan 0.2:E3.T1) may
   be defined any number of times: `1b` names the nearest `1:` at or
   before its line, `1f` the next one after it (`07:` is `7:`). A `1b`
   with none before is "'1b': no label 1 before it", a `1f` with none
   after "'1f': no label 1 after it". It is a local label, in ELF only
   when a relocation must name it (§8.4).
-- A **constant** (`name .EQU expr`, or GAS's `.equ name, expr`) is a
-  plain number. Redefining one is an error. A name it uses may be defined
-  later, as GNU as and llvm-mc allow (plan 0.2:E2.A2): it is worked out
-  once its names are known, and one that depends on itself is an error.
-  A constant naming labels (`.equ SIZE, end - start`) follows the layout,
-  worked out again whenever relaxation moves them. `--defsym NAME=value` defines one from the
+- [SPEC-SRC-17] A **constant** (`name .EQU expr`, or GAS's `.equ name, expr`) is a
+  plain number. Redefining one is an error, except that a name GAS's comma
+  form `.equ` defines more than once is a redefinable constant (below) from
+  its first definition on, as GNU as and llvm-mc read it. A name a
+  constant uses may be defined later, as GNU as and llvm-mc allow (plan
+  0.2:E2.A2): it is worked out once its names are known, and one that
+  depends on itself is an error.
+  [SPEC-SRC-18] A constant naming labels (`.equ SIZE, end - start`) follows the layout,
+  worked out again whenever relaxation moves them. [SPEC-SRC-19] `--defsym NAME=value` defines one from the
   command line (§1); defining that name again in the source, as any kind
   of name, is the error "'NAME' is already defined by --defsym".
-- A **redefinable constant** (`name .SET expr`) may be set again; a use
+- [SPEC-SRC-20] A **redefinable constant** (`name .SET expr`, GAS's `.set name, expr`, or GAS's `.equ name, expr` written more than once) may be set again; a use
   sees the value of the nearest `.SET` of that name above it in the
-  file (a `.SET`'s own expression included: `N .SET N + 1`). A use
+  file (a `.SET`'s own expression included: `N .SET N + 1`). [SPEC-SRC-21] A use
   before the first `.SET` is an error, and a name can't be both a
-  `.SET` constant and a label or `.EQU` constant. It is not exported
+  `.SET` constant and a label or `.EQU` constant. [SPEC-SRC-22] It is not exported
   to ELF.
-- An **external** (`.EXTERN name`) is defined in another object file;
+- [SPEC-SRC-23] An **external** (`.EXTERN name`) is defined in another object file;
   only `-f elf` can leave it for a linker (§8.4).
-- **Case folding**: in Intel syntax, symbol names are case-insensitive
+- [SPEC-SRC-24] **Case folding**: in Intel syntax, symbol names are case-insensitive
   (`Start` and `START` are one symbol); in AT&T syntax they are
   case-sensitive. ELF output always uses the spelling from the
   definition.
-- **A name used but never defined** by an instruction or a data item
+- [SPEC-SRC-25] **A name used but never defined** by an instruction or a data item
   is external, as GAS and llvm-mc make it: `-f
   elf` writes it as an undefined global symbol, for a linker; `bin`,
   `hex` and `srec`, which link the file into an image themselves, report
@@ -164,7 +170,7 @@ A comment starts with `;`, `--` or `#` and runs to the end of the line.
 
 ### 3.1 Expressions
 
-An expression is GNU as's (plan 0.2:E2.A1), as GNU as and llvm-mc both
+[SPEC-EXPR-1] An expression is GNU as's (plan 0.2:E2.A1), as GNU as and llvm-mc both
 read it: numbers and names, parentheses, the unary `-` `+` `~` `!`, and
 these operators, by level, highest first, each level left to right (not
 C's order):
@@ -176,31 +182,31 @@ C's order):
 | 3 | `+` `-` `==` `!=` `<>` `<` `>` `<=` `>=` |
 | 4 | `&&` `\|\|` |
 
-`.` is the address of the line it is on (`.size f, .-f`). So `2+3*4-1` is 13, `1+2<<3` 17 and `8|1&2` 0. Values are 64 bits,
+[SPEC-EXPR-2] `.` is the address of the line it is on (`.size f, .-f`). So `2+3*4-1` is 13, `1+2<<3` 17 and `8|1&2` 0. [SPEC-EXPR-3] Values are 64 bits,
 wrapping; `/` and `%` round toward zero; `>>` is a logical shift
 (`-16>>2` is `0x3ffffffffffffffc`); a comparison is -1 when true, 0
 when false; `&&`, `||` and the unary `!` give 1 or 0.
 
-**Terms and formulas.** An operand is still a sum of **terms**, each a
+[SPEC-EXPR-4] **Terms and formulas.** An operand is still a sum of **terms**, each a
 number or a name, added or subtracted: a minus covers what it is
-written before, through parentheses (`-(a - b)` is `-a + b`). Any other
+written before, through parentheses (`-(a - b)` is `-a + b`). [SPEC-EXPR-5] Any other
 part is a **formula**: a value computed with the operators, a
 constant, worked out once its names are known, as a `.EQU` naming a
 later name is (§2.4); `.equ N, M*2` and `addq $N*40, %rax` may come
-before `M` and `N`. A label may appear in a formula only in a
+before `M` and `N`. [SPEC-EXPR-6] A label may appear in a formula only in a
 difference that cancels (`(end - start)*2`), which follows the layout
 as relaxation moves the labels; anywhere else it must be a term of its
-own (`msg + 2*3`, `(msg + 4)`), as GNU as and llvm-mc require. A
-register can't be in a formula. Division by zero is an error, as in
+own (`msg + 2*3`, `(msg + 4)`), as GNU as and llvm-mc require. [SPEC-EXPR-7] A
+register can't be in a formula. [SPEC-EXPR-8] Division by zero is an error, as in
 llvm-mc (GNU as gives 1), and so is a shift by 64 or more, or less
 than 0 (GNU as warns, and llvm-mc takes the count modulo 64).
 
-In an Intel address a term may be a formula above level 3, or any
+[SPEC-EXPR-9] In an Intel address a term may be a formula above level 3, or any
 formula in parentheses: `[rbp - 2*4]`, `[rbp + N*4]` (N not a register,
 so not a scaled index), `[rbp + (1+2)*4]`. A `.EQU` name counts as a
 number.
 
-**Address parts.** Wherever an operand's number may appear, it may be
+[SPEC-EXPR-10] **Address parts.** Wherever an operand's number may appear, it may be
 one part of an address instead, written `PART(expr)`: `PART` is a name
 with an optional `%` in front, kept as written but in lower case.
 RISC-V writes `%hi(msg)` and `%lo(msg)`, OR1K `hi(msg)`, `ha(msg)` and
@@ -212,13 +218,13 @@ form for is the usual "no form" error. In Intel syntax: `LUI R10,
 %hi(msg)`, `SW R11, [R10 + %lo(msg)]`. In AT&T: `$%hi(msg)`,
 `%lo(msg)(%R10)`.
 
-Two parts may be a pair (plan 0.2:E3.T1): RISC-V's `%pcrel_lo` names
+[SPEC-EXPR-11] Two parts may be a pair (plan 0.2:E3.T1): RISC-V's `%pcrel_lo` names
 the label of the `auipc` holding the matching `%pcrel_hi`, not the
 address itself -- `1: auipc a0, %pcrel_hi(msg)` then `addi a0, a0,
 %pcrel_lo(1b)` or `lw a1, %pcrel_lo(1b)(a0)` -- as the machine file's
 field `parts` says (§6.3).
 
-A part may instead be written after the symbol, `sym@PART` (plan
+[SPEC-EXPR-12] A part may instead be written after the symbol, `sym@PART` (plan
 0.2:E2.T1, decision 6), kept as `@part` in lower case: `call
 sink@PLT`, `movq x@GOTPCREL(%rip), %rax`, Intel `[rip +
 x@GOTPCREL]`. A form takes it as `@plt(reloc)`; its ELF relocation type
@@ -228,7 +234,7 @@ GNU as and llvm-mc write it.
 
 ### 3.2 Intel operand forms
 
-Each written operand's shape gives its addressing mode (§6.5), which
+[SPEC-EXPR-13] Each written operand's shape gives its addressing mode (§6.5), which
 is what a cpu.json encodes by. `imm` below becomes `local` or `reloc`
 when the expression is an address (§6.5).
 
@@ -240,18 +246,18 @@ when the expression is an address (§6.5).
 | `[expr]` | `[imm]` | `direct` |
 | `[R3 ± expr]` | `[reg + imm]` | `indexed` |
 | `[[R3 ± expr]]` | `[[reg + imm]]` | `indexedIndirect` |
-| `[PC ± expr]`, `[RIP ± expr]` (the program counter) | `[pc + imm]` | `relative` (a constant is the displacement itself, `[RIP + 5]` as GNU as and llvm-mc read `5(%rip)`; a label is its distance from the PC) |
+| [SPEC-EXPR-14] `[PC ± expr]`, `[RIP ± expr]` (the program counter) | `[pc + imm]` | `relative` (a constant is the displacement itself, `[RIP + 5]` as GNU as and llvm-mc read `5(%rip)`; a label is its distance from the PC) |
 | `[[PC ± expr]]` | `[[pc + imm]]` | `relativeIndirect` |
 | `expr(R3)`, `(R3)` | `[reg + imm]`, `(R3)` as `0(R3)` | `indexed` |
 | `part(sym)(R3)` (`%lo(x)(a0)`, `lo(x)(r3)`) | `[reg + part(imm)]` | `indexed` |
 
-GNU as's base-and-displacement shape (plan 0.2:E2.T2), as RISC-V and
+[SPEC-EXPR-15] GNU as's base-and-displacement shape (plan 0.2:E2.T2), as RISC-V and
 OR1K write it, is one of Intel syntax's for every CPU: `sw ra,
 12(sp)` is `SW R1, [R2 + 12]`. Only a register inside the parentheses
 makes it one: `lo(x)` stays OR1K's address part of `x`, and `(x)` the
 value `x`.
 
-Inside brackets the terms may come in any order (`[4 + RBX]`,
+[SPEC-EXPR-16] Inside brackets the terms may come in any order (`[4 + RBX]`,
 `[msg + RIP]`), and each takes the sign before it (`[R2 - 4 + 8]` is
 R2 + 4); which term is a register sets the mode. A second register is
 an index, with a scale either side of it or none (`[rdi + rcx*4 + 8]`,
@@ -261,11 +267,13 @@ be subtracted; a third register, `[[reg]]` and `[[expr]]` are errors.
 
 ### 3.3 AT&T operand forms
 
+[SPEC-EXPR-17] AT&T's operands, by shape:
+
 | Operand | Mode |
 |---|---|
 | `%R3`, `%rbx` (a register) | `reg` |
 | `(%R3)` | `[reg]` |
-| `*%R3` | `reg`: a jump's or call's target is the register's value, as GAS and llvm-mc read it (`*` before a memory operand keeps it memory) |
+| [SPEC-EXPR-18] `*%R3` | `reg`: a jump's or call's target is the register's value, as GAS and llvm-mc read it (`*` before a memory operand keeps it memory) |
 | `$expr` | `imm` |
 | `expr` (bare) | `[imm]`; but `imm`, the target itself, where that is what a call or jump takes (below) |
 | `disp(%R3)` | `[reg + imm]` |
@@ -273,9 +281,9 @@ be subtracted; a third register, `[[reg]]` and `[[expr]]` are errors.
 | `disp(%Rb, %Ri, s)` | `[reg + reg * imm + imm]`: registers base then index, numbers displacement then scale `s` |
 | `(%Rb, %Ri, s)`, `(%Rb, %Ri)` | `[reg + reg * imm]`: no displacement (the scale is then the operand's only number); no scale is 1 |
 
-A displacement may start with `-` (`-4(%R5)`, `-0x10(%R5)`); as in a bracketed Intel form, it applies to the expression's first term.
+[SPEC-EXPR-19] A displacement may start with `-` (`-4(%R5)`, `-0x10(%R5)`); as in a bracketed Intel form, it applies to the expression's first term.
 
-As in GAS, a bare operand is a memory reference (`mov f, %eax` loads
+[SPEC-EXPR-20] As in GAS, a bare operand is a memory reference (`mov f, %eax` loads
 from `f`) except as the target of a call or jump (`call f`, `je f`).
 ptasm reads it as memory first; if the instruction has no such form,
 and the bare number would fill a field marked `"target": "call"` or
@@ -285,12 +293,12 @@ and the bare number would fill a field marked `"target": "call"` or
 
 After parsing, a line's operands are a list of `Operand`, each
 carrying its ArgType, register number, expression and *position*.
-Positions count operands in Intel order: the first Intel operand is
+[SPEC-EXPR-21] Positions count operands in Intel order: the first Intel operand is
 `op1` in a cpu.json, the next `op2`, and so on. In AT&T source that is
 reversed: the **last** written operand is `op1`, the one before it
 `op2` (`mov 4(%R2), %R1` is `MOV R1, [R2 + 4]`: `op1` = `R1`). A
 position is not a hardware direction. A scaled-index AT&T operand is
-held as two `Operand` entries with the same position. The
+held as two `Operand` entries with the same position. [SPEC-EXPR-22] The
 number of written operands is limited by the cpu.json's `maxOperands`
 (§6.1).
 
@@ -300,77 +308,77 @@ number of written operands is limited by the cpu.json's `maxOperands`
 
 | Directive | Effect |
 |---|---|
-| `.ORG expr` | Start a new absolute section at address `expr` (§5). Ignored for the address (but still starts a section) when `--org` is given. |
-| `name .EQU expr` | Define a constant (§2.4). |
-| `name .SET expr` | Define or redefine a constant (§2.4). |
-| `.GLOBAL name` / `.GLOBL name` | Make a symbol visible to other object files (ELF `STB_GLOBAL`). |
-| `.EXTERN name` | Declare a symbol defined elsewhere (§2.4). |
-| `.ALIGN n` | Pad with zero bytes to a multiple of `n` (> 0), or of 2 to the power `n` where the machine file's `syntaxes.gas.align` is `power` (RISC-V's port), measured from the section's start in a named section, or absolutely in an absolute section. Records it as the section's alignment. |
-| `.SECTION name` | Switch to the named section (§5); `name` may be dotted (`.rodata`). |
-| `.TEXT`, `.DATA`, `.BSS` | Shorthand for `.SECTION .text` / `.data` / `.bss`. |
+| [SPEC-DIR-1] `.ORG expr` | Start a new absolute section at address `expr` (§5): MASM's meaning, not GNU as's `.org`, which moves the location within the current section. Ignored for the address (but still starts a section) when `--org` is given. |
+| [SPEC-DIR-2] `name .EQU expr` | Define a constant (§2.4). |
+| [SPEC-DIR-3] `name .SET expr` | Define or redefine a constant (§2.4). |
+| [SPEC-DIR-4] `.GLOBAL name` / `.GLOBL name` | Make a symbol visible to other object files (ELF `STB_GLOBAL`). |
+| [SPEC-DIR-5] `.EXTERN name` | Declare a symbol defined elsewhere (§2.4). |
+| [SPEC-DIR-6] `.ALIGN n` | Pad with zero bytes to a multiple of `n` (> 0), or of 2 to the power `n` where the machine file's `syntaxes.gas.align` is `power` (RISC-V's port), measured from the section's start in a named section, or absolutely in an absolute section. Records it as the section's alignment. |
+| [SPEC-DIR-7] `.SECTION name` | Switch to the named section (§5); `name` may be dotted (`.rodata`). |
+| [SPEC-DIR-8] `.TEXT`, `.DATA`, `.BSS` | Shorthand for `.SECTION .text` / `.data` / `.bss`. |
 
 ### 4.2 Data
 
 | Directive | Emits |
 |---|---|
-| `.BYTE expr, ...` | One byte per item: a number from -128 to 255, or an expression with a label (a 1-byte slot, as for `.WORD`). |
-| `.ASCII "text"` | The string's bytes. |
-| `.ASCIZ "text"`, `.STRING "text"` | The string's bytes plus a terminating `0`. |
-| `.WORD expr, ...` | 2 bytes per item, in `description.byteOrder`, or the machine file's `syntaxes.gas.word` (4 on RISC-V and OR1K, as their GNU as ports read `.word`; §6.5). |
-| `.SHORT expr, ...` / `.HALF expr, ...` | 2 bytes per item. |
-| `.LONG expr, ...` / `.INT expr, ...` | 4 bytes per item. |
-| `.QUAD expr, ...` | 8 bytes per item. |
-| `.dword expr, ...` | The machine file's `syntaxes.gas.dword` bits per item (64 on RISC-V, as its GNU as and llvm-mc read `.dword`; §6.5, plan 0.2:E3.A12). Without that key it is an unknown directive, as in x86's assemblers, where a dword is 4 bytes. |
-| `.ADDR expr, ...` / `.dc.a expr, ...` | An address per item: `description.addressBits` rounded up to a power of two bytes (16 -> 2, 24 -> 4, 64 -> 8). |
-| `.SPACE expr[, fill]` / `.ZERO expr` | `expr` (>= 0) zero bytes; reserved, not stored, in `.bss`. With `fill` (plan 0.2:E2.A9), that many bytes of its low byte, as GNU as and llvm-mc write it: `.space 2, 0x1ff` is `ff ff`, `.space 2, -200` is `38 38`, without GNU as's warning. The fill is a constant (a label is an error, as in llvm-mc) and is ignored in `.bss`, as both ignore it. |
+| [SPEC-DIR-9] `.BYTE expr, ...` | One byte per item: a number from -128 to 255, or an expression with a label (a 1-byte slot, as for `.WORD`). |
+| [SPEC-DIR-10] `.ASCII "text"` | The string's bytes. |
+| [SPEC-DIR-11] `.ASCIZ "text"`, `.STRING "text"` | The string's bytes plus a terminating `0`. |
+| [SPEC-DIR-12] `.WORD expr, ...` | 2 bytes per item, in `description.byteOrder`, or the machine file's `syntaxes.gas.word` (4 on RISC-V and OR1K, as their GNU as ports read `.word`; §6.5). |
+| [SPEC-DIR-13] `.SHORT expr, ...` / `.HALF expr, ...` | 2 bytes per item. |
+| [SPEC-DIR-14] `.LONG expr, ...` / `.INT expr, ...` | 4 bytes per item. |
+| [SPEC-DIR-15] `.QUAD expr, ...` | 8 bytes per item. |
+| [SPEC-DIR-16] `.dword expr, ...` | The machine file's `syntaxes.gas.dword` bits per item (64 on RISC-V, as its GNU as and llvm-mc read `.dword`; §6.5, plan 0.2:E3.A12). Without that key it is an unknown directive, as in x86's assemblers, where a dword is 4 bytes. |
+| [SPEC-DIR-17] `.ADDR expr, ...` / `.dc.a expr, ...` | An address per item: `description.addressBits` rounded up to a power of two bytes (16 -> 2, 24 -> 4, 64 -> 8). |
+| [SPEC-DIR-18] `.SPACE expr[, fill]` / `.ZERO expr` | `expr` (>= 0) zero bytes; reserved, not stored, in `.bss`. With `fill` (plan 0.2:E2.A9), that many bytes of its low byte, as GNU as and llvm-mc write it: `.space 2, 0x1ff` is `ff ff`, `.space 2, -200` is `38 38`, without GNU as's warning. The fill is a constant (a label is an error, as in llvm-mc) and is ignored in `.bss`, as both ignore it. |
 
-`.WORD`/`.LONG`/`.QUAD`/`.ADDR` (and `.BYTE`, `.HALF`) items are expressions (§3.1): numbers,
+[SPEC-DIR-19] `.WORD`/`.LONG`/`.QUAD`/`.ADDR` (and `.BYTE`, `.HALF`) items are expressions (§3.1): numbers,
 constants, labels (forward references allowed) and `.EXTERN` symbols.
-A value must fit its slot under the field rule (§6.3): the bits dropped
+[SPEC-DIR-20] A value must fit its slot under the field rule (§6.3): the bits dropped
 are all 0s, or for a negative value the kept top bit and all above it
 are 1s (`.WORD 0xFFFF` and `.WORD 0 - 1` fit, `.WORD 0x12345` is an
-error). A `.ADDR` value must also lie in `0 .. 2^addressBits - 1`. In
+error). [SPEC-DIR-21] A `.ADDR` value must also lie in `0 .. 2^addressBits - 1`. [SPEC-DIR-22] In
 `-f elf`, an item holding a label becomes an `addr` relocation of the
-slot's width (§8.4). Data directives may be labelled
+slot's width (§8.4). [SPEC-DIR-23] Data directives may be labelled
 (`buf: .SPACE 64`).
 
 ### 4.3 GAS's directives (compiler output)
 
 What compilers write beyond the directives above (plan 0.2:E2.T1),
 as GAS and llvm-mc read it. Arguments are separated by commas; one may
-be a string, an `@type`, a `%register` or an expression. Any other
+be a string, an `@type`, a `%register` or an expression. [SPEC-DIR-24] Any other
 dotted directive is the error "unknown directive '.name'".
 
 | Directive | Effect |
 |---|---|
-| `.section name, "flags", @type, entsize` | As `.SECTION` (§4.1), the name dotted, plain or quoted (`".note.GNU-stack"`), then optionally its ELF flags (`a` alloc, `w` write, `x` code, `M` merge, `S` strings; others are errors), its type (`@progbits`, `@nobits`, `@note`) and a mergeable section's entry size. A section given flags is kept even when empty, and its ELF type and flags are these, not the name's (§8.4). |
-| `.p2align n[, fill[, max]]` | As `.ALIGN 2^n` (n from 0 to 62); with `fill`, padding of that byte rather than zeros; with `max`, no padding at all if it would take more than `max` bytes. `.balign n[, fill[, max]]` is the same with `n` itself. |
-| `.type name, @function` | The symbol's ELF type: `@function`, `@object` or `@notype` (`%function` and `"function"` too). Without one, a label is `STT_FUNC`. |
-| `.size name, expr` | The symbol's ELF size, evaluated after layout, so it may subtract labels (`.Lfunc_end0 - main`). |
-| `.local name, ...` | The names are local (with `.comm`, below). |
-| `.comm name, size[, align]` | A common symbol of `size` bytes: a linker allocates it, unless the name is `.local`, when it is allocated here, in `.bss`, aligned, and is a local `STT_OBJECT` symbol of that size (as GNU as and llvm-mc type it). |
-| a machine file's flag directive (`.nodelay` on OR1K) | Sets that flag in the ELF header's `e_flags` (`elf.flags`, §6.2, plan 0.2:E4.A11); takes nothing. |
-| `.attribute tag, value` | A build attribute (plan 0.2:E2.T2): the tag by its name in the machine file's `elf.attributes` (§6.2) or its number, the value a number or a string. Written as GNU as writes them (§8.4). |
-| `.option pic`, `.option nopic` | Position-independent code from this line on, or not (plan 0.2:E2.A5): what a pseudo-instruction's `isPic()` tests (§6.11), as RISC-V's GNU as and llvm-mc read it; GCC's `-fPIC` output starts with `.option pic`. |
-| `.option norelax` | Accepted: ptasm asks for no linker relaxation anyway. Any other `.option` is an error. |
-| `.set name, . + 0` | GCC's anchors: a label at this point, as GNU as makes it, so it may be used before. |
-| `.include "file"` | The file's lines, read in place after this one (plan 0.2:E2.A7), as GNU as and llvm-mc read them: the path as written, from the current directory, then in each `--include-dir` (§1) in order -- never from the including file's directory. An included file may include others; one that includes itself, or one not found, is an error at the `.include` line. Messages name the included file and its own line (§9.1), the listing shows its lines after the `.include`, and with `-g` the line table names it (§8.4). |
-| `.file "name"` | An ELF `STT_FILE` symbol. DWARF's numbered `.file 1 "name"` isn't read yet. |
-| `.ident "text"` | A line of the ELF `.comment` section. |
-| `.intel_syntax noprefix`, `.att_syntax` | Accepted in a file already read in that syntax; in the other, an error (the syntax is chosen before reading). |
-| `.cfi_startproc`, `.cfi_endproc` | A function's unwind information (plan 0.2:E4.T3): a frame from here to `.cfi_endproc`, in the same section. The CIE comes from the machine file's `abi` (§6.10); one that can't give it is an error. |
-| `.cfi_def_cfa reg, offset`, `.cfi_def_cfa_offset offset`, `.cfi_def_cfa_register reg` | The CFA from here on. The offset is 0 or more. |
-| `.cfi_offset reg, offset` | `reg` is saved at CFA + `offset` (a multiple of the data alignment). |
-| `.cfi_restore reg`, `.cfi_remember_state`, `.cfi_restore_state` | `reg`'s rule back to the CIE's; the rules saved and restored. |
-| `.cfi_sections .eh_frame, .debug_frame` | Where the frames go: `.eh_frame` (the default, as GNU as and llvm-mc), `.debug_frame`, or both. |
+| [SPEC-DIR-25] `.section name, "flags", @type, entsize` | As `.SECTION` (§4.1), the name dotted, plain or quoted (`".note.GNU-stack"`), then optionally its ELF flags (`a` alloc, `w` write, `x` code, `M` merge, `S` strings; others are errors), its type (`@progbits`, `@nobits`, `@note`) and a mergeable section's entry size. A section given flags is kept even when empty, and its ELF type and flags are these, not the name's (§8.4). |
+| [SPEC-DIR-26] `.p2align n[, fill[, max]]` | As `.ALIGN 2^n` (n from 0 to 62); with `fill`, padding of that byte rather than zeros; with `max`, no padding at all if it would take more than `max` bytes. `.balign n[, fill[, max]]` is the same with `n` itself. |
+| [SPEC-DIR-27] `.type name, @function` | The symbol's ELF type: `@function`, `@object` or `@notype` (`%function` and `"function"` too). Without one, a label is `STT_NOTYPE`, as GNU as and llvm-mc write it. |
+| [SPEC-DIR-28] `.size name, expr` | The symbol's ELF size, evaluated after layout, so it may subtract labels (`.Lfunc_end0 - main`). |
+| [SPEC-DIR-29] `.local name, ...` | The names are local (with `.comm`, below). |
+| [SPEC-DIR-30] `.comm name, size[, align]` | A common symbol of `size` bytes: a linker allocates it, unless the name is `.local`, when it is allocated here, in `.bss`, aligned, and is a local `STT_OBJECT` symbol of that size (as GNU as and llvm-mc type it). |
+| [SPEC-DIR-31] a machine file's flag directive (`.nodelay` on OR1K) | Sets that flag in the ELF header's `e_flags` (`elf.flags`, §6.2, plan 0.2:E4.A11); takes nothing. |
+| [SPEC-DIR-32] `.attribute tag, value` | A build attribute (plan 0.2:E2.T2): the tag by its name in the machine file's `elf.attributes` (§6.2) or its number, the value a number or a string. Written as GNU as writes them (§8.4). |
+| [SPEC-DIR-33] `.option pic`, `.option nopic` | Position-independent code from this line on, or not (plan 0.2:E2.A5): what a pseudo-instruction's `isPic()` tests (§6.11), as RISC-V's GNU as and llvm-mc read it; GCC's `-fPIC` output starts with `.option pic`. |
+| [SPEC-DIR-34] `.option norelax` | Accepted: ptasm asks for no linker relaxation anyway. Any other `.option` is an error. |
+| [SPEC-DIR-35] `.set name, . + 0` | GCC's anchors: a label at this point, as GNU as makes it, so it may be used before. |
+| [SPEC-DIR-36] `.include "file"` | The file's lines, read in place after this one (plan 0.2:E2.A7), as GNU as and llvm-mc read them: the path as written, from the current directory, then in each `--include-dir` (§1) in order -- never from the including file's directory. An included file may include others; one that includes itself, or one not found, is an error at the `.include` line. Messages name the included file and its own line (§9.1), the listing shows its lines after the `.include`, and with `-g` the line table names it (§8.4). |
+| [SPEC-DIR-37] `.file "name"` | An ELF `STT_FILE` symbol. DWARF's numbered `.file 1 "name"` and `.loc`, which GCC's and clang's `-g` write, aren't read yet: a line holding either is the error "GCC's -g line directives (.file N, .loc) aren't read". |
+| [SPEC-DIR-38] `.ident "text"` | A line of the ELF `.comment` section, before ptasm's own (§8.4). |
+| [SPEC-DIR-39] `.intel_syntax noprefix`, `.att_syntax` | Accepted in a file already read in that syntax; in the other, an error (the syntax is chosen before reading). |
+| [SPEC-DIR-40] `.cfi_startproc`, `.cfi_endproc` | A function's unwind information (plan 0.2:E4.T3): a frame from here to `.cfi_endproc`, in the same section. The CIE comes from the machine file's `abi` (§6.10); one that can't give it is an error. |
+| [SPEC-DIR-41] `.cfi_def_cfa reg, offset`, `.cfi_def_cfa_offset offset`, `.cfi_def_cfa_register reg` | The CFA from here on. The offset is 0 or more. |
+| [SPEC-DIR-42] `.cfi_offset reg, offset` | `reg` is saved at CFA + `offset` (a multiple of the data alignment). |
+| [SPEC-DIR-43] `.cfi_restore reg`, `.cfi_remember_state`, `.cfi_restore_state` | `reg`'s rule back to the CIE's; the rules saved and restored. |
+| [SPEC-DIR-44] `.cfi_sections .eh_frame, .debug_frame` | Where the frames go: `.eh_frame` (the default, as GNU as and llvm-mc), `.debug_frame`, or both. |
+| [SPEC-DIR-45] `.addrsig`, `.addrsig_sym name` | Accepted and ignored: they only feed a linker's identical-code folding. |
 
-A `.cfi_*` register is a register's name (`%rbp`, `ra`, `R1`), its
+[SPEC-DIR-46] A `.cfi_*` register is a register's name (`%rbp`, `ra`, `R1`), its
 DWARF number its entry's `dwarf` (§6.1), or a DWARF number written as
 one (`.cfi_offset 9, -4`). A name with no DWARF number (`%eax` on
 AMD64) is an error, as in GNU as. Each rule takes effect at the line
 after it. Only the directives compilers write are read; another
 `.cfi_*` (`.cfi_escape`, `.cfi_personality`, ...) is an error.
-| `.addrsig`, `.addrsig_sym name` | Accepted and ignored: they only feed a linker's identical-code folding. |
 
 ## 5. Sections and addresses
 
@@ -378,33 +386,33 @@ Assembled lines go into **sections**; every section becomes one ELF
 section or address range in the output. A section is either *absolute*
 (unnamed, or started by `.ORG`) or *named*.
 
-- **Absolute sections** hold absolute addresses. The file starts in one
+- [SPEC-SEC-1] **Absolute sections** hold absolute addresses. The file starts in one
   unnamed section at the origin (0, or `--org`). Each `.ORG` starts a new
   absolute section at its address (reusing the current section if it is
   still empty -- no lines and no labels).
-  Lines before any section directive are `.text`'s, as GNU as and
+  [SPEC-SEC-2] Lines before any section directive are `.text`'s, as GNU as and
   llvm-mc read them: `.text` resumes that first section (unless a
   `.ORG` started it), which keeps its address at the origin, rather than
   starting a second one.
-- **Named sections** (`.SECTION`, `.TEXT`, `.DATA`, `.BSS`) each have
+- [SPEC-SEC-3] **Named sections** (`.SECTION`, `.TEXT`, `.DATA`, `.BSS`) each have
   their own address counter starting at 0, as in GAS. Reopening a section
   resumes where it left off; there is one section per name. If the
   current section is empty when a section is opened, it becomes that one.
-- **Layout**: once the whole file is parsed, named sections are placed
+- [SPEC-SEC-4] **Layout**: once the whole file is parsed, named sections are placed
   in order of first appearance, starting after the highest address used
   by the absolute sections (or at the origin if there are none), each
   start rounded up to that section's alignment. Labels in a named section
   then hold their final addresses, so `-f bin`/`hex`/`srec` see real
   addresses while ELF output stays section-relative.
-- **`.bss`** (or `.bss.<anything>`) holds only `.SPACE`, `.ALIGN` and
+- [SPEC-SEC-5] **`.bss`** (or `.bss.<anything>`) holds only `.SPACE`, `.ALIGN` and
   zeros (`.quad 0`, as clang writes and GNU as and llvm-mc take: reserved
   space); any other bytes there are an error.
-- **Alignment padding in code** (a section of instructions, or one
+- [SPEC-SEC-6] **Alignment padding in code** (a section of instructions, or one
   `.section` gives the `x` flag): with no fill byte, NOPs, when the
   machine file lists them (`"nops"`, a NOP of each length from 1 byte):
   the longest that fits, repeatedly, as llvm-mc pads (plan 0.2:E2.A3).
   Elsewhere, or with a fill, the fill byte or zeros.
-- **Naming of absolute sections** (for ELF and the listing): they are
+- [SPEC-SEC-7] **Naming of absolute sections** (for ELF and the listing): they are
   named by what they hold -- `.text`
   if any instruction, `.data` if only data, `.bss` if only reserved
   space. When there are several of a kind, or an explicit section
@@ -413,7 +421,7 @@ section or address range in the output. A section is either *absolute*
 
 ## 6. The cpu.json format
 
-A cpu.json (a machine file, in `machines/`) is a JSON object describing
+[SPEC-MF-1] A cpu.json (a machine file, in `machines/`) is a JSON object describing
 one CPU: what it is (`description`), its ELF settings (`elf`), and how
 its instructions are encoded (fields, formats, modes, operand
 sets, mode sets, instructions). `machines/cpu_schema.json` is its JSON
@@ -426,10 +434,10 @@ once). Unknown keys are errors.
 
 | Key | Meaning |
 |---|---|
-| `$schema` | The schema an editor checks the file against (`./cpu_schema.json`, or a URL). Optional; a string. |
-| `cpuName` | Display name. Shown everywhere as `<cpuName> eMachine:<N>` (§6.2, `elf.eMachine`; 0 without an `elf` block). |
-| `maxOperands` | Most operands an instruction may be written with, 2-9. Optional, default 3. |
-| `description` | The CPU itself (§6.2). Required. |
+| [SPEC-MF-2] `$schema` | The schema an editor checks the file against (`./cpu_schema.json`, or a URL). Optional; a string. |
+| [SPEC-MF-3] `cpuName` | Display name. Shown everywhere as `<cpuName> eMachine:<N>` (§6.2, `elf.eMachine`; 0 without an `elf` block). |
+| [SPEC-MF-4] `maxOperands` | Most operands an instruction may be written with, 2-9. Optional, default 3. |
+| [SPEC-MF-5] `description` | The CPU itself (§6.2). Required. |
 | `elf` | What `-f elf` needs (§6.2). Optional. |
 | `registers` | The register list: names for the registers (below §6.2). Optional. |
 | `fields` | Named fields (§6.3). Required. |
@@ -444,22 +452,22 @@ once). Unknown keys are errors.
 | `include` | The machine files this one builds on (below). Optional. |
 | `replace` | Changes to what the included files give (below). Optional. |
 | `models` | Named variants, each a container (below). Optional. |
-| `defaultModel` | The model applied: one of `models`, or the `cpuName` for the file's globals alone. Required with `models`. |
+| [SPEC-MF-6] `defaultModel` | The model applied: one of `models`, or the `cpuName` for the file's globals alone. Required with `models`. |
 
-**Building on other files.** A machine file may list, in `include`,
+[SPEC-MF-7] **Building on other files.** A machine file may list, in `include`,
 files it builds on: an instruction set and its extensions (RV32I, then
 RV32IMC), or an architecture and its wider successor. Each path is
 relative to the including file's folder. They are merged into one
 file, which is then checked as a whole, as above:
 
-- **Order**: the included files first, in list order, then the file
+- [SPEC-MF-8] **Order**: the included files first, in list order, then the file
   itself. A file included twice (two parts that both include a base) is
   read once; a file that includes itself, directly or not, is an error.
-- **Adding** is free: a key the includes don't have is added, and
+- [SPEC-MF-9] **Adding** is free: a key the includes don't have is added, and
   objects (`fields`, `instructions`, an instruction's forms) merge key by
   key, so a file adds instructions, fields or forms by naming them.
   Writing an inherited value again, unchanged, is allowed.
-- **Changing** an inherited value needs `replace`: an object shaped like
+- [SPEC-MF-10] **Changing** an inherited value needs `replace`: an object shaped like
   the file, holding only the changes. A value inside it replaces the
   inherited one; `null` removes the inherited key (an instruction a
   superset lacks). A value written plainly that differs from the
@@ -467,15 +475,15 @@ file, which is then checked as a whole, as above:
   both plainly and in `replace`, or a `replace` of something not
   inherited. A list or a single value (`addressBits`) changes only as a
   whole.
-- **Two includes** may give the same key: objects merge, the same value
+- [SPEC-MF-11] **Two includes** may give the same key: objects merge, the same value
   twice is fine, and different values are an error naming both files,
   unless this file sets it in `replace`.
-- **`cpuName` is inherited** like any other value, so a superset
+- [SPEC-MF-12] **`cpuName` is inherited** like any other value, so a superset
   replaces it: `{ "include": ["RV32I.json"], "replace": { "cpuName": "RV32IM" }, ... }`.
-- **A fragment** is a file with no `cpuName` after its includes are
+- [SPEC-MF-13] **A fragment** is a file with no `cpuName` after its includes are
   merged: it is only ever included. `-m` rejects it, and
   `--list-machines` doesn't list it.
-- Each file's `$schema` is its own. A problem is reported at the file
+- [SPEC-MF-14] Each file's `$schema` is its own. A problem is reported at the file
   that wrote the value it is about (`lib/base.json: error: field
   'dst': ...`), or, for a check of the merged whole, at the file that
   defines the field, instruction or section it names.
@@ -489,7 +497,7 @@ file, which is then checked as a whole, as above:
 }
 ```
 
-**Models.** Everything outside `models` is the file's *globals*, which
+[SPEC-MF-15] **Models.** Everything outside `models` is the file's *globals*, which
 every model has. A model is a named container holding what a variant
 adds or changes: `fields`, `formats`, `modes`, `operandSets`,
 `modeSets` and `instructions`, its own `replace` (changing the
@@ -507,21 +515,21 @@ which `e_flags` flags (`elf.flags`' `model`, §6.2).
 "defaultModel": "sifive-e31"
 ```
 
-- **One model is applied**: `--model NAME` if given, else `defaultModel`,
+- [SPEC-MF-16] **One model is applied**: `--model NAME` if given, else `defaultModel`,
   which every file with models names; either may be the `cpuName`, for
   the globals alone. Its bases
   come first, depth first, each once, then the model itself, by the
   rules for includes: it adds freely, changes a global only in its
   `replace`, and two bases that disagree are an error. A base that
   doesn't exist, or bases that loop, are errors.
-- **Extensions and chips are both models**: an extension (`m`, `c`)
+- [SPEC-MF-17; inspection] **Extensions and chips are both models**: an extension (`m`, `c`)
   holds instructions; a chip (`sifive-e31`) names the extensions it
   has as its bases.
-- **Models are inherited and merged by name** like any other key: a file
+- [SPEC-MF-18] **Models are inherited and merged by name** like any other key: a file
   including another gets its globals and its models, and can add to an
   inherited model by naming it, change one in `replace`, or remove one
   with `null`.
-- A problem inside a model is reported as `model 'm': ...`, at the file
+- [SPEC-MF-19] A problem inside a model is reported as `model 'm': ...`, at the file
   that wrote it. `-I --origins` shows each instruction's file and model;
   `--dump-machine` shows the file with its model applied.
 
@@ -538,30 +546,30 @@ which `e_flags` flags (`elf.flags`' `model`, §6.2).
 
 | Key | Meaning |
 |---|---|
-| `regCount` | Registers `R0` to `R<regCount-1>` exist; a higher register number is an error. Required (0 for a CPU with no `R#` registers). |
-| `regBits` | The general registers' width in bits, 1-64. Optional; a register-list entry without `bits` has this width. |
-| `addressBits` | Width of an address, 1-64. Required. Every byte must lie in `0 .. 2^addressBits - 1` (a zero-size line, e.g. a label, may be at `2^addressBits`), else an error on the first line in each section outside it. Also sets the listing's address width and `.ADDR`'s. |
-| `byteOrder` | `"little"` or `"big"`. Required. The order of bytes in `.WORD`/`.LONG`/`.QUAD` and in an instruction built from fields (§7.1), and of every field of an ELF object (§8.4). |
-| `relOffset` | Where a `pcrel` distance counts from: `"before"`, the instruction's own address (OpenRISC, RISC-V), or `"after"`, the next instruction's (x86, MIPS). Required when any field is `pcrel`; otherwise ignored. |
+| [SPEC-MF-20] `regCount` | Registers `R0` to `R<regCount-1>` exist; a higher register number is an error. Required (0 for a CPU with no `R#` registers). |
+| [SPEC-MF-21] `regBits` | The general registers' width in bits, 1-64. Optional; a register-list entry without `bits` has this width. |
+| [SPEC-MF-22] `addressBits` | Width of an address, 1-64. Required. Every byte must lie in `0 .. 2^addressBits - 1` (a zero-size line, e.g. a label, may be at `2^addressBits`), else an error on the first line in each section outside it. Also sets the listing's address width and `.ADDR`'s. |
+| [SPEC-MF-23] `byteOrder` | `"little"` or `"big"`. Required. The order of bytes in `.WORD`/`.LONG`/`.QUAD` and in an instruction built from fields (§7.1), and of every field of an ELF object (§8.4). |
+| [SPEC-MF-24] `relOffset` | Where a `pcrel` distance counts from: `"before"`, the instruction's own address (OpenRISC, RISC-V), or `"after"`, the next instruction's (x86, MIPS). Required when any field is `pcrel`; otherwise ignored. |
 `elf`, optional; with it, `elfClass` and `relocations` are required:
 
 | Key | Meaning |
 |---|---|
-| `eMachine` | ELF `e_machine`. Optional, default 0 (`EM_NONE`). See the User's Guide for the choices an invented CPU has. |
-| `elfClass` | 32 or 64: `ELFCLASS32` or `ELFCLASS64` output. Required. |
-| `relocationFormat` | `"rela"` (default: `SHT_RELA`, addends in the entries, relocated fields zeroed) or `"rel"` (`SHT_REL`, each addend written into its relocated field, as i386 and 32-bit ARM use). Optional. |
-| `globalJumps` | A jump or branch (a field with `"target": "jump"`) to a `.GLOBAL` label in its own section: `"relocate"` (default), as GAS does for OR1K and RISC-V, or `"resolve"`, as GAS does for x86 (§8.4). Optional. |
-| `padSections` | Each section's size padded with zeros to its alignment, as OR1K's GNU as writes it (plan 0.2:E2.T2). Optional, default false. |
-| `defaultSections` | An empty `.text`, `.data` and `.bss` written where the source has none, as GNU as writes them (llvm-mc doesn't; for a source with no section at all, it writes an empty `.text`, and so does ptasm without this key, §8.4). Optional, default false; RV32I and OR1K, whose reference is GNU as, set it. |
-| `gotRelocations` | The relocation types through the GOT (plan 0.2:E2.A5): `[20]`, RISC-V's `R_RISCV_GOT_HI20`; AMD64's `[41, 42]`, `R_X86_64_GOTPCRELX` and `REX_GOTPCRELX`. A relocation of such a type is always written, even to a label in its own section, and against that symbol itself, even a local one, never its section's (§8.4), as GNU as and llvm-mc write them. Optional; OR1K's GNU as writes its GOT's against a local label's section, so OR1K lists none. |
-| `flags` | `e_flags` (plan 0.2:E4.A11): each flag by name, `{"value": 1, "directive": ".nodelay", "model": "c"}`, `directive` and `model` optional. The header's `e_flags` is the OR of every flag with neither, every flag whose directive the source writes, anywhere in it, once or more (OR1K's `"EF_OR1K_NODELAY": {"value": 1, "directive": ".nodelay"}`, as GNU as sets it), and every flag whose model is applied, as a base or as the model itself (§6.1; `"EF_RISCV_RVC": {"value": 1, "model": "c"}`). The directive takes nothing; a `model` the file doesn't have is an error. Optional; without it, `e_flags` is 0. |
-| `mappingSymbols` | `{"code": "$x", "suffixAttribute": "arch"}`: a local `STT_NOTYPE` symbol at each code section's first instruction, named `code` followed by the string of the `.attribute` named `suffixAttribute` if one was given (RISC-V's GNU as's `$xrv32i2p1`). Optional. |
-| `attributes` | GNU as's build attributes (`.attribute`, §4.3): `section` (RISC-V's `".riscv.attributes"`), `type` (its ELF type, `SHT_RISCV_ATTRIBUTES` 0x70000003), `vendor` (`"riscv"`) and `tags`, each tag's number by its name (`"arch": 5`, `"stack_align": 4`). Optional; without it `.attribute` is an error. |
-| `relocations` | ELF relocation type by field kind and width (§8.4), or `sequence:<name>` for a pseudo-instruction's whole expansion (§6.11): `addr` / `pcrel`, optionally with the width (`pcrel32`, tried before `pcrel`) and, for a field whose `target` is `call` or `jump`, `:call`/`:jump` (`pcrel32:call`, tried first); for a `signed` `addr` field, `:signed` (`addr32:signed`, with no fallback to `addr32`); or `add`/`sub` with a width (`add32`, `sub32`): a label difference in data as a pair (§8.4). Required. |
+| [SPEC-MF-25] `eMachine` | ELF `e_machine`. Optional, default 0 (`EM_NONE`). See the User's Guide for the choices an invented CPU has. |
+| [SPEC-MF-26] `elfClass` | 32 or 64: `ELFCLASS32` or `ELFCLASS64` output. Required. |
+| [SPEC-MF-27] `relocationFormat` | `"rela"` (default: `SHT_RELA`, addends in the entries, relocated fields zeroed) or `"rel"` (`SHT_REL`, each addend written into its relocated field, as i386 and 32-bit ARM use). Optional. |
+| [SPEC-MF-28] `globalJumps` | A jump or branch (a field with `"target": "jump"`) to a `.GLOBAL` label in its own section: `"relocate"` (default), as GAS does for OR1K and RISC-V, or `"resolve"`, as GAS does for x86 (§8.4). Optional. |
+| [SPEC-MF-29] `padSections` | Each section's size padded with zeros to its alignment, as OR1K's GNU as writes it (plan 0.2:E2.T2). Optional, default false. |
+| [SPEC-MF-30] `defaultSections` | An empty `.text`, `.data` and `.bss` written where the source has none, as GNU as writes them (llvm-mc doesn't; for a source with no section at all, it writes an empty `.text`, and so does ptasm without this key, §8.4). Optional, default false; RV32I and OR1K, whose reference is GNU as, set it. |
+| [SPEC-MF-31] `gotRelocations` | The relocation types through the GOT (plan 0.2:E2.A5): `[20]`, RISC-V's `R_RISCV_GOT_HI20`; AMD64's `[41, 42]`, `R_X86_64_GOTPCRELX` and `REX_GOTPCRELX`. A relocation of such a type is always written, even to a label in its own section, and against that symbol itself, even a local one, never its section's (§8.4), as GNU as and llvm-mc write them. Optional; OR1K's GNU as writes its GOT's against a local label's section, so OR1K lists none. |
+| [SPEC-MF-32] `flags` | `e_flags` (plan 0.2:E4.A11): each flag by name, `{"value": 1, "directive": ".nodelay", "model": "c"}`, `directive` and `model` optional. The header's `e_flags` is the OR of every flag with neither, every flag whose directive the source writes, anywhere in it, once or more (OR1K's `"EF_OR1K_NODELAY": {"value": 1, "directive": ".nodelay"}`, as GNU as sets it), and every flag whose model is applied, as a base or as the model itself (§6.1; `"EF_RISCV_RVC": {"value": 1, "model": "c"}`). The directive takes nothing; a `model` the file doesn't have is an error. Optional; without it, `e_flags` is 0. |
+| [SPEC-MF-33] `mappingSymbols` | `{"code": "$x", "suffixAttribute": "arch"}`: a local `STT_NOTYPE` symbol at each code section's first instruction, named `code` followed by the string of the `.attribute` named `suffixAttribute` if one was given (RISC-V's GNU as's `$xrv32i2p1`). Optional. |
+| [SPEC-MF-34] `attributes` | GNU as's build attributes (`.attribute`, §4.3): `section` (RISC-V's `".riscv.attributes"`), `type` (its ELF type, `SHT_RISCV_ATTRIBUTES` 0x70000003), `vendor` (`"riscv"`) and `tags`, each tag's number by its name (`"arch": 5`, `"stack_align": 4`). Optional; without it `.attribute` is an error. |
+| [SPEC-MF-35] `relocations` | ELF relocation type by field kind and width (§8.4), or `sequence:<name>` for a pseudo-instruction's whole expansion (§6.11): `addr` / `pcrel`, optionally with the width (`pcrel32`, tried before `pcrel`) and, for a field whose `target` is `call` or `jump`, `:call`/`:jump` (`pcrel32:call`, tried first); for a `signed` `addr` field, `:signed` (`addr32:signed`, with no fallback to `addr32`); or `add`/`sub` with a width (`add32`, `sub32`): a label difference in data as a pair (§8.4). Required. |
 
-`-f elf` needs the `elf` block; without it, it is an error.
+[SPEC-MF-36] `-f elf` needs the `elf` block; without it, it is an error.
 
-**The register list** (`registers`) gives the registers names; a CPU
+[SPEC-MF-37] **The register list** (`registers`) gives the registers names; a CPU
 without one is written with `R0`... only, as before. Each key is a
 name: a letter, then letters, digits and `_`, case-insensitive. `R<n>`
 always names general register n and `PC` the program counter, on every
@@ -570,15 +578,15 @@ The value is the register's number (`"BX": 3`), or an object:
 
 | Key | Meaning |
 |---|---|
-| `number` | The general register, below `regCount`. Several names may share one. An entry named `R<n>` (any case) describes general register n itself, so its number is n: `"r0": {"number": 0, "const": 0}`. |
-| `bits` | Its width; `regBits` if not given. |
-| `role` | `pc`, `sp`, `link` or `flags`. A `pc` entry may have no number (AMD64's `RIP`). |
-| `const` | It reads as this value (RISC-V's `x0`). |
-| `space`, `index` | A register outside the general ones, in a named space, in place of `number`: `"SR": {"space": "spr", "index": 17}`. A form names the space to take one by name (§6.5); a register can't be named as a space is. |
-| `parent`, `lsb`, `writes` | A part of another register: which, where its lowest bit is in it, and what writing the part does to the rest, `merge` (kept: `AX`, `AL`, `AH`) or `zeroExtend` (cleared: AMD64's `EAX` in `RAX`). |
-| `alias` | Another name for the register it names, with all of that register's values, and no other keys: `"a0": {"alias": "x10"}`. |
-| `dwarf` | Its DWARF register number, as LLVM numbers it, for `.cfi_*` (§4.3). Default: its `number`, for a whole general register (`bits` absent or `regBits`, no `parent`, no `space`); none for a part of one or a register in a space. AMD64's are written: `rsp` is number 4 but DWARF 7. |
-| `flags` | A flags register's flags, each by its bit: `"SR": {"number": 2, "role": "flags", "flags": {"C": 0, "Z": 1, "N": 2, "V": 8}}`. Each bit is inside the register's width; a flag's name is no register's, and no other register's flag. Semantics use flags by name (§6.9). |
+| [SPEC-MF-38] `number` | The general register, below `regCount`. Several names may share one. An entry named `R<n>` (any case) describes general register n itself, so its number is n: `"r0": {"number": 0, "const": 0}`. |
+| [SPEC-MF-39] `bits` | Its width; `regBits` if not given. |
+| [SPEC-MF-40] `role` | `pc`, `sp`, `link` or `flags`. A `pc` entry may have no number (AMD64's `RIP`). |
+| [SPEC-MF-41] `const` | It reads as this value (RISC-V's `x0`). |
+| [SPEC-MF-42] `space`, `index` | A register outside the general ones, in a named space, in place of `number`: `"SR": {"space": "spr", "index": 17}`. A form names the space to take one by name (§6.5); a register can't be named as a space is. |
+| [SPEC-MF-43] `parent`, `lsb`, `writes` | A part of another register: which, where its lowest bit is in it, and what writing the part does to the rest, `merge` (kept: `AX`, `AL`, `AH`) or `zeroExtend` (cleared: AMD64's `EAX` in `RAX`). |
+| [SPEC-MF-44] `alias` | Another name for the register it names, with all of that register's values, and no other keys: `"a0": {"alias": "x10"}`. |
+| [SPEC-MF-45] `dwarf` | Its DWARF register number, as LLVM numbers it, for `.cfi_*` (§4.3). Default: its `number`, for a whole general register (`bits` absent or `regBits`, no `parent`, no `space`); none for a part of one or a register in a space. AMD64's are written: `rsp` is number 4 but DWARF 7. |
+| [SPEC-MF-46] `flags` | A flags register's flags, each by its bit: `"SR": {"number": 2, "role": "flags", "flags": {"C": 0, "Z": 1, "N": 2, "V": 8}}`. Each bit is inside the register's width; a flag's name is no register's, and no other register's flag. Semantics use flags by name (§6.9). |
 
 ```json
 "registers": {
@@ -589,7 +597,7 @@ The value is the register's number (`"BX": 3`), or an object:
 }
 ```
 
-The list merges like any other keyed object (§6.1): a file building on
+[SPEC-MF-47] The list merges like any other keyed object (§6.1): a file building on
 another adds registers, changes one in `replace`, or removes one with
 `null`; a model may add registers, but not change them. `-I` shows
 the list by family, the program counter first:
@@ -605,19 +613,19 @@ them.
 
 | Key | Meaning |
 |---|---|
-| `build` | `con`, `set`, or an operand kind: `reg`, `imm`, `addr`, `pcrel`, `scl`. |
-| `bits` | Width, 1-64. |
-| `lsb` | The instruction bit holding the field's least significant bit (§7.1). |
-| `valueLsb` | The first bit of the value taken into the field. Optional, default 0. |
-| `pieces` | Instead of `bits`/`lsb`/`valueLsb`: a list of such pieces, all filled from one value (e.g. RISC-V's scattered branch offset). No value bit may be taken twice. |
-| `value` | `con` only: the constant. |
-| `signed` | An `imm` or `addr` field the CPU sign-extends (AMD64's REX.W `imm32`): `true` makes its value fit as two's complement only (`0x80000000` doesn't fit 32 bits), and an `addr` field's relocation `addr<W>:signed` (§8.4). Optional, default `false`. |
-| `target` | A `pcrel` field's operand: `"data"` (the default), `"call"` (a call's target) or `"jump"` (a jump's or branch's). Picks the relocation type; with `elf.globalJumps: "resolve"`, a `jump` to a `.GLOBAL` label in the same section is resolved rather than relocated (§8.4). The target is each form's: worked out from its semantics when it has them (§6.9), else the instruction's `target`, else the field's. A field `target` that a form's semantics contradict is an error: leave it off. |
-| `round` | An `imm`, `addr` or `pcrel` field taking a high address part whose low part the CPU sign-extends (RISC-V's `%hi` and `%pcrel_hi`, OR1K's `ha`): `true` adds half the unit of its lowest taken bit (`valueLsb`) first, `(x + 0x800) >> 12` for `"valueLsb": 12`. Optional, default `false`. |
-| `marker` | `true`: an `addr` field with a `relocation` and no bits (plan 0.2:E3.A11), so no `bits`, `lsb` or `pieces`. Its operand is only relocated, by the field's type at the instruction, as a marker relocation is: RISC-V's `%tprel_add(sym)`, `add a5, a5, tp, %tprel_add(x)`'s fourth operand. Optional. |
-| `distance` | `true`: a `pcrel` field whose constant operand is the distance itself, not a target address (plan 0.2:E2.A5): OR1K's `l.jal 8` jumps 8 bytes on, as its GNU as reads it (GCC's position-independent code finds its own address so). A label, or a constant `[pc + imm]`'s word, is read as without it. Optional, default `false` (RISC-V's GNU as reads `jal x0, 8` as the address 8). |
-| `relocation` | An `addr` or `pcrel` field's own ELF relocation type, an integer, for when the `elf.relocations` lookup by kind and width can't tell this field's layout from another's (RISC-V's `R_RISCV_LO12_I` and `LO12_S`). The relocation then covers the whole instruction (§8.4). Optional. |
-| `parts` | An `addr` or `pcrel` field's address parts that relocate by a type of their own (plan 0.2:E3.T1, E2.A5): `{"%pcrel_lo": {"relocation": 24, "pairedWith": ["%pcrel_hi", "%got_pcrel_hi"]}}`, OR1K's `{"plt": {"relocation": 15}}` on its jump field, AMD64's `{"@gotpcrel": {"relocation": 41}}` on `call`'s. With `pairedWith`, a part or a list of them, the part's operand is the label of an instruction in its section whose operand has one of those parts, else an error; the field takes that instruction's distance when it was resolved, else 0 and a relocation of this type against the label itself, addend 0 (§8.4). Optional. |
+| [SPEC-MF-48] `build` | `con`, `set`, or an operand kind: `reg`, `imm`, `addr`, `pcrel`, `scl`. |
+| [SPEC-MF-49] `bits` | Width, 1-64. |
+| [SPEC-MF-50] `lsb` | The instruction bit holding the field's least significant bit (§7.1). |
+| [SPEC-MF-51] `valueLsb` | The first bit of the value taken into the field. Optional, default 0. |
+| [SPEC-MF-52] `pieces` | Instead of `bits`/`lsb`/`valueLsb`: a list of such pieces, all filled from one value (e.g. RISC-V's scattered branch offset). No value bit may be taken twice. |
+| [SPEC-MF-53] `value` | `con` only: the constant. |
+| [SPEC-MF-54] `signed` | An `imm` or `addr` field the CPU sign-extends (AMD64's REX.W `imm32`): `true` makes its value fit as two's complement only (`0x80000000` doesn't fit 32 bits), and an `addr` field's relocation `addr<W>:signed` (§8.4). Optional, default `false`. |
+| [SPEC-MF-55] `target` | A `pcrel` field's operand: `"data"` (the default), `"call"` (a call's target) or `"jump"` (a jump's or branch's). Picks the relocation type; with `elf.globalJumps: "resolve"`, a `jump` to a `.GLOBAL` label in the same section is resolved rather than relocated (§8.4). The target is each form's: worked out from its semantics when it has them (§6.9), else the instruction's `target`, else the field's. A field `target` that a form's semantics contradict is an error: leave it off. |
+| [SPEC-MF-56] `round` | An `imm`, `addr` or `pcrel` field taking a high address part whose low part the CPU sign-extends (RISC-V's `%hi` and `%pcrel_hi`, OR1K's `ha`): `true` adds half the unit of its lowest taken bit (`valueLsb`) first, `(x + 0x800) >> 12` for `"valueLsb": 12`. Optional, default `false`. |
+| [SPEC-MF-57] `marker` | `true`: an `addr` field with a `relocation` and no bits (plan 0.2:E3.A11), so no `bits`, `lsb` or `pieces`. Its operand is only relocated, by the field's type at the instruction, as a marker relocation is: RISC-V's `%tprel_add(sym)`, `add a5, a5, tp, %tprel_add(x)`'s fourth operand. Optional. |
+| [SPEC-MF-58] `distance` | `true`: a `pcrel` field whose constant operand is the distance itself, not a target address (plan 0.2:E2.A5): OR1K's `l.jal 8` jumps 8 bytes on, as its GNU as reads it (GCC's position-independent code finds its own address so). A label, or a constant `[pc + imm]`'s word, is read as without it. Optional, default `false` (RISC-V's GNU as reads `jal x0, 8` as the address 8). |
+| [SPEC-MF-59] `relocation` | An `addr` or `pcrel` field's own ELF relocation type, an integer, for when the `elf.relocations` lookup by kind and width can't tell this field's layout from another's (RISC-V's `R_RISCV_LO12_I` and `LO12_S`). The relocation then covers the whole instruction (§8.4). Optional. |
+| [SPEC-MF-60] `parts` | An `addr` or `pcrel` field's address parts that relocate by a type of their own (plan 0.2:E3.T1, E2.A5): `{"%pcrel_lo": {"relocation": 24, "pairedWith": ["%pcrel_hi", "%got_pcrel_hi"]}}`, OR1K's `{"plt": {"relocation": 15}}` on its jump field, AMD64's `{"@gotpcrel": {"relocation": 41}}` on `call`'s. With `pairedWith`, a part or a list of them, the part's operand is the label of an instruction in its section whose operand has one of those parts, else an error; the field takes that instruction's distance when it was resolved, else 0 and a relocation of this type against the label itself, addend 0 (§8.4). Optional. |
 
 | `build` | Filled by |
 |---|---|
@@ -627,23 +635,23 @@ them.
 | `imm` | an operand's number, as is: a constant. |
 | `addr` | an operand's number that is an address: written as is; in ELF, an absolute relocation. |
 | `pcrel` | an operand's number minus the PC: the instruction's own address, or the next instruction's (`description.relOffset`, §6.2); in ELF, a PC-relative relocation when the operand is `reloc` (§6.5), or a `.GLOBAL` label, unless a `jump` with `elf.globalJumps: "resolve"` (§8.4). |
-| `scl` | log2 of an operand's number, which must be 1, 2, 4 or 8 (x86 SIB scale). |
+| [SPEC-MF-61] `scl` | log2 of an operand's number, which must be 1, 2, 4 or 8 (x86 SIB scale). |
 
-Every value -- `value`, `set` values, operand numbers -- may be written
+[SPEC-MF-62] Every value -- `value`, `set` values, operand numbers -- may be written
 `"0b0101"`, `"0x10"` or as a non-negative integer, and must fit its
 field: the bits a field drops must be all 0s, or (for a negative
 operand number) the kept top bit and every bit above it all 1s.
-Anything else is an error, never a silent cut. A `pcrel` distance is
+Anything else is an error, never a silent cut. [SPEC-MF-63] A `pcrel` distance is
 always signed: an 8-bit field holds -128 .. 127, never 128 .. 255.
 
-An address part (§3.1) is the exception, since dropping the other
+[SPEC-MF-64] An address part (§3.1) is the exception, since dropping the other
 part's bits is the point: the field takes its bits with the normal
 options (`%hi` is `"bits": 20, "valueLsb": 12`, `"round": true`; `%lo`
 is `"bits": 12, "signed": true`, or the same in `pieces`), and the
 check is that the whole address fits `description.addressBits` (as signed
 or unsigned) instead -- `%hi(0x100000000) isn't a 32-bit address`.
 
-**An optional byte** (plan 0.2:E1.T2). A `con` field within one byte
+[SPEC-MF-65] **An optional byte** (plan 0.2:E1.T2). A `con` field within one byte
 may be `"optional": true` (x86's REX, `0100` in its top four bits). A
 form with one is written without that byte, the bits after it moved
 down, when every other bit of the byte would be 0 -- unless a register
@@ -664,13 +672,13 @@ A format is a whole instruction layout, as an ISA manual draws one:
 }
 ```
 
-`size` is in bytes; `unused` lists bit ranges, high-low, that are
+[SPEC-MF-66] `size` is in bytes; `unused` lists bit ranges, high-low, that are
 always 0 and that nothing may fill. Every bit of the format belongs to
 exactly one field (piece) or unused range -- no gaps, no overlaps.
 
 ### 6.5 Operand modes, `modes` and `operandSets`
 
-Each operand of a source line has a *mode*, written the way the
+[SPEC-MF-67] Each operand of a source line has a *mode*, written the way the
 operand looks, and a line's *form* is its operands' modes joined by
 `", "` in position order (§3.4): `""` (no operands), `"reg"`,
 `"reg, [reg + imm]"`. The words are `reg`, `pc`, and one of three for a
@@ -682,21 +690,21 @@ number:
 | `local` | an address in the line's own section |
 | `reloc` | an address in another section, or an `.EXTERN` |
 
-The modes (§3.2, §3.3): `reg`, `[reg]`, `imm`, `[imm]`, `[reg + imm]`,
+[SPEC-MF-68] The modes (§3.2, §3.3): `reg`, `[reg]`, `imm`, `[imm]`, `[reg + imm]`,
 `[[reg + imm]]`, `[pc + imm]`, `[[pc + imm]]` and the scaled index
 `[reg + reg * imm + imm]` (registers: base, index; numbers:
 displacement, then scale), each with `local`/`reloc` in place of the
-displacement's `imm` when it is an address. A number word may be
+displacement's `imm` when it is an address. [SPEC-MF-69] A number word may be
 wrapped in an address part (§3.1): `"reg, %hi(local)"`,
 `"reg, [reg + %lo(reloc)]"`, `"reg, ha(imm)"`; that form takes only
-that part, and a plain number takes only forms without one. A key may list
+that part, and a plain number takes only forms without one. [SPEC-MF-70] A key may list
 alternatives with `|`, expanded when the file loads:
 `"reg, imm|local|reloc"` is three forms with one encoding. A list may
 mix plain words and parts (plan 0.2:E2.A5): `"target:imm|local|reloc|@plt(local|reloc)"`
 is five, RISC-V's `call` with or without `@plt`; a part in a part is a
-syntax error. A `local` operand with no `local` form uses the `reloc` one.
+syntax error. [SPEC-MF-71] A `local` operand with no `local` form uses the `reloc` one.
 
-**Widths** (plan 0.2:E1.T2). A word may carry a width in bits: `reg32`
+[SPEC-MF-72] **Widths** (plan 0.2:E1.T2). A word may carry a width in bits: `reg32`
 is a 32-bit register, `imm8` a constant that fits 8 bits as the field it
 fills reads it (signed if the field is: `-128 .. 127`), and a memory
 operand the width of what it addresses after its brackets:
@@ -707,22 +715,22 @@ operand's comes from Intel's `dword ptr`, an AT&T alias's `memory`, the
 AT&T suffix, or else the line's register operands when they agree
 (`syntaxes`, below). A number is sized only when pass 1 knows it as a
 constant (a number, an `.EQU` or `.SET` defined before); a label never
-is. When a machine file names any width, a line's form is matched
+is. [SPEC-MF-73] When a machine file names any width, a line's form is matched
 against the instruction's forms: an exact word class before the `local`
 -> `reloc` fallback, then the smallest encoding, then the form naming
 the most widths -- as GNU as and llvm-mc choose (`addq $8, %rcx` takes
 `reg64, imm8`, 4 bytes; `addq $1000, %rcx` `reg64, imm`, 7).
 
-Patterns are read with `src/grammar/ptasmMachine.g4`, which skips
+[SPEC-MF-74] Patterns are read with `src/grammar/ptasmMachine.g4`, which skips
 spaces: `"reg,imm"` and `"reg, imm"` are one form. ptasm uses each
 pattern in its standard spelling (`", "` between operands, `" + "` and
 `" * "` inside brackets, nothing around `|` or inside an address part's
 parentheses) and warns when the file writes one otherwise (`'reg,imm' is
 spelled untidily; read as 'reg, imm' (ptasm --tidy-machine prints the
-file tidied)`); it never rewrites the file. A
+file tidied)`); it never rewrites the file. [SPEC-MF-75] A
 pattern that doesn't parse is an error giving the column.
 
-**A named register** (plan 0.2:E1.A2). Where a register word goes, a
+[SPEC-MF-76] **A named register** (plan 0.2:E1.A2). Where a register word goes, a
 pattern may name one register: `"reg64, cl"`, `"rax, imm"`,
 `"[rsp|r12 + imm8]:32, imm8"` (a name in the register list, or `R<n>`;
 any other word is an error when the file loads). It matches only that
@@ -730,16 +738,16 @@ register, by number and width. A form naming the line's register beats
 every general form for it, whatever their sizes, and among the named
 forms the smallest wins; so an accumulator's short form is listed with
 its general encoding by name too (`"rax, imm8"`), and `addq $8, %rax`
-keeps the 4-byte form. A form may instead be `{"error": "message"}`:
+keeps the 4-byte form. [SPEC-MF-77] A form may instead be `{"error": "message"}`:
 taken only when no real form fits, it reports `MNEMONIC: message` at the
 line -- a register that can't be used there, rather than one encoded
 wrongly.
 
-**A value word** (plan 0.2:E1.T2): `imm=N` takes the constant N only
+[SPEC-MF-78] **A value word** (plan 0.2:E1.T2): `imm=N` takes the constant N only
 (`"reg32, imm=1"`, x86's shift by 1); it is ranked as a named register
 is, beating the general forms, and needn't be encoded.
 
-**A register space** (plan 0.2:E1.A5). A space's name (§6.2's `space`)
+[SPEC-MF-79] **A register space** (plan 0.2:E1.A5). A space's name (§6.2's `space`)
 is a number word written as the name of a register in that space, its
 number the register's `index`: OR1K's `l.mfspr` takes `"reg, reg,
 imm|spr"`, a number or an SPR's name (`l.mfspr r3, r0, SR` is SPR 17);
@@ -763,7 +771,7 @@ directives whose meaning is the target's:
 }
 ```
 
-`gas.word` is `.WORD`'s width in bits (16, the default, 32 or 64);
+[SPEC-MF-80] `gas.word` is `.WORD`'s width in bits (16, the default, 32 or 64);
 `gas.align` is `bytes` (the default) or `power`, `.ALIGN`'s argument
 (plan 0.2:E2.T2). RISC-V's GNU as reads `.word` as 4 bytes and `.align
 2` as 4 bytes; OR1K's `.word` as 4 bytes and `.align 4` as 4 bytes.
@@ -772,14 +780,14 @@ They are the same directives as ptasm's own `.WORD` and `.ALIGN`.
 0.2:E3.A12): RISC-V's 64. Without it `.dword` is an unknown directive,
 as in x86's GNU as and llvm-mc.
 
-An AT&T mnemonic is looked up as written, then as an alias, then with a
+[SPEC-MF-81] An AT&T mnemonic is looked up as written, then as an alias, then with a
 suffix taken off (`movl` is `MOV` at 32 bits), whose width must be one
 of the register operands' if the line has any (`addl $1, %rax` is an
 error; `shlq %cl, %rax` isn't). Intel writes a memory operand's width
 before it, `dword ptr [rbp - 4]` (`ptr` is a keyword); a word the table
 doesn't have is an error.
 
-`modes` gives the `set` values a mode contributes (e.g. its mode
+[SPEC-MF-82] `modes` gives the `set` values a mode contributes (e.g. its mode
 bits): `"[reg]": { "mode": 1 }`. `operandSets` names groups of modes,
 which may include other sets: `"mem": ["[reg]", "[imm]", ...]`,
 `"any": ["reg", "imm", "mem"]`.
@@ -800,20 +808,20 @@ A mode set is a family of instructions that share their encodings:
                   "formats": { "default": "two_abs_dst" } } } }
 ```
 
-- `opN` maps operand N's parts to fields: `reg1`, `reg2` (registers, in
+- [SPEC-MF-83] `opN` maps operand N's parts to fields: `reg1`, `reg2` (registers, in
   order) and `num1`, `num2` (numbers; for a scaled index `num1` is the
   displacement, `num2` the scale). A part fills its field only when the
   operand's mode has it.
-- `patterns` are the forms the family accepts, each a sequence of
+- [SPEC-MF-84] `patterns` are the forms the family accepts, each a sequence of
   operand sets or modes; a pattern stands for every combination and is
   tested, not expanded, when a line is matched. Two patterns producing
   the same form are an error.
-- `modeFrom` names the operand whose mode supplies the `modes` values
+- [SPEC-MF-85] `modeFrom` names the operand whose mode supplies the `modes` values
   and picks the format from `formats` (by that mode, else `"default"`);
   a pattern's `formats` and `set` override the family's.
-- `sem`, `semArgs` (§6.9) and `delaySlot` (§6.10) given here apply to
+- [SPEC-MF-86] `sem`, `semArgs` (§6.9) and `delaySlot` (§6.10) given here apply to
   every instruction of the family that doesn't give its own.
-- A mode with no register or number for a field picks a format that
+- [SPEC-MF-87] A mode with no register or number for a field picks a format that
   claims those bits `unused`.
 
 ### 6.7 `instructions`
@@ -827,30 +835,30 @@ A mode set is a family of instructions that share their encodings:
 | Key | Meaning |
 |---|---|
 | `modeSet` | The family whose patterns and encodings the instruction takes. |
-| `set` | Values for `set` fields (its opcode, ...); they win over the family's and the modes'. |
-| `only` / `remove` | Patterns limiting its forms; an entry that matches none of the family's forms is an error. |
-| `forms` | Explicit encodings by form, which win over the family's: `format` (or an inline `size`/`fields`/`unused`), `set`, `from` (field -> operand part, `"op2.num1"`), or `bytes` (a fixed byte sequence, `"0x0F 0x05"`); and the form's own `sem`/`semArgs` (§6.9). |
+| [SPEC-MF-88] `set` | Values for `set` fields (its opcode, ...); they win over the family's and the modes'. |
+| [SPEC-MF-89] `only` / `remove` | Patterns limiting its forms; an entry that matches none of the family's forms is an error. |
+| [SPEC-MF-90] `forms` | Explicit encodings by form, which win over the family's: `format` (or an inline `size`/`fields`/`unused`), `set`, `from` (field -> operand part, `"op2.num1"`), or `bytes` (a fixed byte sequence, `"0x0F 0x05"`); and the form's own `sem`/`semArgs` (§6.9). |
 | `sem`, `semArgs` | What the instruction does, and the text of its `{placeholders}` (§6.9). A mode set may also give a `sem`, a template its instructions fill. |
 | `delaySlot` | How many instructions after it run before its jump takes effect (§6.10). |
 | `operands`, `becomes` | A pseudo-instruction: its operands, each named, and the real instructions it is assembled as (§6.11). |
 
-Mnemonics are case-insensitive. When the file loads, every
+[SPEC-MF-91] Mnemonics are case-insensitive. When the file loads, every
 instruction form is built and checked: each field of its format is
 filled exactly once (its constant, a `set` value or an operand part);
 every register and number the form's operands have lands in a field;
-every value fits. `scripts/migrate-cpu-json.py` converts a cpu.json
+every value fits. [SPEC-MF-92; inspection] `scripts/migrate-cpu-json.py` converts a cpu.json
 written in the old `rules` format (each rule becomes an explicit form).
 
 ### 6.8 Problems
 
-Every problem found while loading a cpu.json is reported with the key,
+[SPEC-MF-93] Every problem found while loading a cpu.json is reported with the key,
 field, format, mode set or instruction (and form) it belongs to. It is
 an error unless `-w` is given, in which case assembly continues. An
 unreadable file or invalid JSON is always an error.
 
 ### 6.9 Semantics
 
-What an instruction does, in micro-ops: optional, for the writers
+[SPEC-SEM-1] What an instruction does, in micro-ops: optional, for the writers
 (an emulator, a compiler) and the semantics tester; the assembler
 doesn't use it, and a machine file without semantics loads as before.
 
@@ -867,14 +875,14 @@ doesn't use it, and a machine file without semantics loads as before.
 }
 ```
 
-**Where it comes from.** A form's semantics are its own `sem`, else
+[SPEC-SEM-2] **Where it comes from.** A form's semantics are its own `sem`, else
 its instruction's, else its mode set's. A `sem` is a string, or the
 name of a `semSets` entry. Its `{placeholders}` are filled from
 `semArgs`, merged from the mode set, the instruction and the form (the
 more specific winning); every placeholder must be filled, and every
 `semArgs` entry at or below the `sem`'s level must fill one.
 
-**Notation.** Statements separated by `;`, each a call; an empty
+[SPEC-SEM-3] **Notation.** Statements separated by `;`, each a call; an empty
 string does nothing.
 
 | Statement | Meaning |
@@ -892,27 +900,46 @@ string does nothing.
 | a register-list name, `R<n>`, a flag | That register or flag (case-insensitive). |
 | `PC`, `pc.next` | This instruction's address; the address after it and its delay slot. |
 | `$n`, `ea(n)` | Operand n's value, and its address when it is in memory, whatever its addressing mode (below). |
-| `t0`, `t1`, ... | Temporaries, local to the instruction; set before they are read. A name that is also a register's (RISC-V's `t0`-`t6`) is an error (plan 0.2:E2.T2): use another number. |
+| [SPEC-SEM-5] `t0`, `t1`, ... | Temporaries, local to the instruction; set before they are read. A name that is also a register's (RISC-V's `t0`-`t6`) is an error (plan 0.2:E2.T2): use another number. |
 | `5`, `-1`, `0x7F` | Numbers. |
 
-Operations, by group (the full list, with what each means and where it
-is defined, is plan 0.2:E5.T1's vocabulary):
+[SPEC-SEM-4] Operations. "Defined when" is the condition under which
+the result is defined; outside it, a program's behaviour is the CPU's,
+and a semantics must test the condition first (as RISC-V's division by
+zero does with `select`). **(ours)** marks an operation ptasm adds to
+the operations LLVM and QEMU's TCG share.
 
-- arithmetic: `add sub mul neg mulhs mulhu mulhsu sdiv srem udiv urem smin smax umin umax abs`;
-- logic: `and or xor not andn orn xnor`;
-- shifts: `shl srl sra rotl rotr` (the amount below the width), `fshl fshr`;
-- compare: `setcc(a, b, cc)` with `cc` one of `eq ne lt le gt ge ult ule ugt uge`; `select(c, a, b)`;
-- width: `sext.N zext.N trunc.N` (the width required);
-- bit fields: `extract(a, lsb, bits)`, `deposit(a, v, lsb, bits)`;
-- bit counts: `ctlz cttz ctpop bswap bitreverse`;
-- memory: `load.uN`, `load.sN` (N 8, 16, 32, 64);
-- carry and overflow, each 0 or 1: `uaddo saddo usubo` (the borrow) `ssubo`, `ncarry.sub` (NOT borrow), `uaddo_carry saddo_carry usubo_carry ssubo_carry`, `umulo smulo`;
-- flag values: `zero sign parity halfcarry.add halfcarry.sub`.
+| Operation | Meaning | Defined when |
+|---|---|---|
+| `add sub mul(a, b)` | Wrapping arithmetic. | always |
+| `neg(a)` **(ours)** | `0 - a`. | always |
+| `mulhs mulhu(a, b)`, `mulhsu(a, b)` **(ours)** | The high half of the product: signed, unsigned, signed by unsigned. | always |
+| `sdiv srem(a, b)` | Signed quotient (toward zero) and remainder. | `b` not 0, and not the most negative value divided by -1 |
+| `udiv urem(a, b)` | Unsigned quotient and remainder. | `b` not 0 |
+| `smin smax umin umax(a, b)`, `abs(a)` | Minimum, maximum, absolute value. | always |
+| `and or xor(a, b)` | Bitwise. | always |
+| `not(a)`, `andn orn xnor(a, b)` **(ours)** | `xor(a, -1)`; `a AND NOT b`, `a OR NOT b`, `NOT (a XOR b)`. | always |
+| `shl srl sra rotl rotr(a, n)` | Shift left, logical and arithmetic right; rotate. | `n` below the width |
+| `fshl fshr(a, b, n)` | Funnel shift: the pair `a:b` shifted, one half kept. | `n` below the width |
+| `setcc(a, b, cc)` | 1 if the comparison holds, else 0; `cc` one of `eq ne lt le gt ge ult ule ugt uge`. | always |
+| `select(c, a, b)` | `a` if `c` is 1, else `b`. | `c` 0 or 1 |
+| `sext.N zext.N(a)`, `trunc.N(a)` | Sign- or zero-extend from the low N bits; keep the low N bits. The width is required. | always |
+| `extract(a, lsb, bits)`, `deposit(a, v, lsb, bits)` **(ours)** | A bit field's value; `a` with the field replaced by `v`. | the field inside the value |
+| `ctlz cttz(a)`, `ctpop(a)` | Leading and trailing zeros (the width when `a` is 0); bits set. | always |
+| `bswap(a)`, `bitreverse(a)` | Bytes reversed; bits reversed. | `bswap`: a width of whole bytes |
+| `load.uN load.sN(a)` | The N-bit value at address `a`, zero- or sign-extended; N one of 8, 16, 32, 64. | `a` an address |
+| `uaddo saddo(a, b)` | Unsigned and signed overflow of `a + b`: 0 or 1. | always |
+| `usubo(a, b)`, `ssubo(a, b)` | The borrow of `a - b`; its signed overflow. | always |
+| `ncarry.sub(a, b)` **(ours)** | NOT the borrow (ARM's and MSP430's carry after a subtraction). | always |
+| `uaddo_carry saddo_carry usubo_carry ssubo_carry(a, b, cin)` | The same, with a carry or borrow in. | `cin` 0 or 1 |
+| `umulo smulo(a, b)` | Unsigned and signed overflow of `a * b`. | always |
+| `zero(a)`, `sign(a)` | 1 if `a` is 0; 1 if its top bit is set. | always |
+| `parity(a)`, `halfcarry.add halfcarry.sub(a, b)` **(ours)** | x86's PF (even parity of the low byte); the carry out of bit 3 (x86's AF, Z80's and AVR's H). | always |
 
-Any operation may give a width as a suffix, `rotr.17(x, n)`; values
+[SPEC-SEM-6] Any operation may give a width as a suffix, `rotr.17(x, n)`; values
 are otherwise the register width.
 
-**Reads see the state before the instruction**: every value is computed
+[SPEC-SEM-7] **Reads see the state before the instruction**: every value is computed
 from the registers and memory as they were when it started, so the order
 of the writes doesn't matter, and a carry in reads the old carry.
 Temporaries are the exception: a temporary is read after it is set.
@@ -920,7 +947,7 @@ An exception's condition is a read like any other: "overflow, then
 trap" recomputes the overflow, `if(and(OVE, saddo(rA, rB)),
 trap(range))`, rather than reading the `OV` the instruction sets.
 
-**What is worked out.** From each form's semantics, ptasm works out
+[SPEC-SEM-8] **What is worked out.** From each form's semantics, ptasm works out
 the facts the writers need, and shows them with `-I --semantics` and
 `--dump-forms`:
 
@@ -935,7 +962,7 @@ the facts the writers need, and shows them with `-I --semantics` and
 | `move` | `reg` or `imm`: the semantics are one copy into a register field. |
 | `target` | A pcrel field that becomes `PC`: `call` for a call, else `jump`. |
 
-An instruction may write `target`, `commutes` (two fields, or `false`)
+[SPEC-SEM-9] An instruction may write `target`, `commutes` (two fields, or `false`)
 or `sideEffects`: plainly, the value must agree with what is worked
 out; inside `replace`, it wins, as an override of the worked-out fact:
 
@@ -947,7 +974,7 @@ Such a `replace` may name a fact no file wrote. Without semantics,
 the plain value is the fact (RV32I's pseudo-instruction `J` has
 `"target": "jump"`).
 
-**Helpers**: an operation the vocabulary can't express (a block move,
+[SPEC-SEM-10] **Helpers**: an operation the vocabulary can't express (a block move,
 a CSR access) is a helper, written by hand in each writer and declared
 once with what it reads and writes:
 
@@ -955,7 +982,7 @@ once with what it reads and writes:
 "helpers": { "mfspr": { "uses": ["rA"], "defs": ["rD"], "sideEffects": true } }
 ```
 
-**What ptasm checks** when it loads the file, reporting each problem at
+[SPEC-SEM-11] **What ptasm checks** when it loads the file, reporting each problem at
 the column of the `sem`, under the file that wrote it:
 the grammar; that each operation exists, with its number of arguments
 and its width; that every name is a field of each form the `sem`
@@ -965,7 +992,7 @@ or `PC` is written, and nothing twice (except `PC` under `if`); that
 `if` guards only side effects; that a helper is declared and its
 `uses`/`defs` name fields, registers or flags.
 
-**Operands with several addressing modes**: `$n` is operand n's value
+[SPEC-SEM-12] **Operands with several addressing modes**: `$n` is operand n's value
 and `ea(n)` its address, so one `sem` serves every form of an
 instruction whose operands take several modes (`set(rd, $2)` for `MOV
 rd, src`). In each form they become the form's own fields: in `reg`
@@ -987,14 +1014,14 @@ run by the tester (`tests/semantics/testcpu-0/`).
 
 ### 6.10 `abi` and `delaySlot`
 
-**`delaySlot`**, on a mode set or an instruction (the instruction's
+[SPEC-SEM-13] **`delaySlot`**, on a mode set or an instruction (the instruction's
 wins): how many instructions after a jump run before it takes effect,
 0 to 8; OR1K's jumps and branches have 1. An instruction with
 semantics and a delay slot must write `PC`. `pc.next` (§6.9) is the
 address after the instruction and its delay slot, so OR1K's `l.jal`
 links `set(R9, pc.next)` = its address + 8.
 
-**`abi`**: the calling convention, for a compiler and a debugger;
+[SPEC-SEM-14] **`abi`**: the calling convention, for a compiler and a debugger;
 ptasm checks it, and reads `stack`, `link` and `unwind` for `.cfi_*`'s
 CIE (§4.3). Registers are register-list names or `R<n>`. Every key is
 optional.
@@ -1013,7 +1040,7 @@ optional.
 | `vaList` | `pointer` or `struct`. |
 | `types` | C types: `char short int long longLong pointer float double longDouble`, each `{size, align, signed}` (`align` defaults to `size`); `sizeT` and `wcharT`, C type names. |
 | `breakpoint` | The instruction a debugger writes for a software breakpoint (RV32I `EBREAK`). |
-| `unwind` | The frame description's facts (plan 0.2:E4.T3), each worked out when left out: `cfa` (the CFA register at entry; default `stack.register`), `cfaOffset` (its offset; default 0 with `link`, else the address size, the return address pushed), `returnColumn` (the register whose column holds the return address; default `link`, else the pc), `returnAt` (where the return address is saved at entry, below the CFA; default none with `link`, else the address size), `codeAlign` (default 1, as LLVM's), `dataAlign` (default the address size, negative for a stack growing `down`). Registers by name, their DWARF numbers their `dwarf` (§6.1). |
+| [SPEC-SEM-16] `unwind` | The frame description's facts (plan 0.2:E4.T3), each worked out when left out: `cfa` (the CFA register at entry; default `stack.register`), `cfaOffset` (its offset; default 0 with `link`, else the address size, the return address pushed), `returnColumn` (the register whose column holds the return address; default `link`, else the pc), `returnAt` (where the return address is saved at entry, below the CFA; default none with `link`, else the address size), `codeAlign` (default 1, as LLVM's), `dataAlign` (default the address size, negative for a stack growing `down`). Registers by name, their DWARF numbers their `dwarf` (§6.1). |
 
 ```json
 "abi": {
@@ -1028,10 +1055,10 @@ optional.
 }
 ```
 
-`tests/abi/check-abi.py` checks a block against the CPU's GCC (ctest
+[SPEC-SEM-15] `tests/abi/check-abi.py` checks a block against the CPU's GCC (ctest
 label `abi`), and lists what it can't probe.
 
-**The semantics tester**, `tests/semantics/ptsem.py` (ctest label
+[SPEC-SEM-17] **The semantics tester**, `tests/semantics/ptsem.py` (ctest label
 `semantics`), runs programs from a machine file's micro-ops: ptasm
 assembles each (`-f srec`), and the tester decodes it from
 `--dump-forms` and executes it from the start address (the S-record
@@ -1041,7 +1068,7 @@ step limit, then checks the program's `; expect: R10 = 5` and
 an undefined value (a division by zero) written or tested, an
 instruction that doesn't decode, or two mnemonics with the same bits
 are failures. Forms of one instruction with the same bits (`LUI`'s
-`imm` and `%hi`) are all run, and must agree. `tests/semantics/qemu_check.py`
+`imm` and `%hi`) are all run, and must agree. [SPEC-SEM-18] `tests/semantics/qemu_check.py`
 runs the same programs under QEMU's system emulator and compares every
 register, the flags and every byte stored with the tester's (ctest
 label `qemu`): the check a tester of the machine file against itself
@@ -1060,9 +1087,9 @@ A pseudo-instruction is an `instructions` entry with `operands` and
                       { "do": "LUI rd, %hi(value); ADDI rd, rd, %lo(value)" } ] }
 ```
 
-- `operands` is an operand pattern (§6.5) with every operand named;
+- [SPEC-SEM-19] `operands` is an operand pattern (§6.5) with every operand named;
   a line must match one of its forms.
-- `becomes` is assembly text, in Intel order whatever the source's
+- [SPEC-SEM-20] `becomes` is assembly text, in Intel order whatever the source's
   syntax, instructions separated by `;`. Each operand of it is a named
   operand, the line's as written (given an address part if wrapped in
   one, `%hi(value)`); a register (`R0`, or a register-list name); a
@@ -1097,21 +1124,21 @@ A pseudo-instruction is an `instructions` entry with `operands` and
   defined later. RV32I's `LI` so matches GNU
   as: `ADDI` when the value fits 12 bits, `LUI` alone when its low part
   is 0, else both.
-- The choice is made in pass 1: a `when` is tested only on a value pass
+- [SPEC-SEM-21] The choice is made in pass 1: a `when` is tested only on a value pass
   1 knows (numbers, and `.EQU` constants defined before); otherwise the
   last alternative is used, so the line's size never changes. `isPic()`
   is the state at that line, set by the `.option` lines before it.
-- An expansion uses real instructions only, never another
+- [SPEC-SEM-22] An expansion uses real instructions only, never another
   pseudo-instruction. An entry with both an encoding and `becomes` is
   an error (kept for equivalent encodings, the wish list).
-- Each expansion is compiled when the file loads into a **macro**:
+- [SPEC-SEM-23] Each expansion is compiled when the file loads into a **macro**:
   real instructions whose operands are bound to the line's. Every
   instruction of it must have a form for every form the
   pseudo-instruction accepts (as the encoder chooses it: `local`, else
   `reloc`), or the file doesn't load: `"becomes" 'ADDI rd, R0, v' has no
   form for ZZ 'reg, local' (ADDI 'reg, reg, local')`. A line is then
   built from its macro, without parsing the expansion's text.
-- Each instruction of an expansion is its own statement, on the line's
+- [SPEC-SEM-24] Each instruction of an expansion is its own statement, on the line's
   number: errors name the line, the listing prints the source once with
   a row for each further instruction, and `-v` shows the real
   instructions. `-I --semantics` and `--dump-forms` list the
@@ -1123,7 +1150,7 @@ A pseudo-instruction is an `instructions` entry with `operands` and
   `fields`); `-I` lists each form with its alternatives' sizes:
   `LI reg, imm  -> becomes: 4, 4 or 8 bytes`.
 
-**One relocation for a sequence** (plan 0.2:E3.T1): an alternative may
+[SPEC-SEM-25] **One relocation for a sequence** (plan 0.2:E3.T1): an alternative may
 name a relocation for its whole expansion, against one of its operands,
 recorded at the first instruction with no field cleared; the linker
 fills the sequence. RISC-V's `call` and `tail` are `AUIPC` + `JALR` under
@@ -1139,7 +1166,7 @@ The type is `elf.relocations`' key `"sequence:<name>"` (`"sequence:call":
 19`). The relocation is written whatever the target, even a label in
 the same section, as GNU as writes it.
 
-**A form written as others** (plan 0.2:E2.T2): one form of a real
+[SPEC-SEM-26] **A form written as others** (plan 0.2:E2.T2): one form of a real
 instruction may be `{"becomes": ...}` alone, its operands named `op1`,
 `op2`, ... by position. RISC-V's `jalr rs` is `jalr ra, 0(rs)`:
 
@@ -1151,7 +1178,7 @@ instruction may be `{"becomes": ...}` alone, its operands named `op1`,
 A line of that form expands; the instruction's other forms encode as
 usual, and the expansion may use them. One such form per instruction.
 
-**Numbered labels in an expansion** (plan 0.2:E3.T1): a step may carry
+[SPEC-SEM-27] **Numbered labels in an expansion** (plan 0.2:E3.T1): a step may carry
 a numbered label, and another step name it `1b` or `1f`, as in the
 source (§2.4). Each expansion places a label of its own there, which
 only its own steps can name: a `1b` written after an `lla` still means
@@ -1172,22 +1199,22 @@ expand them:
 
 ### 7.1 Bit placement
 
-Instruction bytes start as zeros. A field (or each piece of one)
+[SPEC-ENC-1] Instruction bytes start as zeros. A field (or each piece of one)
 writes `bits` bits of its value, starting at value bit `valueLsb`, to
 instruction bits `lsb .. lsb+bits-1`, where instruction bit `b` is bit
 `b % 8` (0 = least significant) of byte `b / 8`: the instruction is
-one little-endian number. With `description.byteOrder` `"big"` the
+one little-endian number. [SPEC-ENC-2] With `description.byteOrder` `"big"` the
 instruction's bytes are then stored in reverse, most significant first
 (as GAS does), so a multi-byte field is in the CPU's byte order either
-way. A form's fixed `bytes` are stored as written.
+way. [SPEC-ENC-3] A form's fixed `bytes` are stored as written.
 
 ### 7.2 Passes
 
-1. Parse the file; record lines into sections with their addresses and
+1. [SPEC-ENC-4] Parse the file; record lines into sections with their addresses and
    sizes. A line's size comes from its form's format (or the data's
    length). A name not yet defined counts as a label in the line's own
    section while sizing.
-2. **Relax branches** (plan 0.2:E3.T2), for a machine file whose forms
+2. [SPEC-ENC-5] **Relax branches** (plan 0.2:E3.T2), for a machine file whose forms
    name widths (§6.5) -- the only kind with forms of one instruction
    that differ by reach: each section is laid out again from its start
    (labels and alignment padding move with it), and each line naming a
@@ -1196,16 +1223,16 @@ way. A form's fixed `bytes` are stored as written.
    line already is. Repeated until no line grows -- the smallest layout,
    as GNU as and llvm-mc find (`je` to 127 bytes ahead stays `rel8`, 128
    takes `rel32`). A name found external then (§2.4) takes its form too.
-3. Lay out named sections (§5).
-4. Resolve every operand expression (labels, constants, externals) and
+3. [SPEC-ENC-6] Lay out named sections (§5).
+4. [SPEC-ENC-7] Resolve every operand expression (labels, constants, externals) and
    decide its relocation (§8.4).
-5. Work out each line's form again, with the same reach rule, and encode
+5. [SPEC-ENC-8; inspection] Work out each line's form again, with the same reach rule, and encode
    its fields (§7.1). If the form now found has a different size than
    the one sized before, that is an error.
 
-So labels may be used before they are defined, except inside `.ORG`
+[SPEC-ENC-9] So labels may be used before they are defined, except inside `.ORG`
 and `.ALIGN`, which are evaluated while parsing (GNU as and llvm-mc
-refuse a later value in `.align` too; `.org`'s is on the wish list). A
+refuse a later value in `.align` too; `.org`'s is on the wish list). [SPEC-ENC-10] A
 `.SPACE` whose size names something defined later is sized by the
 re-layout of step 2, which then runs for every machine file; a
 constant not known in pass 1 is taken at its smallest form there and
@@ -1214,32 +1241,58 @@ grows, as llvm-mc's are (`addq $N, %rax` with `N` 5 defined later takes the
 
 ## 8. Output formats
 
+[SPEC-OUT-14] Every format is deterministic: the same source, machine
+file, options and ptasm build give the same bytes, run after run,
+with no time, host or user in them. With `-g`, the working directory
+counts too: the DWARF names it as the compilation's directory, as GNU
+as's does.
+
+[SPEC-OUT-15] **ptasm's identity.** Every format with room for text
+names the ptasm that made it and the machine it was made for, unless
+`--no-ident` (§1):
+
+```
+ptasm 0.2.5 (g6b626a0c1d2e); machine RV32I (model bare-metal) sha256:3f9a1c2e5b7d9f01
+```
+
+ptasm's version; the commit its source was at when it was built
+(`g` and 12 hex digits; `unknown` when built outside git); the
+machine's `cpuName`; the model applied, when the file has models
+(§6.1); and the first 16 hex digits of the SHA-256 of the machine as
+loaded, its includes merged and its model applied: of `ptasm
+--dump-machine`'s output, so `ptasm --dump-machine -m <machine> |
+sha256sum` shows it. It goes in ELF's `.comment` and, with `-g`, the
+DWARF producer (§8.4), the S-record `S0` header (§8.3) and the
+listing's first line (§8.5); not in `bin` or `hex`, which have no room
+for it outside the bytes a device loads.
+
 ### 8.1 `bin`
 
-A flat memory image starting at the lowest section address (address 0
+[SPEC-OUT-1] A flat memory image starting at the lowest section address (address 0
 with `-p`). Gaps between sections are zero-filled; `.bss` is zero-filled.
 
 ### 8.2 `hex`
 
-Intel HEX (I32HEX): one data record (type 00) per line that has bytes,
+[SPEC-OUT-2] Intel HEX (I32HEX): one data record (type 00) per line that has bytes,
 then an end-of-file record (type 01). A data record holds at most 255
-bytes and never crosses a 64 KiB boundary; a longer line is split. Above
+bytes and never crosses a 64 KiB boundary; a longer line is split. [SPEC-OUT-3] Above
 0xFFFF, an extended linear address record (type 04) gives the upper 16
 bits each time they change, so a file below 0x10000 is plain I8HEX.
-Addresses are 32-bit: a line with bytes above 0xFFFFFFFF is an error.
+[SPEC-OUT-4] Addresses are 32-bit: a line with bytes above 0xFFFFFFFF is an error.
 
 ### 8.3 `srec`
 
-Motorola S-record: an empty `S0` header, one data record per line that
+[SPEC-OUT-5] Motorola S-record: an `S0` header holding ptasm's identity (§8;
+empty with `--no-ident`), one data record per line that
 has bytes (at most 250 bytes; a longer line is split), then the
-terminator. The file's highest address picks one width for every
+terminator. [SPEC-OUT-6] The file's highest address picks one width for every
 record: `S1`/`S9` (16-bit) up to 0xFFFF, `S2`/`S8` (24-bit) up to
-0xFFFFFF, else `S3`/`S7` (32-bit). A line with bytes above 0xFFFFFFFF is
+0xFFFFFF, else `S3`/`S7` (32-bit). [SPEC-OUT-7] A line with bytes above 0xFFFFFFFF is
 an error.
 
 ### 8.4 `elf`
 
-A relocatable object (`ET_REL`) in the CPU's byte order (`ELFDATA2LSB`
+[SPEC-ELF-1] A relocatable object (`ET_REL`) in the CPU's byte order (`ELFDATA2LSB`
 or `ELFDATA2MSB`, from `description.byteOrder`: every header, symbol and
 relocation field, as well as the section bytes), of the class
 `elf.elfClass` gives (32 or 64 bits; one writer, `ElfWriter`,
@@ -1250,35 +1303,38 @@ or, with `elf.relocationFormat: "rel"`, `SHT_REL` (`.rel<name>`), each
 flagged `SHF_INFO_LINK` (its `sh_info` names the section it relocates),
 as GNU as and llvm-mc flag them (plan 0.2:E4.A12).
 
-An empty source (nothing in it, only `.text`, or only a flag directive
+[SPEC-ELF-2] An empty source (nothing in it, only `.text`, or only a flag directive
 such as `.nodelay`) is still a valid object, as GNU as and llvm-mc
 write it (plan 0.2:E4.A13): the header, the symbol and string tables,
 and `elf.defaultSections`' empty `.text`, `.data` and `.bss` (GNU as's),
 or without it an empty `.text` (llvm-mc's).
 
-- **Sections**: one per section of §5, named as there. Type and flags
+- [SPEC-ELF-3] **Sections**: one per section of §5, named as there. Type and flags
   are `.section`'s when it gives them (§4.3), with its entry size;
   otherwise they follow the
   name: `.text*` executable, `.data*` writable, `.rodata*` read-only,
   `.bss*` writable `SHT_NOBITS` (no file bytes), `.tdata*` and `.tbss*`
   the same with `SHF_TLS` (thread-local storage, plan 0.2:E3.A11; flag
-  `T` in `.section`); any other name is treated as code. `.ident`'s lines make a `.comment` section (merged
-  strings, entry size 1: a NUL, then each line NUL-terminated). `sh_addralign` is the section's largest `.ALIGN`. An
+  `T` in `.section`); any other name is treated as code. [SPEC-ELF-4] `.ident`'s lines, then
+  ptasm's identity (§8; unless `--no-ident`), make a `.comment` section (merged
+  strings, entry size 1: a NUL, then each line NUL-terminated); with
+  `--no-ident` and no `.ident` there is none, as GNU as writes it. [SPEC-ELF-5] `sh_addralign` is the section's largest `.ALIGN`. [SPEC-ELF-6] An
   absolute section (unnamed, or started by `.ORG`) has its address in
   `sh_addr`, so `objdump`/`readelf` show where `bin` puts it; a named
   section's `sh_addr` is 0. Linkers place sections themselves and
-  don't use it.
-- **Symbols**: `.file`'s `STT_FILE` symbol first; every label
+  don't use it: a linked program is placed by its linker script, not by
+  `.ORG`.
+- [SPEC-ELF-7] **Symbols**: `.file`'s `STT_FILE` symbol first; every label
   (section-relative value), every constant (`SHN_ABS`), every common
   symbol (`SHN_COMMON`, global, its value the alignment), and every
   referenced external (`SHN_UNDEF`, global); `.GLOBAL` symbols are
   global, the rest local. Each has `.type`'s type and `.size`'s size
   (§4.3); a label in a thread-local section is `STT_TLS`, whatever its
-  `.type`, as GNU as and llvm-mc write it. A local label named `.L...` is left out, as GAS and llvm-mc do,
-  unless a relocation must name it (below). A label ptasm places itself
+  `.type`, as GNU as and llvm-mc write it. [SPEC-ELF-8] A local label named `.L...` is left out, as GAS and llvm-mc do,
+  unless a relocation must name it (below). [SPEC-ELF-9] A label ptasm places itself
   (a numbered label's, a `becomes` step's) is named `.Ltmp0`, `.Ltmp1`,
   ... there, as llvm-mc names its own.
-- **Relocations** (`SHT_RELA`, one `.rela.<section>` per section that
+- [SPEC-ELF-10] **Relocations** (`SHT_RELA`, one `.rela.<section>` per section that
   needs them): an operand that is exactly one address label (or
   `.EXTERN` symbol) plus or minus constants becomes one relocation
   against that symbol, the constants folded into the addend. A label
@@ -1286,30 +1342,30 @@ or without it an empty `.text` (llvm-mc's).
   instead, its offset added to the addend, as GAS and llvm-mc write it
   -- except a label in a mergeable section (`M`) with a non-zero addend
   (`leaq .L.str(%rip)`'s -4), which keeps its own symbol, as llvm-mc
-  does, since a linker merging the section may move what it marks. Its type
+  does, since a linker merging the section may move what it marks. [SPEC-ELF-11] Its type
   comes from the field's kind and width (`elf.relocations`, §6.2):
   an `addr` field gets `addr` (a `signed` one `addr...:signed`, and
   no type at all is an error, never the zero-extending `addr...`), a data slot (§4) `addr` of its width
   (`.QUAD msg`: `addr64`), a `pcrel` field `pcrel`, or with
-  `"target": "call"`/`"jump"` `pcrel...:call`/`pcrel...:jump`. A
+  `"target": "call"`/`"jump"` `pcrel...:call`/`pcrel...:jump`. [SPEC-ELF-12] A
   `.GLOBAL` label may be bound elsewhere at link time, so a `pcrel`
   reference to it relocates even from its own section. A `jump` to it
   does too, unless the machine file says `elf.globalJumps: "resolve"`,
-  as GAS does for x86 (AMD64, I386; MSP430 for now, below). A field with its own `relocation` type (§6.3) is
+  as GAS does for x86 (AMD64, I386; MSP430 for now, below). [SPEC-ELF-13] A field with its own `relocation` type (§6.3) is
   relocated as RISC-V and OR1K relocations are, by the whole
   instruction: `r_offset` is the instruction's address, the type is
   the field's, and only the field's bits are cleared (the opcode and
   registers stay); this needs `SHT_RELA`. That is also how a split or
-  unaligned field can be relocated at all. ELF measures a PC-relative
+  unaligned field can be relocated at all. [SPEC-ELF-14] ELF measures a PC-relative
   relocation from the field itself, so a `pcrel` addend also holds the
   distance from the field to the CPU's PC (`description.relOffset`): -4 for
-  x86's `call rel32`. A constant in a `pcrel` field
+  x86's `call rel32`. [SPEC-ELF-15] A constant in a `pcrel` field
   (`CALL 0x1000`) becomes a `pcrel` relocation against no symbol
-  (index 0) with the address as its addend, as GAS does. In a data
+  (index 0) with the address as its addend, as GAS does. [SPEC-ELF-16] In a data
   item, `A - B` with B a label of the item's own section and A one
   elsewhere (a jump table's `.long .LBB2_1-.LJTI2_0`) is a `pcrel`
   relocation against A, the addend the slot's distance from B, as GAS
-  and llvm-mc write it. With `elf.relocations` giving `add` and `sub`
+  and llvm-mc write it. [SPEC-ELF-17] With `elf.relocations` giving `add` and `sub`
   types of the slot's width (RISC-V's `add8`..`add64`, `sub8`..`sub64`),
   any data item `A - B` with A and B in different sections, or either
   undefined, is a pair at the slot instead, as GNU as and llvm-mc
@@ -1318,20 +1374,20 @@ or without it an empty `.text` (llvm-mc's).
   `-mcmodel=medany` jump tables: `R_RISCV_ADD32`, `R_RISCV_SUB32`); a
   pair needs `SHT_RELA`. Within one section `A - B` is still a
   constant, as llvm-mc writes it (GNU as writes a pair there too, for
-  its relaxing linker). Any other operand with two or more address
+  its relaxing linker). [SPEC-ELF-18] Any other operand with two or more address
   labels, or a subtracted one, is an error in `-f elf`.
-- **Thread-local variables** (plan 0.2:E3.A11): a relocation against
+- [SPEC-ELF-19] **Thread-local variables** (plan 0.2:E3.A11): a relocation against
   a symbol in a thread-local section names that symbol, even a local
   one, never the section symbol, as GNU as and llvm-mc write it: the
   linker works out its offset from the thread pointer by it.
-- **Through the GOT** (plan 0.2:E2.A5): a relocation of a type in
+- [SPEC-ELF-20] **Through the GOT** (plan 0.2:E2.A5): a relocation of a type in
   `elf.gotRelocations` (§6.2) is written whatever its target and names
   that symbol, even a local one (`.Lx@GOTPCREL` is against `.Lx`, kept
   in the symbol table): the linker makes one GOT entry per symbol.
   `call *x@GOTPCREL(%rip)` (clang's `-fno-plt`) is AMD64's
   `R_X86_64_GOTPCRELX`, `movq x@GOTPCREL(%rip), %rax` its
   `REX_GOTPCRELX`, as llvm-mc writes them.
-- **Paired parts** (plan 0.2:E3.T1): a `%pcrel_lo` (§6.3 `parts`) whose
+- [SPEC-ELF-21] **Paired parts** (plan 0.2:E3.T1): a `%pcrel_lo` (§6.3 `parts`) whose
   `%pcrel_hi` (or `%got_pcrel_hi`) was relocated is relocated against the `auipc`'s label
   itself, which is then kept in the symbol table, never against the
   section symbol: GNU ld finds the `%pcrel_hi` by that symbol, and
@@ -1341,10 +1397,10 @@ or without it an empty `.text` (llvm-mc's).
   relocated; GNU as relocates both. A `%pcrel_lo` may come before its
   `%pcrel_hi`, as both take it: a section's lines are encoded, then each
   such `%pcrel_lo` again.
-- **Not in other formats**: an external symbol's value is unknown, so
+- [SPEC-ELF-22] **Not in other formats**: an external symbol's value is unknown, so
   using one -- `.EXTERN`, or used and never defined (§2.4) -- with
   `bin`/`hex`/`srec` is an error.
-- **PIE warning** (ELF64 only): an absolute relocation narrower than an
+- [SPEC-ELF-23] **PIE warning** (ELF64 only): an absolute relocation narrower than an
   address (`description.addressBits`), or one in a code section, can't be
   patched by a position-independent executable's loader, so it's a
   warning at its line -- `'msg' is a 32-bit absolute address; a PIE
@@ -1352,10 +1408,11 @@ or without it an empty `.text` (llvm-mc's).
   Output is still written (the object links with `-no-pie`). ELFCLASS32
   targets never warn: MSP430 and TESTCPU-0 have no PIE, and i386 PIE code
   (through the GOT) isn't something ptasm writes.
-- **Debug information** (`-g`): DWARF 5, 32-bit format, as GNU as writes
+- [SPEC-ELF-24] **Debug information** (`-g`): DWARF 5, 32-bit format, as GNU as writes
   it for an assembly source, after the other sections, none loaded:
   - `.debug_info`: one compile unit -- the source's name as given, the
-    directory it was assembled in, the producer (`ptasm <version>`), the
+    directory it was assembled in, the producer (ptasm's identity, §8;
+    `ptasm <version>` with `--no-ident`), the
     language `DW_LANG_Mips_Assembler`, its line table, and its code: one
     code section as `DW_AT_low_pc`/`DW_AT_high_pc`, more as
     `DW_AT_ranges` into `.debug_rnglists`;
@@ -1368,26 +1425,26 @@ or without it an empty `.text` (llvm-mc's).
   - `.debug_aranges`: each code section's range;
   - `.debug_rnglists` when there is more than one code section.
 
-  The addresses and the offsets between debug sections are relocations
+  [SPEC-ELF-25] The addresses and the offsets between debug sections are relocations
   against section symbols (`STT_SECTION`), of the type `addr32` for an
   offset and `addr<N>` for an address, `N` being `description.addressBits`
   rounded up to 16, 32 or 64 (`elf.relocations`, §6.2); a machine file
-  without them can't take `-g`, and says so. A source with no
+  without them can't take `-g`, and says so. [SPEC-ELF-26] A source with no
   instructions in a code section gets no debug sections.
-- **A known deviation from GNU as** (plan 0.2:E2.T2): RISC-V's port
+- [SPEC-ELF-27] **A known deviation from GNU as** (plan 0.2:E2.T2): RISC-V's port
   relocates against a local label itself (`greeting + 0`, keeping the
   label in the symbol table), for its linker's relaxation, and llvm-mc's
   does too (a `%pcrel_hi`'s `msg + 0`); ptasm, which asks for no
   relaxation, relocates against the section symbol (`.rodata + 0`), as
   for every CPU. The objects link and run the same (`link-rv32i`,
   `gcc-medany-rv32i-*`).
-- **Build attributes** (`.attribute`): the machine file's
+- [SPEC-ELF-28] **Build attributes** (`.attribute`): the machine file's
   `elf.attributes` section, as GNU as writes it: `A`, then one vendor
   subsection holding a file subsection (tag 1), each led by its 32-bit
   length in the CPU's byte order, then the attributes sorted by tag,
   a number as ULEB128 and a string NUL-terminated. A number 0, the
   default, is left out, as GNU as leaves it (llvm-mc writes it).
-- **Unwind information** (`.cfi_*`, §4.3), with or without `-g`, laid
+- [SPEC-ELF-29] **Unwind information** (`.cfi_*`, §4.3), with or without `-g`, laid
   out as llvm-mc writes it: one CIE, then an FDE per frame, each padded
   with `DW_CFA_nop`. `.eh_frame` (loaded, `SHT_X86_64_UNWIND` on x86-64,
   else `SHT_PROGBITS`; augmentation `zR`, FDE pointers PC-relative
@@ -1400,67 +1457,123 @@ or without it an empty `.text` (llvm-mc's).
 
 ### 8.5 Listing (`-l`)
 
-MASM-style: every source line in order, then two tables.
+[SPEC-LST-1] MASM-style: ptasm's identity (§8) and a blank line, unless
+`--no-ident`; then every source line in order, then two tables.
 
-- **Columns:** address, bytes, source. Addresses have no `0x` and use the
+- [SPEC-LST-2] **Columns:** address, bytes, source. Addresses have no `0x` and use the
   target's address width (`description.addressBits`: 4 hex digits for 16
   bits); hex is upper case. The bytes column is as wide as the file's
   longest instruction; a line whose bytes fit is listed on one row.
-  Longer data is listed as its source row with no bytes, then rows of
+  [SPEC-LST-3] Longer data is listed as its source row with no bytes, then rows of
   bytes, each with its own address: 16 bytes to a row, in four-byte
   words separated by two spaces (fewer words if the address is too wide
   for 16 to fit 80 columns).
-- **Symbol rows**, indented 9 spaces, under the line that sets them:
+- [SPEC-LST-4] **Symbol rows**, indented 9 spaces, under the line that sets them:
   `COUNT =0003` for an absolute value (a `.EQU`/`.SET` constant, a label
   in an absolute section); `msg (.data)+0000` for a label in a named
   section (its section and signed offset). Every `.SET` gets one.
-- **Section ends:** `; end of .text: next free 0110` whenever the
+- [SPEC-LST-5] **Section ends:** `; end of .text: next free 0110` whenever the
   listing leaves a section, and at the end.
-- **Segments and Groups:** name (dot-padded), size (`16 Bit`), length,
+- [SPEC-LST-6] **Segments and Groups:** name (dot-padded), size (`16 Bit`), length,
   alignment (`BYTE`/`WORD`/`DWORD`/`PARA` or the number) and class
   (`'CODE'`, `'DATA'`, `'BSS'`).
-- **Symbols:** name, type (`ADDR` for a label, `NUMBER` for a
+- [SPEC-LST-7] **Symbols:** name, type (`ADDR` for a label, `NUMBER` for a
   constant), value, attribute (`EQU`, `SET` -- with the last value --,
   the directive a data label marks such as `ASCII`, or a code label's
   section). Names print as defined.
+
+### 8.6 The machine as JSON (`--dump-forms`)
+
+What the other tools read in place of linking `libptasm` (§1,
+`--dump-forms`): one JSON object.
+
+[SPEC-OUT-8] **Top level:** `cpuName`; `description`, with §6.2's keys
+(`regCount`, `regBits`, `addressBits`, `byteOrder`, `relOffset`); `abi`,
+the block as the machine file gives it (§6.10), `null` without one;
+`registers`; `forms`; `pseudos`.
+
+[SPEC-OUT-9] **`registers`:** the register list (§6.1), one object per name,
+in name order, an alias resolved to its register: `name`; `number` (a
+general register) or `space` and `index`; `bits`, its width
+(`description.regBits` where the entry gives none); `dwarf`, its DWARF
+number, where it has one (§6.1); for a part of another register,
+`parent`, `lsb` and `writes`; and, where the entry has them, `role`,
+`const` and `flags`.
+
+[SPEC-OUT-10] **`forms`:** one object per instruction form, as expanded
+(§6.6, §6.7): `mnemonic`, `form` (§12, *form*), `size` in bytes,
+`delaySlot` (§6.10), `semantics` (§6.9, in ptasm's standard spelling;
+`null` without), `facts`, and either `fields`, `set` and `operands`,
+or, for a form the machine file gives as fixed `bytes` (§6.7), `bytes`.
+
+[SPEC-OUT-11] **A form's fields:** `fields` maps each field of its
+format to its `build` (§6.3), `signed`, `pieces` (each `bits`, `lsb`,
+`valueLsb`: where the field's bits go) and, for a `con` field, its
+`value`; `set` maps each `set` field to its value; `operands` maps each
+field an operand fills to the operand and part that fill it
+(`"op1.reg1"`, `"op3.num1"`).
+
+[SPEC-OUT-12] **`facts`:** what is worked out from the semantics (§6.9):
+`uses`, `defs`, `roles`, `flow`, `indirect` (the target comes from a
+register), `link` (the field or register given the return address),
+`loads`, `stores`, `sideEffects`, `commutes`, `move`, and `targets`
+(each pcrel field that becomes `PC`, with `call` or `jump`).
+
+[SPEC-OUT-13] **`pseudos`:** each pseudo-instruction (§6.11) by mnemonic:
+its `operands` (their names), its `forms`, and `becomes`, its
+alternatives in order, each with `do` (the lines as written) and
+`steps` (each instruction it expands to: its `mnemonic`, and for each
+form the step may take, which operand fills each field).
 
 ## 9. Diagnostics
 
 ### 9.1 Format and exit status
 
-All warnings and errors go to stderr:
+[SPEC-DIAG-1] All warnings and errors go to stderr:
 
 ```
 file:line[:column]: error|warning: message
 ```
 
-A line of a file `.include` read (§4.3) is named by that file and its
-own line. Problems in the cpu.json use the cpu.json's path (or `-m name (path)`)
-with no line; problems with no file use `ptasm`. Assembly continues
-after an error so a run reports everything, then prints
+[SPEC-DIAG-2] A line of a file `.include` read (§4.3) is named by that file and its
+own line. [SPEC-DIAG-3] Problems in the cpu.json use the cpu.json's path (or `-m name (path)`)
+with no line; problems with no file use `ptasm`. [SPEC-DIAG-4] Assembly continues
+after an error so a run reports everything, with no limit on how many, then prints
 `ptasm: N error(s)[, M warning(s)]; no output written.` and exits 1
 without creating any output file.
 
-Messages are printed together once the run ends (or fails), sorted:
+[SPEC-DIAG-5] Messages are printed together once the run ends (or fails), sorted:
 those with no source line -- the cpu.json's and `ptasm`'s -- first, in
 the order they were found, then the source's by line and column; two on
 the same line and column keep the order they were found in.
 
-Each message has a category, which decides its severity:
+[SPEC-DIAG-6] Each message has a category, which decides its level:
 
-| Category | What | Severity |
+| Category | What | Level |
 |---|---|---|
 | `syntax` | the source doesn't parse | error |
 | `source` | any other problem in the source | error |
 | `encoding` | a line the cpu.json can't encode | error; warning with `-w` |
 | `config` | a problem in the cpu.json | error; warning with `-w` |
-| `fatal` | a cpu.json that can't be used at all | error |
-| `system` | not tied to either file (an output file that can't be opened) | error |
+| `fatal` | a cpu.json that can't be used at all (unreadable, not valid JSON) | fatal |
+| `system` | not tied to either file's content (a file that can't be read or written) | fatal |
 | `advice` | output is still right, but may not be what's wanted (the PIE warning) | warning |
+| `configAdvice` | a machine file's warning (an untidily spelled pattern, no `eMachine`) | warning |
+
+[SPEC-DIAG-13] **The levels** (plan 0.2:E14.T6):
+- **Fatal**: ptasm can't go on with that input; nothing is written, and
+  the run exits 1. `-w` never changes a fatal problem.
+- **Error**: reported, and the run goes on to find every other problem,
+  but writes nothing and exits 1.
+- **Warning**: reported, and the output is written; the run exits 0, or
+  2 when `-w` left something out (§1).
+
+The text format writes both fatal and error problems as `error:`, JSON's
+`severity` and SARIF's `level` both as `error` (§9.3).
 
 ### 9.2 What is reported
 
-Always errors:
+[SPEC-DIAG-7] Always errors:
 
 - syntax errors (with column);
 - undefined symbol; `.EXTERN` symbol where its value is needed (in
@@ -1480,30 +1593,34 @@ Always errors:
 - `-f hex`/`-f srec`: an address above 0xFFFFFFFF;
 - unreadable or missing input file, unwritable output file.
 
-Errors, or warnings under `-w`:
+[SPEC-DIAG-8] Errors, or warnings under `-w`:
 
-- every cpu.json problem (§6.6), including a missing relocation type;
+- every cpu.json problem (§6.8), including a missing relocation type;
 - a line whose form the instruction doesn't have (`MOV has no 'imm,
   reg' form; MOV accepts: ...`, with the accepted forms folded into the
   `|` shorthand), or an unknown mnemonic (`'ZZZ' isn't an instruction
   of <cpuName> eMachine:<N>`).
 
-Always warnings (output is written):
+[SPEC-DIAG-9] Always warnings (output is written):
 
 - `-f elf`, ELF64: an absolute relocation a PIE can't load (§8.4).
+- a machine file's operand pattern spelled untidily (§6.5): read in
+  its standard spelling, with the warning naming it;
+- `-f elf` for a machine with no `elf.eMachine`: its objects are
+  EM_NONE, which GNU ld and objdump won't take.
 
 ### 9.3 Machine-readable diagnostics (`--diagnostics-format`)
 
-The same messages, in the same order, for IDEs and CI annotations, still
+[SPEC-DIAG-10] The same messages, in the same order, for IDEs and CI annotations, still
 on stderr; the exit status is unchanged and the text summary line is
 left out.
 
-- **`json`**: one object per line, as each message is printed:
+- [SPEC-DIAG-11] **`json`**: one object per line, as each message is printed:
   `{"file":"a.asm","line":3,"column":5,"severity":"error","message":"..."}`.
   `file` is the source, the cpu.json's path, or absent for a message
   about neither; `line` and `column` are absent when not known;
   `severity` is `error` or `warning`.
-- **`sarif`**: one SARIF 2.1.0 log when the run ends, even a run with
+- [SPEC-DIAG-12] **`sarif`**: one SARIF 2.1.0 log when the run ends, even a run with
   no messages (`"results": []`): tool `ptasm` and its version, then a
   result per message with its `level` (`error`/`warning`), text and,
   when it has a file, a location (`uri`: a relative path as given, an
@@ -1518,26 +1635,26 @@ reads is in `docs/BOM.md`. Testing is in `docs/GETTING_STARTED.md`.
 
 ## 11. Known limitations
 
-- A difference of labels in two sections is an error in `-f elf`,
+- [SPEC-LIM-1] A difference of labels in two sections is an error in `-f elf`,
   except a jump table's `A - B` with B in the item's own section, and
   any `A - B` for a machine file with `add`/`sub` relocations (RISC-V,
   §8.4); within one section it is a constant.
-- `.ORG` and `.ALIGN` can't refer forward (`.EQU` and `.SPACE` can,
+- [SPEC-LIM-2] `.ORG` and `.ALIGN` can't refer forward (`.EQU` and `.SPACE` can,
   §2.4): their value is needed while reading.
-- No linker-relaxation markers (`R_RISCV_RELAX`, E12), nor the TLS
-  models other than local-exec (initial-exec's `%tls_ie_pcrel_hi`, the
-  dynamic ones' `%tls_gd_pcrel_hi`).
-- No TLS models but local-exec, so GCC's `-fPIC` thread-local code
-  (`la.tls.gd`) doesn't assemble.
-- Values and fields are at most 64 bits.
-- A local `.comm` (GCC's zero-initialised `static`: `.local x`, `.comm
+- [SPEC-LIM-3; inspection] No linker-relaxation markers (`R_RISCV_RELAX`, E12).
+- [SPEC-LIM-4] No TLS models but local-exec: initial-exec's
+  `%tls_ie_pcrel_hi` and the dynamic ones' `%tls_gd_pcrel_hi` are
+  errors, so GCC's `-fPIC` thread-local code (`la.tls.gd`) doesn't
+  assemble.
+- [SPEC-LIM-5] Values and fields are at most 64 bits.
+- [SPEC-LIM-6] A local `.comm` (GCC's zero-initialised `static`: `.local x`, `.comm
   x,4,4`) is allocated in `.bss` at its line, as llvm-mc does; GNU as
   allocates it after the rest of `.bss`, so the symbols' offsets in
   `.bss` differ from GNU as's object (it links the same). On the wish
   list.
-- `hex` and `srec` hold 32-bit addresses at most; a higher address is
+- [SPEC-LIM-7] `hex` and `srec` hold 32-bit addresses at most; a higher address is
   an error.
-- A relocated field must be one piece that starts and ends on a byte
+- [SPEC-LIM-8] A relocated field must be one piece that starts and ends on a byte
   boundary, unless it names its own relocation type (§6.3), which
   relocates the whole instruction.
 
@@ -1579,3 +1696,15 @@ One concept, one word, in this document, the code and the messages.
 | **symbol** | A name with a value: a label, an `.EQU`/`.SET` constant, or an `.EXTERN` name. |
 | **term** | One added or subtracted part of an expression: a number or a name (§3.1). |
 | **writer** | The code producing one output format from the BOM (§8). |
+| **fact** | What ptasm works out from a form's semantics: registers used and defined, operand roles, control flow, loads and stores, side effects (§6.9). |
+| **layer** | One of the machine file's levels: the cpu file today; the system and board files planned (§6.1). |
+| **model** | A named variant of a CPU inside its machine file, chosen by `defaultModel` or `--model` (§6.1). |
+| **pseudo-instruction** | A mnemonic the machine file defines as the instructions it becomes (`becomes`, §6.11). |
+| **register list** | A machine file's `registers`: names for its registers, their widths, roles and spaces (§6.1). |
+| **semantics** | What an instruction does, written in the machine file as micro-operations (`sem`, §6.9). |
+
+## 13. Retired requirement IDs
+
+A requirement ID is never reused. One taken out of the sections above
+is listed here with what replaced it, so a record that cites it still
+finds it. None yet.

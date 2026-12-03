@@ -14,8 +14,10 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "ptasm/assembler/Bom.h"
+#include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/writers/ObjectWriter.h"
 #include "ptasm/cli/Cli.h"
 #include "ptasm/cli/Formats.h"
@@ -58,6 +60,7 @@ Bom tinyBom() {
 
 } // namespace
 
+// SPEC-CLI-4
 TEST_CASE("The format table: names and extensions unique, bin first (the default)") {
     std::set<std::string_view> names;
     std::set<std::string_view> extensions;
@@ -71,6 +74,7 @@ TEST_CASE("The format table: names and extensions unique, bin first (the default
     CHECK(outputFormats().front().name == "bin");
 }
 
+// SPEC-CLI-4
 TEST_CASE("The format table: findFormat finds every name, and nothing else") {
     for (const OutputFormat& format : outputFormats()) {
         CAPTURE(format.name);
@@ -79,6 +83,7 @@ TEST_CASE("The format table: findFormat finds every name, and nothing else") {
     CHECK(findFormat("coff") == nullptr);
 }
 
+// SPEC-CLI-4
 TEST_CASE("The format table: every writer writes") {
     const Bom bom = tinyBom();
     for (const OutputFormat& format : outputFormats()) {
@@ -91,6 +96,7 @@ TEST_CASE("The format table: every writer writes") {
     }
 }
 
+// SPEC-CLI-2, SPEC-CLI-4, SPEC-CLI-5, SPEC-CLI-6, SPEC-CLI-7, SPEC-CLI-8, SPEC-CLI-10, SPEC-CLI-21
 TEST_CASE("Cli: the defaults, resolved") {
     const Parsed parsed = parse(std::array{"prog.asm"});
     REQUIRE(std::holds_alternative<Options>(parsed.result));
@@ -104,8 +110,17 @@ TEST_CASE("Cli: the defaults, resolved") {
     CHECK(!options.listPath.has_value());
     CHECK(!options.org.has_value());
     CHECK(options.diagnosticsFormat == DiagnosticsFormat::text);
+    CHECK(options.ident); // ptasm's version in .comment (plan 0.2:E13.A5)
 }
 
+// SPEC-CLI-21
+TEST_CASE("Cli: --no-ident leaves ptasm's identity out of the output") {
+    const Parsed parsed = parse(std::array{"prog.asm", "-f", "elf", "--no-ident"});
+    REQUIRE(std::holds_alternative<Options>(parsed.result));
+    CHECK(!std::get<Options>(parsed.result).ident);
+}
+
+// SPEC-CLI-10
 TEST_CASE("Cli: --diagnostics-format text, json or sarif; nothing else") {
     for (auto const [name, format] : {std::pair{"text", DiagnosticsFormat::text}, std::pair{"json", DiagnosticsFormat::json},
                                       std::pair{"sarif", DiagnosticsFormat::sarif}}) {
@@ -118,6 +133,7 @@ TEST_CASE("Cli: --diagnostics-format text, json or sarif; nothing else") {
     CHECK(std::get<int>(unknown.result) != 0);
 }
 
+// SPEC-CLI-2, SPEC-CLI-4, SPEC-CLI-5, SPEC-CLI-8
 TEST_CASE("Cli: -f picks the extension, .s means AT&T, -m names a profile") {
     const Parsed parsed = parse(std::array{"dir/prog.s", "-f", "elf", "-m", "TESTCPU-0"});
     REQUIRE(std::holds_alternative<Options>(parsed.result));
@@ -135,6 +151,7 @@ TEST_CASE("Cli: -f picks the extension, .s means AT&T, -m names a profile") {
     CHECK(std::get<Options>(explicitSyntax.result).org == 0x100);
 }
 
+// SPEC-CLI-6
 TEST_CASE("Cli: a bare -l or -l - means stdout, -l <path> a file") {
     const Parsed bare = parse(std::array{"prog.asm", "-l"});
     REQUIRE(std::holds_alternative<Options>(bare.result));
@@ -147,6 +164,7 @@ TEST_CASE("Cli: a bare -l or -l - means stdout, -l <path> a file") {
     CHECK(std::get<Options>(file.result).listPath == "prog.lst");
 }
 
+// SPEC-CLI-28
 TEST_CASE("Cli ends the run: --version (0) prints the version") {
     const Parsed version = parse(std::array{"--version"});
     REQUIRE(std::holds_alternative<int>(version.result));
@@ -154,6 +172,7 @@ TEST_CASE("Cli ends the run: --version (0) prints the version") {
     CHECK(version.out == std::string("ptasm ") + PTASM_VERSION + "\n");
 }
 
+// SPEC-CLI-1, SPEC-CLI-4, SPEC-CLI-27
 TEST_CASE("Cli ends the run: --help (0), an unknown format (1), no source without -I (1)") {
     const Parsed help = parse(std::array{"--help"});
     REQUIRE(std::holds_alternative<int>(help.result));
@@ -175,6 +194,7 @@ TEST_CASE("Cli ends the run: --help (0), an unknown format (1), no source withou
     CHECK(std::get<Options>(isa.result).isa);
 }
 
+// SPEC-CLI-22
 TEST_CASE("Cli: --pic (plan 0.2:E2.A5)") {
     const Parsed plain = parse(std::array{"prog.asm"});
     REQUIRE(std::holds_alternative<Options>(plain.result));
@@ -184,6 +204,7 @@ TEST_CASE("Cli: --pic (plan 0.2:E2.A5)") {
     CHECK(std::get<Options>(pic.result).pic);
 }
 
+// SPEC-CLI-20
 TEST_CASE("Cli: --defsym NAME=value, decimal, 0x or negative; anything else is rejected") {
     const Parsed parsed = parse(std::array{"prog.asm", "--defsym", "A=10", "--defsym", "B.x=0x7FF", "--defsym", "_c=-3"});
     REQUIRE(std::holds_alternative<Options>(parsed.result));
@@ -198,16 +219,17 @@ TEST_CASE("Cli: --defsym NAME=value, decimal, 0x or negative; anything else is r
     }
 }
 
+// SPEC-CLI-24, SPEC-CLI-25
 TEST_CASE("Cli: -MD names the rule's file after the output; -MF names it; -MF needs -MD") {
     const Parsed plain = parse(std::array{"prog.asm"});
     REQUIRE(std::holds_alternative<Options>(plain.result));
     CHECK(!std::get<Options>(plain.result).dependencyPath.has_value());
-    const Parsed md = parse(std::array{"dir/prog.asm", "-f", "elf", "-MD"});
-    REQUIRE(std::holds_alternative<Options>(md.result));
-    CHECK(std::get<Options>(md.result).dependencyPath == "dir/prog.d");
-    const Parsed mf = parse(std::array{"prog.asm", "-MD", "-MF", "deps/prog.dep"});
-    REQUIRE(std::holds_alternative<Options>(mf.result));
-    CHECK(std::get<Options>(mf.result).dependencyPath == "deps/prog.dep");
+    const Parsed withMd = parse(std::array{"dir/prog.asm", "-f", "elf", "-MD"});
+    REQUIRE(std::holds_alternative<Options>(withMd.result));
+    CHECK(std::get<Options>(withMd.result).dependencyPath == "dir/prog.d");
+    const Parsed withMf = parse(std::array{"prog.asm", "-MD", "-MF", "deps/prog.dep"});
+    REQUIRE(std::holds_alternative<Options>(withMf.result));
+    CHECK(std::get<Options>(withMf.result).dependencyPath == "deps/prog.dep");
     const Parsed alone = parse(std::array{"prog.asm", "-MF", "prog.dep"});
     REQUIRE(std::holds_alternative<int>(alone.result));
     CHECK(std::get<int>(alone.result) != 0);
@@ -219,8 +241,18 @@ TEST_CASE("Cli: -MD names the rule's file after the output; -MF names it; -MF ne
     const Parsed named = parse(std::array{"prog.asm", "-o", "-", "-MD", "-MF", "-"});
     REQUIRE(std::holds_alternative<Options>(named.result));
     CHECK(std::get<Options>(named.result).dependencyPath == "-");
+    // Only GCC's spellings: --MD and --MF are unknown options (plan 0.2:E14.T6).
+    for (const char* spelled : {"--MD", "--MF"}) {
+        const Parsed doubled = parse(std::array{"prog.asm", spelled, "deps/prog.d"});
+        REQUIRE(std::holds_alternative<int>(doubled.result));
+        CHECK(std::get<int>(doubled.result) == 1);
+        std::string const gcc(std::string_view(spelled).substr(1));
+        CHECK(doubled.err.find(std::string("unknown option ") + spelled + "; GCC's spelling is " + gcc) !=
+              std::string::npos);
+    }
 }
 
+// SPEC-CLI-14, SPEC-CLI-15
 TEST_CASE("Cli: --origins goes with -I; --dump-machine needs no source") {
     const Parsed alone = parse(std::array{"--origins", "-m", "RV32I"});
     REQUIRE(std::holds_alternative<int>(alone.result));
@@ -233,6 +265,7 @@ TEST_CASE("Cli: --origins goes with -I; --dump-machine needs no source") {
     CHECK(std::get<Options>(dump.result).dumpMachine);
 }
 
+// SPEC-CLI-3
 TEST_CASE("Cli: --model names the model to apply; without it, the file's defaultModel") {
     const Parsed named = parse(std::array{"prog.asm", "-m", "RV32I", "--model", "RV32I"});
     REQUIRE(std::holds_alternative<Options>(named.result));
@@ -242,6 +275,7 @@ TEST_CASE("Cli: --model names the model to apply; without it, the file's default
     CHECK_FALSE(std::get<Options>(plain.result).model.has_value());
 }
 
+// SPEC-CLI-2, SPEC-CLI-26
 TEST_CASE("Cli: --list-machines needs no source; every folder is listed, the source tree's last") {
     const Parsed parsed = parse(std::array{"--list-machines"});
     REQUIRE(std::holds_alternative<Options>(parsed.result));

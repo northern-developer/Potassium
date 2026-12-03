@@ -375,6 +375,9 @@ void Writer::writeTables() {
 } // namespace
 
 void ListingWriter::write(const Bom& bom, std::ostream& out) const {
+    if (!header.empty()) {
+        out << header << "\n\n";
+    }
     Writer writer(bom, out);
     writer.writeLines();
     writer.writeTables();

@@ -12,6 +12,9 @@
 struct WriterSettings {
 	bool pad = false; // -p/--pad: -f bin zero-pads from address 0
 	bool debug = false; // -g: -f elf adds DWARF source-line information
+	// ptasm's identity (Identity.h) for the formats with room for it: ELF's
+	// .comment and DWARF producer, the S-records' S0 header; empty with --no-ident.
+	std::string ident;
 	std::string sourceName; // -g: the source, as given
 	std::string directory;  // -g: where it was assembled
 	// -g: each line's file, once .include has run (plan 0.2:E2.A7); filled

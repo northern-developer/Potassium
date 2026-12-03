@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -25,19 +26,22 @@ constexpr std::array kFormats{
 		             return std::make_unique<IntelHexWriter>();
 	             }},
 	OutputFormat{.name = "srec", .extension = "srec", .binary = false,
-	             .make = [](const WriterSettings&) -> std::unique_ptr<ObjectWriter> {
-		             return std::make_unique<SRecordWriter>();
+	             .make = [](const WriterSettings& settings) -> std::unique_ptr<ObjectWriter> {
+		             return std::make_unique<SRecordWriter>(settings.ident);
 	             }},
 	// An object file: .o, not .elf.
 	OutputFormat{.name = "elf", .extension = "o", .binary = true,
 	             .make = [](const WriterSettings& settings) -> std::unique_ptr<ObjectWriter> {
 		             if (!settings.debug) {
-			             return std::make_unique<ElfWriter>();
+			             return std::make_unique<ElfWriter>(std::nullopt, settings.ident);
 		             }
 		             return std::make_unique<ElfWriter>(DebugSource{.name = settings.sourceName,
 		                                                            .directory = settings.directory,
-		                                                            .producer = std::string("ptasm ") + PTASM_VERSION,
-		                                                            .sourceMap = settings.sourceMap});
+		                                                            .producer = settings.ident.empty()
+		                                                                            ? std::string("ptasm ") + PTASM_VERSION
+		                                                                            : settings.ident,
+		                                                            .sourceMap = settings.sourceMap},
+		                                                settings.ident);
 	             }},
 };
 

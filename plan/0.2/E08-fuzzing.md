@@ -18,11 +18,21 @@ release-level tests, and keep every input that found a bug.
 
 **Status:** Completed (0.1.2), 2026-11-12
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.1.2
+
 Each run's new inputs, merged (`-set_cover_merge=1`) into `tests/fuzz/corpus/<harness>/`, keeping only what adds coverage beyond the seeds and regressions. Kept out of git to keep the repository small: `scripts/fuzz.sh` rebuilds a missing one and refreshes it every run.
 
 ### A2: Replay the corpus as a test
 
 **Status:** Completed (0.1.2), 2026-11-12
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.1.2
 
 A ctest in the `fuzz` preset runs each harness over its committed corpus and `tests/fuzz/regressions/` once, so an old finding can't come back unnoticed: `fuzz-replay-fuzz_source` and `fuzz-replay-fuzz_cpu_json` (label `fuzz`), run by `scripts/fuzz.sh` before fuzzing; about a minute, most of it the source corpus under the sanitizers.
 

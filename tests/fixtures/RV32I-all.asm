@@ -77,6 +77,13 @@ ahead:
     ecall
     ebreak
 
+    # The privileged instructions (the priv model) and Zifencei (the
+    # zifencei model), both applied by default (plan 0.2:E3.A14).
+    mret
+    sret
+    wfi
+    fence.i
+
     # Zicsr (the zicsr model, applied by default; plan 0.2:E1.A5): a CSR by
     # name or number, and the pseudo-instructions GNU as and llvm-mc take.
     csrrw  r10, mstatus, r11

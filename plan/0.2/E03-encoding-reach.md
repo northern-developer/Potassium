@@ -110,6 +110,11 @@ shorten a sequence). E2.T1 needs the first for `CALL`.
 
 **Status:** Completed (0.2.3), 2026-11-23 -- moved from E3.T1, which closed without it
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** gcc-tls-rv32i
+- **Released in:** 0.2.3
+
 **Done:** GCC's local-exec TLS code (`tests/compiler/tls.c`, -O0 and
 -O2) assembles to GNU as's object, strictly (`gcc-tls-rv32i`), and links
 to its executable. What both GNU as and llvm-mc do, followed:
@@ -137,6 +142,11 @@ compared with GNU as. `R_RISCV_RELAX` stays with E12 (E3.T1, decision 3).
 ### A12: Label differences in data as ADD/SUB pairs
 
 **Status:** Completed (0.2.4), 2026-11-24 -- for 0.2.4; found during E3.T1, 2026-11-22
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** test_elf
+- **Released in:** 0.2.4
 
 **Done:** `elf.relocations`' `add<n>`/`sub<n>` (RV32I: ADD8..64 33-36,
 SUB8..64 37-40, and `addr64` 2 for `.dword sym`): a data item's `A - B`,
@@ -185,6 +195,11 @@ only the linked executables.
 
 **Status:** Completed (0.2.3), 2026-11-22 -- found during E3.T1
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** test_elf
+- **Released in:** 0.2.3
+
 **Done:** `"when": "constant(sym)"`; an alternative with a `when`
 applies only to the forms where its operand is `imm` (`appliesTo`: the
 loader, `-I`'s sizes and the expansion skip it elsewhere), since a test
@@ -199,3 +214,20 @@ writing `lui` + `addi` as `li` does, where ptasm's `LLA` had no `imm`
 form. A `becomes` alternative couldn't tell a constant from a label:
 `when` tested only a value's size. Needs a `when` for "the operand is a
 constant", and `LLA`/`LA` taking `imm` with `LI`'s alternatives.
+
+### A14: Privileged instructions for RV32I
+
+**Status:** Completed (2026-12-02) -- for 0.2.5; the default model is now `bare-metal`, naming `zicsr`, `zifencei` and `priv` as its bases
+
+- **Type:** change
+- **Requirements:** none: RV32I's machine file, no behaviour of ptasm (docs/cpus/RV32I.md)
+- **Verified by:** isa-rv32i; isa-rv32i-llvm-mc; isa-rv32i-random; ident-rv32i
+- **Released in:** 0.2.5
+
+`mret`, `wfi` and `sret` in a `priv` model, and `fence.i` in a
+`zifencei` model, both on by default, each checked against GNU as and
+llvm-mc. Today `ptasm -I -m RV32I` has none of them, and clang writes
+`mret` for an interrupt handler, so a bare-metal kernel's own sources
+can't be assembled. Their semantics name what they do to the machine
+(`eret`, a privilege change) only once the system layer exists
+(0.3:E1.T2); until then the semantics are a helper each.

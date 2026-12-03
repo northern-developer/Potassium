@@ -55,6 +55,7 @@ struct RawOptions {
     bool pad = false;
     bool debug = false;
     bool pic = false;
+    bool noIdent = false;
     std::vector<std::string> defsyms;
     std::vector<std::string> includeDirs;
     bool listMachines = false;
@@ -230,6 +231,9 @@ void addOptions(CLI::App& app, RawOptions& raw, const CLI::Option*& listOption) 
     app.add_flag("--pic", raw.pic,
                  "Position-independent code from the first line, as .option pic sets it until .option nopic: "
                  "pseudo-instructions the machine file writes for it (RISC-V's la through the GOT)");
+    app.add_flag("--no-ident", raw.noIdent,
+                 "leave ptasm's identity out of the output: ELF's .comment, the S0 header, the listing (to "
+                 "compare with another assembler's, or a golden file)");
     app.add_flag("--list-machines", raw.listMachines,
                  "List the machine files a bare -m name can find, folder by folder in lookup order, then exit");
     CLI::Option* dependencies =
@@ -265,6 +269,7 @@ Options resolve(const RawOptions& raw, const CLI::Option& listOption) {
                     .pad = raw.pad,
                     .debug = raw.debug,
                     .pic = raw.pic,
+                    .ident = !raw.noIdent,
                     .listMachines = raw.listMachines};
     options.includeDirs = raw.includeDirs;
     if (!raw.tidyMachine.empty()) {
@@ -298,7 +303,8 @@ std::variant<Options, int> Cli::parse(int argc, const char* const* argv) const {
     const CLI::Option* listOption = nullptr;
     addOptions(app, raw, listOption);
     // GCC's spellings, -MD and -MF, are one dash and two letters, which
-    // CLI11 reads as two short flags; they are its --MD and --MF.
+    // CLI11 reads as two short flags; they are its --MD and --MF, which
+    // aren't accepted as written: only GCC's spellings are.
     std::span<const char* const> const given(argv, static_cast<size_t>(argc));
     if (!given.empty()) {
         app.name(given.front()); // as parse(argc, argv) would
@@ -306,6 +312,11 @@ std::variant<Options, int> Cli::parse(int argc, const char* const* argv) const {
     std::vector<std::string> arguments;
     for (const char* const argument : given.subspan(given.empty() ? 0 : 1) | std::views::reverse) {
         std::string spelled = argument;
+        if (spelled == "--MD" || spelled == "--MF" || spelled.starts_with("--MF=")) {
+            std::string const name = spelled.substr(0, 4);
+            *err << "unknown option " << name << "; GCC's spelling is " << name.substr(1) << "\n";
+            return 1;
+        }
         if (spelled == "-MD" || spelled == "-MF") {
             spelled.insert(0, "-");
         }

@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -140,10 +141,43 @@ void dumpOperand(const Operand& arg) {
     std::cout << "] ";
 }
 
+// GCC's -g line directives, `.file N "name"` and `.loc`, which ptasm doesn't
+// read (plan 0.2:E14.T6): each line holding one is reported and blanked, so
+// the parser, which has no rule for them, doesn't report it in its own words.
+std::string withoutLineDirectives(const std::string& text, Diagnostics& diagnostics) {
+    static const std::regex kDirective(R"(^\s*(?:[\w.$]+:\s*)?\.(?:file\s+[0-9]|loc\b|loc_mark_labels\b))",
+                                       std::regex::icase);
+    if (text.find(".file") == std::string::npos && text.find(".loc") == std::string::npos &&
+        text.find(".FILE") == std::string::npos && text.find(".LOC") == std::string::npos) {
+        return text;
+    }
+    std::string result;
+    size_t line = 1;
+    size_t start = 0;
+    while (start <= text.size()) {
+        size_t const end = text.find('\n', start);
+        std::string const content = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (std::regex_search(content, kDirective)) {
+            diagnostics.error(line, "GCC's -g line directives (.file N, .loc) aren't read; assemble the compiler's "
+                                    "output without -g");
+        } else {
+            result += content;
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        result += '\n';
+        start = end + 1;
+        ++line;
+    }
+    return result;
+}
+
 } // namespace
 
 std::vector<SourceStatement> Assembler::parse(const std::string& sourceText, std::optional<Syntax> forced) const {
-    if (std::optional<Utf8Problem> const problem = firstUtf8Problem(sourceText)) {
+    std::string const text = withoutLineDirectives(sourceText, *diagnostics);
+    if (std::optional<Utf8Problem> const problem = firstUtf8Problem(text)) {
         std::ostringstream message;
         message << "byte 0x" << std::hex << std::uppercase << static_cast<unsigned>(problem->byte)
                 << " isn't valid UTF-8; source is read as UTF-8";
@@ -152,7 +186,7 @@ std::vector<SourceStatement> Assembler::parse(const std::string& sourceText, std
     }
     std::optional<antlr4::ANTLRInputStream> stream;
     try {
-        stream.emplace(sourceText);
+        stream.emplace(text);
     } catch (const antlr4::IllegalArgumentException& error) {
         diagnostics->syntaxError(0, 0, std::string("the source can't be read: ") + error.what());
         return {};

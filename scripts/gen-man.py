@@ -27,7 +27,8 @@ def section_one(spec):
     match = re.search(r"^## 1\. Command line\n(.*?)^## 2\.", spec, re.S | re.M)
     if not match:
         fail("docs/SPEC.md has no '## 1. Command line' section")
-    return match.group(1)
+    # SPEC's requirement IDs (plan 0.2:E13.T2) aren't the man page's.
+    return re.sub(r"\[SPEC-[A-Z]+-[0-9]+(; inspection)?\] ?", "", match.group(1))
 
 
 def escape(text):

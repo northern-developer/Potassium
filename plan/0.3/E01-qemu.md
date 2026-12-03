@@ -8,6 +8,12 @@ A QEMU CPU model from the same machine file, first by hand, then generated.
 
 Moved from 0.2:E6 (2026-11-17), its Addenda keeping their numbers.
 
+## Tickets
+
+- T1: The system layer -- Assigned (2026-12-02) -- approved by the user; its design after 0.3's survey
+- T2: Privileged instructions -- Assigned (2026-12-02) -- approved by the user; with T1
+- T3: The board layer -- Assigned (2026-12-02) -- approved by the user; after T1
+
 ## Addenda
 
 ### A1: A prototype CPU target as a backend
@@ -19,6 +25,11 @@ Moved from 0.2:E6 (2026-11-17), its Addenda keeping their numbers.
 **Status:** Completed (2026-11-17) -- done earlier, in the research
 before 0.2, for OR1K: QEMU's OpenRISC target and board, built and
 checked against the spec, GNU tools and the mor1kx RTL.
+
+- **Type:** change
+- **Requirements:** none: research before the plan, outside ptasm
+- **Verified by:** inspection
+- **Released in:** not released: done before 0.2, outside ptasm, as the reference a generated one must match
 
 The reference the generated model (A3) must match: the same programs
 give the same results on both.
@@ -36,7 +47,10 @@ layers (0.2:E5.T2).
 
 The generated model (A3) includes QEMU's debugger hooks: register
 count, register read and write, and the target-description XML
-(`gdb-xml/<cpu>.xml`), all from the register list. Checked with LLDB
+(`gdb-xml/<cpu>.xml`), all from the register list; the register
+order GDB expects comes from a file-level `debug.gdb` (its feature name
+and register order; 2026-12-02), each register's DWARF number from its
+`dwarf`. Checked with LLDB
 (0.4:E1.A3) for a custom CPU, and with stock GDB for a CPU it already
 knows.
 

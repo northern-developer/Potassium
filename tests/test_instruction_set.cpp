@@ -47,6 +47,7 @@ std::string joined(const std::vector<std::string>& problems) {
 // Today's ArgType numbering (Bom.h) and the E2.T2 mode it becomes.
 } // namespace
 
+// SPEC-MF-48, SPEC-MF-49, SPEC-MF-50, SPEC-MF-53, SPEC-MF-82, SPEC-MF-83, SPEC-MF-85, SPEC-MF-87, SPEC-MF-88
 TEST_CASE("A family-based cpu.json loads with no problems") {
     std::vector<std::string> problems;
     ptasm::InstructionSet const set = loadSet(readJson("tests/fixtures/family-cpu.json"), problems);
@@ -63,6 +64,7 @@ TEST_CASE("A family-based cpu.json loads with no problems") {
 // identical bytes. AMD64 isn't here: its `MOV r32, imm32` writes the
 // register over the opcode's low bits (B8+r), which the script reports
 // as an overlap rather than converting.
+// SPEC-MF-55
 TEST_CASE("A field's \"target\" is data, call or jump") {
     Json json = readJson("tests/fixtures/family-cpu.json");
     json["fields"]["imm16"]["target"] = "jump";
@@ -74,6 +76,7 @@ TEST_CASE("A field's \"target\" is data, call or jump") {
     CHECK(joined(problems).find(R"("target" must be "data", "call" or "jump")") != std::string::npos);
 }
 
+// SPEC-MF-54
 TEST_CASE("A field's \"signed\" is a boolean, on an imm or addr field only") {
     Json json = readJson("tests/fixtures/family-cpu.json");
     json["fields"]["imm16"]["signed"] = true;
@@ -90,6 +93,7 @@ TEST_CASE("A field's \"signed\" is a boolean, on an imm or addr field only") {
     CHECK(joined(problems).find(R"(only an "imm" or "addr" field can be "signed")") != std::string::npos);
 }
 
+// SPEC-MF-89, SPEC-MF-90
 TEST_CASE("A form removed from a family can be added back as a hand-written override") {
     Json json = readJson("tests/fixtures/family-cpu.json");
     std::vector<std::string> problems;
@@ -125,6 +129,7 @@ TEST_CASE("A form removed from a family can be added back as a hand-written over
     CHECK(familyBytes == manualBytes);
 }
 
+// SPEC-MF-48, SPEC-MF-66, SPEC-MF-84, SPEC-MF-87, SPEC-MF-89, SPEC-MF-91, SPEC-MF-93
 TEST_CASE("Load-time checks name what's wrong") {
     Json const base = readJson("tests/fixtures/family-cpu.json");
     struct Case {
@@ -161,6 +166,7 @@ TEST_CASE("Load-time checks name what's wrong") {
     }
 }
 
+// SPEC-MF-51, SPEC-MF-52, SPEC-MF-66, SPEC-ENC-1
 TEST_CASE("A field in pieces: one value scattered, strict about dropped bits") {
     Json const json = Json::parse(R"({
         "fields": {
@@ -193,6 +199,7 @@ TEST_CASE("A field in pieces: one value scattered, strict about dropped bits") {
     CHECK(bytes == std::vector<uint8_t>{0xE3, 0x0F, 0x00, 0xFE});
 }
 
+// SPEC-MF-67, SPEC-MF-70
 TEST_CASE("Mode parts, and the | shorthand") {
     CHECK(ptasm::partsOf("[reg + imm]").registers == 1);
     CHECK(ptasm::partsOf("[reg + imm]").numbers == 1);
@@ -203,6 +210,7 @@ TEST_CASE("Mode parts, and the | shorthand") {
     CHECK(ptasm::expandAlternatives("reg, imm|reloc") == std::vector<std::string>{"reg, imm", "reg, reloc"});
 }
 
+// SPEC-MF-67, SPEC-MF-91
 TEST_CASE("Forms: every cpu.json form parses, prints back as written, and finds its encoding") {
     for (const char* cpu : {"machines/AMD64.json", "machines/I386.json", "machines/MSP430.json",
                             "machines/SAP-1.json", "machines/TESTCPU-0.json", "machines/RV32I.json", "machines/OR1K.json",
@@ -222,6 +230,7 @@ TEST_CASE("Forms: every cpu.json form parses, prints back as written, and finds 
     }
 }
 
+// SPEC-EXPR-10, SPEC-MF-69
 TEST_CASE("Forms: an address part wraps a mode's number word") {
     using ptasm::Word;
     std::optional<ptasm::Form> const form = ptasm::parseForm("reg, [reg + %lo(local)]");
@@ -245,6 +254,7 @@ TEST_CASE("Forms: an address part wraps a mode's number word") {
     CHECK_FALSE(ptasm::parseForm("imm|@plt(local)").has_value()); // a form is one choice
 }
 
+// SPEC-MF-56, SPEC-MF-58, SPEC-MF-59
 TEST_CASE("A field's \"round\" needs a valueLsb; its \"relocation\" is a type, on an addr or pcrel field") {
     Json json = readJson("tests/fixtures/address-parts-cpu.json");
     std::vector<std::string> problems;
@@ -293,6 +303,7 @@ TEST_CASE("A field's \"round\" needs a valueLsb; its \"relocation\" is a type, o
           std::string::npos);
 }
 
+// SPEC-EXPR-13, SPEC-MF-68, SPEC-MF-71
 TEST_CASE("Forms: modes by bracket depth and words; local -> reloc is a word swap") {
     using ptasm::Word;
     std::optional<ptasm::Form> const form = ptasm::parseForm("reg, [[pc + local]]");
@@ -313,6 +324,7 @@ TEST_CASE("Forms: modes by bracket depth and words; local -> reloc is a word swa
     CHECK_FALSE(ptasm::parseForm("[reg").has_value());
 }
 
+// SPEC-MF-79
 TEST_CASE("Forms: a register space's name is a number word written as one of its registers (plan 0.2:E1.A5)") {
     using ptasm::Word;
     std::optional<ptasm::Form> const form = ptasm::parseForm("reg, reg, spr", {"spr"});

@@ -1,0 +1,174 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:30098a32-69c3-5401-ba95-73ec571e5e1d",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "bom-ref": "ptasm@0.2.5",
+      "name": "ptasm",
+      "version": "0.2.5",
+      "description": "A table-driven assembler for custom CPUs",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "antlr/antlr4-complete.jar@4.13.2",
+      "name": "antlr/antlr4-complete.jar",
+      "version": "4.13.2",
+      "description": "build only, when a grammar changes: generates the parsers, committed as source",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "purl": "pkg:maven/org.antlr/antlr4@4.13.2?classifier=complete",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eae2dfa119a64327444672aff63e9ec35a20180dc5b8090b7a6ab85125df4d76"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "antlr/antlr4@4.13.2",
+      "name": "antlr/antlr4",
+      "version": "4.13.2",
+      "description": "ANTLR 4 C++ runtime: the parsers of source and machine-file patterns",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "purl": "pkg:github/antlr/antlr4@4.13.2"
+    },
+    {
+      "type": "library",
+      "bom-ref": "CLIUtils/CLI11@2.7.2",
+      "name": "CLIUtils/CLI11",
+      "version": "2.7.2",
+      "description": "the command line",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "purl": "pkg:github/CLIUtils/CLI11@2.7.2"
+    },
+    {
+      "type": "library",
+      "bom-ref": "cpm-cmake/CPM.cmake@0.43.2",
+      "name": "cpm-cmake/CPM.cmake",
+      "version": "0.43.2",
+      "description": "build only: fetches the packages above",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:github/cpm-cmake/CPM.cmake@0.43.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "49a3bef91ceb65bb66d57255e12d1ffd22abc2f6408fa9fe4534c544a2f232aa"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "doctest/doctest@2.5.3",
+      "name": "doctest/doctest",
+      "version": "2.5.3",
+      "description": "tests only: the unit-test framework",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:github/doctest/doctest@2.5.3"
+    },
+    {
+      "type": "library",
+      "bom-ref": "jothepro/doxygen-awesome-css@2.5.0",
+      "name": "jothepro/doxygen-awesome-css",
+      "version": "2.5.0",
+      "description": "the API documentation's theme only (the docs preset)",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:github/jothepro/doxygen-awesome-css@2.5.0"
+    },
+    {
+      "type": "library",
+      "bom-ref": "nlohmann/json@3.12.0",
+      "name": "nlohmann/json",
+      "version": "3.12.0",
+      "description": "reads machine files",
+      "scope": "required",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "purl": "pkg:github/nlohmann/json@3.12.0"
+    },
+    {
+      "type": "library",
+      "bom-ref": "stlab/cpp-library@5.7.0",
+      "name": "stlab/cpp-library",
+      "version": "5.7.0",
+      "description": "build only: CMake project setup",
+      "scope": "excluded",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSL-1.0"
+          }
+        }
+      ],
+      "purl": "pkg:github/stlab/cpp-library@5.7.0"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "ptasm@0.2.5",
+      "dependsOn": [
+        "antlr/antlr4@4.13.2",
+        "CLIUtils/CLI11@2.7.2",
+        "nlohmann/json@3.12.0"
+      ]
+    }
+  ]
+}

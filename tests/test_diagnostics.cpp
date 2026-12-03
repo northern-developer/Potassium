@@ -6,6 +6,7 @@
 
 #include "ptasm/assembler/Diagnostics.h"
 
+// SPEC-DIAG-5
 TEST_CASE("Diagnostics: no-line messages first in report order, then by line and column, ties in report order") {
     std::ostringstream out;
     Diagnostics diagnostics(out);
@@ -30,6 +31,7 @@ TEST_CASE("Diagnostics: no-line messages first in report order, then by line and
     CHECK(diagnostics.warningCount() == 1);
 }
 
+// SPEC-MF-93, SPEC-DIAG-6, SPEC-DIAG-8, SPEC-DIAG-13
 TEST_CASE("Diagnostics: -w makes encoding and config problems warnings, and nothing else") {
     std::ostringstream out;
     Diagnostics diagnostics(out);
@@ -47,6 +49,7 @@ TEST_CASE("Diagnostics: -w makes encoding and config problems warnings, and noth
     CHECK(diagnostics.warningCount() == 3);
 }
 
+// SPEC-DIAG-4, SPEC-DIAG-5
 TEST_CASE("Diagnostics: held until flushed; the summary and the destructor flush") {
     std::ostringstream out;
     {
@@ -61,6 +64,7 @@ TEST_CASE("Diagnostics: held until flushed; the summary and the destructor flush
     CHECK(out.str().ends_with("<source>:2: warning: after the summary\n"));
 }
 
+// SPEC-DIAG-10, SPEC-DIAG-11
 TEST_CASE("Diagnostics: --diagnostics-format=json, one object per line, no text summary") {
     std::ostringstream out;
     Diagnostics diagnostics(out);
@@ -79,6 +83,7 @@ TEST_CASE("Diagnostics: --diagnostics-format=json, one object per line, no text 
                        "\"message\":\"a \\\"quoted\\\" name\"}\n");
 }
 
+// SPEC-DIAG-10, SPEC-DIAG-12
 TEST_CASE("Diagnostics: --diagnostics-format=sarif, one log when the run ends") {
     std::ostringstream out;
     {
@@ -107,6 +112,7 @@ TEST_CASE("Diagnostics: --diagnostics-format=sarif, one log when the run ends") 
     CHECK(log.find("\"locations\"") != log.rfind("\"locations\"")); // two, not three
 }
 
+// SPEC-DIAG-12
 TEST_CASE("Diagnostics: a SARIF run with no messages is a log with no results") {
     std::ostringstream out;
     {

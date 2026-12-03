@@ -13,14 +13,24 @@ these parts, each a top-level key. Only `cpuName`, `description`,
 
 1. **`description`**: what the CPU is (register count, address width,
    byte order, PC rule).
+   **`registers`**: optional, the register list: names, widths, roles,
+   flags, registers in a space (SPEC §6.1).
    **`elf`**: optional, the ELF settings `-f elf` needs.
 2. **`fields`**: named runs of instruction bits and how each is filled.
 3. **`formats`**: whole instruction layouts built from fields, with
    the bits that are always zero marked `unused`.
 4. **`instructions`**: for each mnemonic, which operand forms it has and
-   how each is encoded. There are two ways to say that (below).
+   how each is encoded. There are two ways to say that (below). Each
+   may also say what it does (`sem`) and, for a pseudo-instruction,
+   what it becomes (`becomes`).
 5. **`modes`, `operandSets`, `modeSets`**: optional, only for the
    second way.
+6. **Optional, for the other tools and compiler input:** `abi` (the
+   calling convention), `semSets` and `helpers` (shared semantics),
+   `syntaxes` (directives whose width differs by CPU), `nops`.
+7. **Optional, to build on other files:** `include`, `replace`,
+   `models` and `defaultModel` ("Building on another machine file",
+   below).
 
 Start the file with `"$schema": "./cpu_schema.json"` (the path to
 `machines/cpu_schema.json` from your file, or its URL): editors such as
@@ -353,9 +363,9 @@ patterns) are keyed by these.
 | `[[pc + imm]]` | `[[PC + 0x10]]` | double-bracket PC-relative; same caveat as `[[reg + imm]]` |
 | `[reg + reg * imm + imm]` | AT&T `3(%R1,%R2,8)` | scaled index (base, index, displacement, scale) |
 
-Registers are written `R0`-`R<regCount-1>` on every target, real ones
-too: AMD64's `rdi` is `R7`. CPU-specific register names are planned
-(0.2:E1.T1).
+Registers are written `R0`-`R<regCount-1>` on every target, or by
+the names in the machine file's register list (SPEC §6.1): AMD64's
+`rdi` and `R7` are the same register.
 
 ### Numbers: `imm`, `local`, `reloc`
 
@@ -450,12 +460,11 @@ adds a `local` form.
 ### Operand count
 
 An instruction line can be written with up to 3 operands by default.
-Most real instructions need 1 or 2; a 3rd is only for genuinely
-three-address forms (RISC-V/ARM-style `ADD Rd, Rs1, Rs2`); see
-`machines/TESTCPU-0.json`'s `AAY` for a worked example. 3 is a real
-ceiling, not an arbitrary one: checked against ARM, RISC-V and x86's
-own addressing modes (see 0.2:E2.A4, addressing-mode decidability
-research).
+Most real instructions need 1 or 2; a 3rd is for three-address forms
+(RISC-V/ARM-style `ADD Rd, Rs1, Rs2`); see `machines/TESTCPU-0.json`'s
+`AAY` for a worked example. A CPU with four-operand instructions raises
+it: `RV32I.json` sets 4 for TLS's `add a0, a0, tp, %tprel_add(x)`
+(RISC-V's fused multiply-add and x86's AVX blends take 4 too).
 
 That ceiling is per cpu.json: an optional top-level `"maxOperands"`
 (an integer from 2 to 9, default 3) raises or lowers it. It counts
@@ -522,12 +531,11 @@ number). A `from` entry or a mode set's `opN` map uses these names.
 | indexed indirect | `[[R1 + 4]]` | -- | `R1` | | `4` | |
 | relative | `[PC + 4]`, `[RIP + 4]` | `4(%PC)`, `4(%rip)` | | | `4` | |
 | relative indirect | `[[PC + 4]]` | -- | | | `4` | |
-| scaled index | -- | `3(%R1,%R2,8)`, `-3(%R1,%R2,8)` | `R1` | `R2` | `3` / `-3` | `8` |
+| scaled index | `[R1 + R2*8 + 3]`, `[R1 + R2*8 - 3]` | `3(%R1,%R2,8)`, `-3(%R1,%R2,8)` | `R1` | `R2` | `3` / `-3` | `8` |
 | register jump target | `[R1]` | `*%R1` | `R1` | | | |
 
-`--` means the syntax has no spelling for that mode yet: the AT&T front
-end covers what real x86 code needs, and Intel syntax doesn't parse a
-scaled index yet. The PC in relative modes isn't
+`--` means the syntax has no spelling for that mode: the double-bracket
+modes have none in AT&T. The PC in relative modes isn't
 register 1 -- it's part of the mode (`pc`). The double-bracket
 modes are this project's own test-fixture convention (TESTCPU-0),
 not a real hardware mode.
@@ -601,8 +609,11 @@ The block needs `elfClass` and `relocations`. AMD64's, for example:
   Without `flags`, `e_flags` is 0.
 
 An operand can be one label plus or minus constants (`msg + 4`); the
-constants become the relocation's addend. Two labels, or a subtracted
-label, can't be one relocation and are an error with `-f elf`.
+constants become the relocation's addend. A difference of two labels
+in one section is a constant. Across sections it can't be one
+relocation and is an error with `-f elf`, except a jump table's entry
+(`A - B` with `B` in the entry's own section) and, where the file gives
+`add`/`sub` relocations (RISC-V), any data slot's `A - B` (SPEC §11).
 
 ### Choosing an `eMachine`
 
@@ -625,7 +636,8 @@ cpu.json author has these options:
    left out. Honest for an invented CPU (SAP-1, TESTCPU-0), but
    GNU tools can't use it: tested with binutils on x86-64, `ld` (even
    `ld -r`) rejects the object as "unknown architecture" and `objdump`
-   can't disassemble it; `readelf` reads it fine.
+   can't disassemble it; `readelf` reads it fine. `-f elf` warns about
+   it each time.
 4. **Request an official number** from the registry, for a CPU meant to
    be used beyond experiments.
 
@@ -640,13 +652,14 @@ binutils' `include/elf/common.h`.
 counter, as in GAS; switching back resumes it. `.ALIGN n` is measured
 from the section's start. In ELF output, flags follow the name (`.text`
 code, `.data` writable, `.rodata` read-only, `.bss` writable with no file
-bytes). `.SPACE n` reserves n zero bytes, and is the only way (with
-`.ALIGN`) to fill `.bss`. For `-f bin`/`hex`/`srec`, sections are laid
+bytes), unless GAS's `.section name, "flags", @type` gives them (SPEC
+§4.3). `.bss` takes only reserved space: `.SPACE`/`.ZERO`, alignment
+padding and a local `.comm`. For `-f bin`/`hex`/`srec`, sections are laid
 out one after another, each aligned, after any `.ORG` content.
 
 ## Errors and warnings
 
-ptasm reports every problem it finds on stderr, GCC style, then exits 1
+ptasm reports every problem it finds on stderr, GCC style, with no limit on how many, then exits 1
 without writing any output file:
 
 ```
@@ -662,7 +675,8 @@ errors, reported with the key they belong to (`field 'imm_hi': needs
 1-64 "bits", ...`), and so is a source line your `cpu.json` has no form
 for. While you're still building a `cpu.json`, `-w`/`--warn` turns those
 into warnings: what can't be used is left out, and output is written if
-nothing else is wrong. A line that names a real instruction with
+nothing else is wrong, with exit status 2 rather than 0, so a build
+doesn't mistake it for a success. A line that names a real instruction with
 operands it has no form for says what it does accept (`<MNEM> has no
 '<form>' form; <MNEM> accepts: ...`); a mnemonic the CPU doesn't have
 says so (`'X' isn't an instruction of <cpuName> eMachine:<N>`).
@@ -672,3 +686,53 @@ out-of-range registers or offsets) are always errors, `-w` or not.
 A successful run prints nothing. `-v`/`--verbose` adds the CPU header,
 the trace and a closing `Done.`; it never changes what counts as an
 error.
+
+## Reviewing a machine file for a custom CPU
+
+For a CPU ptasm doesn't ship, the machine file is the only description
+of every encoding ptasm writes, and no other assembler or disassembler
+can check it: a decoder built from the same file would share its
+errors. Where ptasm is used in a safety-related development, the
+machine file is reviewed like any other specification of the item, and
+tested on the CPU (`docs/SAFETY_MANUAL.md`, "Custom CPUs", `AoU-5`).
+What to look at, and the views ptasm gives of it:
+
+1. **Every form, against the CPU's manual.** `ptasm -I -m cpu.json`
+   lists every mnemonic and operand combination ptasm accepts, then
+   the pseudo-instructions with their sizes. Check that each is in the
+   manual, and that nothing the manual has is missing that programs
+   need. `--origins` adds the file (and model) that defined each form,
+   for a machine file built on others.
+2. **Every field, bit by bit.** `--dump-forms` prints each form as
+   ptasm expanded it: its size, each field's bits, how its value is
+   built (shifted, rounded, PC-relative, signed or not), its fixed
+   values and which operand fills it. Compare each with the manual's
+   encoding tables: the bit positions, the width, the sign, the scaling
+   (a branch offset in words or bytes), the byte order.
+3. **The relocations.** Each field a linker finishes names its
+   relocation type (`elf.relocations`); check the types against the
+   CPU's ELF ABI, and that a field too narrow for an address is never
+   left to the linker without one.
+4. **The pseudo-instructions.** `-I` shows each `becomes` with its
+   alternatives; check that every expansion means what the manual (or
+   the CPU's ABI) says the pseudo-instruction means, at the edges of
+   each operand's range.
+5. **What the instructions do.** Where the file has semantics,
+   `-I --semantics` shows each form's micro-operations, and the
+   semantics tester (`tests/semantics/ptsem.py`) runs programs from
+   them, checked against their `; expect:` lines. It checks the file
+   against itself, not against the hardware: a field and its semantics
+   can be wrong together.
+6. **On the CPU.** Assemble a program that uses every form with each
+   field's edge values, run it on the hardware or its RTL model, and
+   check the results; a disassembler or trace from the CPU's own
+   design, where one exists, is the independent check.
+   `tests/isa_random.py --ptasm ptasm --machine cpu.json --seed N --out
+   prog.s` writes such a program, in Intel syntax (assemble it with
+   `-s intel`). Today it serves machine files like RV32I's and OR1K's:
+   it doesn't know a CPU's limits beyond each field's range (x86's SIB
+   scales), nor a CPU without registers.
+7. **The file itself.** `--tidy-machine` prints it in one spelling and
+   layout, so a review reads a diff of meaning, not of style. Keep the
+   file, and the record of its review, under configuration management;
+   `-MD` names every file a run reads.

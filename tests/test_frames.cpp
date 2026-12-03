@@ -34,6 +34,7 @@ std::string machineFile(const std::string& name) {
 
 } // namespace
 
+// SPEC-DIR-40, SPEC-DIR-41, SPEC-DIR-42, SPEC-ELF-29
 TEST_CASE("RV32I's .eh_frame is llvm-mc's for the same function") {
     std::string diagnosticsText;
     Bom const bom = assembleText(".TEXT\n.EXTERN puts\ngoodbye:\n.cfi_startproc\nADDI R2, R2, -16\n"
@@ -54,6 +55,7 @@ TEST_CASE("RV32I's .eh_frame is llvm-mc's for the same function") {
     CHECK(sections[0].references[0].offset == 0x1c);
 }
 
+// SPEC-DIR-40, SPEC-ELF-29
 TEST_CASE("OR1K's .eh_frame is GNU as's, but for the CIE's def_cfa (the same rule, written as def_cfa_register)") {
     std::string diagnosticsText;
     Bom const bom = assembleText(".TEXT\n.EXTERN sink\nf:\n.cfi_startproc\nl.addi r1, r1, -16\n.cfi_def_cfa_offset 16\n"
@@ -68,6 +70,7 @@ TEST_CASE("OR1K's .eh_frame is GNU as's, but for the CIE's def_cfa (the same rul
                                        "410e10418901450e00c900"));
 }
 
+// SPEC-DIR-40, SPEC-SEM-14, SPEC-SEM-16
 TEST_CASE("The CIE's facts: worked out from abi where left out, as written where given") {
     std::string diagnosticsText;
     struct Expected {
@@ -104,6 +107,7 @@ TEST_CASE("The CIE's facts: worked out from abi where left out, as written where
     }
 }
 
+// SPEC-DIR-46, SPEC-MF-45
 TEST_CASE("A frame's rules sit at the line after them, by DWARF number; AMD64's numbers are LLVM's") {
     std::string diagnosticsText;
     Bom const bom = assembleText(".cfi_startproc\n.BYTE 1, 2\n.cfi_def_cfa_offset 4\n.BYTE 3\n.cfi_offset R3, -4\n"
@@ -130,6 +134,7 @@ TEST_CASE("A frame's rules sit at the line after them, by DWARF number; AMD64's 
     CHECK(amd64.frames[0].rules[2].reg == 16);
 }
 
+// SPEC-DIR-40, SPEC-DIR-46, SPEC-MF-45
 TEST_CASE(".cfi_* errors") {
     std::string diagnosticsText;
     auto const errorsOf = [&](const std::string& source, const std::string& machine) {

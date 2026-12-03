@@ -16,6 +16,11 @@ Moved from 0.2:E7 (2026-11-17), its Addenda keeping their numbers.
 OR1K: the LLVM 6 OpenRISC backend, ported to LLVM 20, its output
 matching GNU binutils (64 of 64 cases at `-O2` and `-O2 -fPIC`).
 
+- **Type:** change
+- **Requirements:** none: research before the plan, outside ptasm
+- **Verified by:** inspection
+- **Released in:** not released: done before 0.2, outside ptasm, as the reference a generated one must match
+
 C and C++, with inline assembly. The reference the generated backend
 (A2) must match, and its output can now run on the OR1K emulators
 (0.3).
@@ -75,3 +80,11 @@ file content for 0.4's `ptllvm`.
 From 0.2:E5.A1, whose machine-file half 0.2.2 did: both targets, every
 instruction, generated as LLVM TableGen from their machine files and
 checked against the hand-written backend (A1) and LLVM's own.
+
+### A8: A register written late
+
+**Status:** Assigned (2026-12-02) -- approved by the user
+
+`writeDelay` on a register-list entry: a register whose new value an instruction sees
+only some cycles after the write (SPARC's `%y`), for the backend's hazard recognizer.
+With the first machine file that needs it.

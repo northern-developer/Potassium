@@ -411,9 +411,10 @@ std::optional<int> pcrelType(const Machine& machine, int size) {
     return found == machine.elf->relocations.end() ? std::nullopt : std::optional<int>(found->second);
 }
 
-// .ident's lines, as .comment: each NUL-terminated, after a NUL.
-void addComment(const Bom& bom, ElfLayout& layout, std::vector<std::string>& names) {
-    if (bom.idents.empty()) {
+// .ident's lines, then `ident` if any, as .comment: each NUL-terminated,
+// after a NUL.
+void addComment(const Bom& bom, const std::string& ident, ElfLayout& layout, std::vector<std::string>& names) {
+    if (bom.idents.empty() && ident.empty()) {
         return;
     }
     PlannedSection comment{.kind = {.type = SHT_PROGBITS, .flags = SHF_MERGE | SHF_STRINGS, .entsize = 1},
@@ -421,6 +422,10 @@ void addComment(const Bom& bom, ElfLayout& layout, std::vector<std::string>& nam
                            .alignment = 1};
     for (const std::string& line : bom.idents) {
         comment.bytes.insert(comment.bytes.end(), line.begin(), line.end());
+        comment.bytes.push_back('\0');
+    }
+    if (!ident.empty()) {
+        comment.bytes.insert(comment.bytes.end(), ident.begin(), ident.end());
         comment.bytes.push_back('\0');
     }
     names.emplace_back(".comment");
@@ -539,7 +544,7 @@ void addDebugSections(const Bom& bom, std::vector<DebugSection> debugSections, E
     }
 }
 
-ElfLayout planElf(const Bom& bom, const std::optional<DebugSource>& debug) {
+ElfLayout planElf(const Bom& bom, const std::optional<DebugSource>& debug, const std::string& ident) {
     ElfLayout layout;
     layout.rel = bom.machine.elf && bom.machine.elf->relocationFormat == RelocationFormat::rel;
     std::set<std::string> keptLocals;
@@ -572,7 +577,7 @@ ElfLayout planElf(const Bom& bom, const std::optional<DebugSource>& debug) {
     std::map<std::string, size_t> const symbolIndex = addSymbols(bom, sectionSymbols, keptLocals, targeted, layout);
     addRelocations(targeted, symbolIndex, layout);
     addDebugSections(bom, std::move(debugSections), layout, names);
-    addComment(bom, layout, names); // after the debug sections, whose references count from the Bom's
+    addComment(bom, ident, layout, names); // after the debug sections, whose references count from the Bom's
     addAttributes(bom, layout, names);
     addDefaultSections(bom, layout, names);
 
@@ -970,6 +975,9 @@ void reportFrameTypes(const Bom& bom, Diagnostics& diagnostics) {
 void ElfWriter::checkMachine(const Machine& machine, Diagnostics& diagnostics) const {
     if (!machine.elf) {
         diagnostics.configFatal(R"(has no "elf" block, so -f elf can't be used with this CPU)");
+    } else if (machine.elf->eMachine == 0) {
+        diagnostics.configWarning(R"(names no "eMachine", so its objects are EM_NONE, which GNU ld and objdump )"
+                                  "won't take (the user's guide, \"Choosing an eMachine\")");
     }
 }
 
@@ -998,7 +1006,7 @@ void ElfWriter::check(const Bom& bom, Diagnostics& diagnostics) const {
 }
 
 void ElfWriter::write(const Bom& bom, std::ostream& out) const {
-    ElfLayout const layout = planElf(bom, debug);
+    ElfLayout const layout = planElf(bom, debug, ident);
     bool const big = bom.machine.description.byteOrder == ByteOrder::big;
     HeaderIds const ids{.machine = bom.machine.elf ? bom.machine.elf->eMachine : 0,
                         .flags = bom.machine.elf ? bom.machine.elf->eFlags : 0};

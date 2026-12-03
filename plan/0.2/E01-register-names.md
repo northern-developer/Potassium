@@ -17,6 +17,11 @@ CPU-specific register names (`RAX`, `SP`) from the cpu.json, with one grammar fo
 
 **Status:** Completed (0.2.4), 2026-12-01 -- polish
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.2.4
+
 `-I` and the CPU header list registers as T1 decided: `PC(RIP), R0(AH, AL, AX, EAX), R1(), ...`.
 
 **Done:** the general registers keep that order and grouping, wrapped
@@ -28,6 +33,11 @@ register's names stay together on one line. SPEC §6.2.
 ### A2: Registers as operands of their own
 
 **Status:** Completed (0.2.3), 2026-11-23 -- design agreed with the user 2026-11-21 (below), for E1.T2's AMD64.json; named registers and error forms done 2026-11-21 (`Mode::named`, `Encoder::matchForm`'s ranking, `Encoding::error`; tests against llvm-mc's bytes in `test_encoding.cpp`). Register classes and tied operands moved to A6.
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** test_encoding
+- **Released in:** 0.2.3
 
 A specific register as an operand (`SHL r, CL`, `IN AL, DX`, accumulator-only short forms), register classes, and tied operands.
 
@@ -63,6 +73,11 @@ for any word.
 19th, `ElfWriter.cpp`, lost its last one in 0.1.3); `<sys/types.h>`
 dropped from the 16 that included it for `u_char`.
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.2.1
+
 ptasm uses BSD's `u_char` from `<sys/types.h>` for bytes: 73 uses in 19
 files, `Bom.h` among them. `std::uint8_t` everywhere, and
 `<sys/types.h>` dropped where nothing else needs it. The same type, so
@@ -80,6 +95,11 @@ takes a pair rejects an odd one.
 ### A5: Registers outside the general ones as operands
 
 **Status:** Completed (0.2.4), 2026-11-30 -- the design below, decided by the user 2026-11-30; for 0.2.4; from the survey of existing CPUs, 2026-11-17
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.2.4
 
 After E5.T1's `space`/`index` entries: such a register's name as an
 operand where the instruction takes its number, as OR1K's

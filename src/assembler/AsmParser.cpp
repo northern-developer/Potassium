@@ -141,6 +141,21 @@ void AsmParser::handleOrg(ptasmParser::DirectiveContext* ctx) {
                                            .terms = valueTerms(ctx->expression())});
 }
 
+std::vector<SourceStatement> AsmParser::takeStatements() {
+    std::map<std::string, int> definitions;
+    for (size_t const index : gasEqus) {
+        ++definitions[std::get<directive::Equ>(statements.at(index)).name];
+    }
+    for (size_t const index : gasEqus) {
+        auto& equ = std::get<directive::Equ>(statements.at(index));
+        if (definitions[equ.name] > 1) {
+            statements.at(index) = directive::Set{.line = equ.line, .name = equ.name, .terms = std::move(equ.terms)};
+        }
+    }
+    gasEqus.clear();
+    return std::move(statements);
+}
+
 void AsmParser::handleEqu(ptasmParser::DirectiveContext* ctx) {
     directive::Equ equ{.line = ctx->getStart()->getLine()};
     if (ctx->name() != nullptr) {
@@ -152,6 +167,10 @@ void AsmParser::handleEqu(ptasmParser::DirectiveContext* ctx) {
     if (!equ.name.empty() && isHereAlias(equ.terms)) {
         statements.emplace_back(directive::Label{.line = equ.line, .name = equ.name});
         return;
+    }
+    // GAS's comma form, `.equ name, value`, starts with the directive.
+    if (ctx->getStart()->getType() == ptasmParser::EQU && !equ.name.empty()) {
+        gasEqus.push_back(statements.size());
     }
     statements.emplace_back(std::move(equ));
 }
@@ -1186,7 +1205,8 @@ std::any AsmParser::visitDataDirective(ptasmParser::DataDirectiveContext* ctx)  
             rejectRegisters(item.terms, itemCtx->getStart()->getLine());
             items.push_back(std::move(item));
         }
-        if (slotBytes == 1 && addConstantBytes(items, statementLine(ctx))) {
+        // .ADDR's slot may be a byte too, but its values are checked as addresses.
+        if (slotBytes == 1 && ctx->DATA_ADDR() == nullptr && addConstantBytes(items, statementLine(ctx))) {
             return nullptr;
         }
         addDataSlots(slotBytes, ctx->DATA_ADDR() != nullptr, items, statementLine(ctx));

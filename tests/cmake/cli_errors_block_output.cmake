@@ -1,8 +1,9 @@
 # Runs the real ptasm CLI (cmake -P) on a source whose only problems are
 # "no ... form" errors:
 #   - plain run: must exit non-zero and create no -o, -l or -MD file;
-#   - with -w:   those become warnings, so it must exit 0 and write all
-#     three, the make rule naming the output, the source and the cpu.json;
+#   - with -w:   those become warnings, so it writes all three, the make
+#     rule naming the output, the source and the cpu.json, and exits 2, as
+#     lines were left out; a source with nothing left out exits 0;
 #   - a missing source file or cpu.json is reported as "file not found";
 #   - -f elf with a machine file that has no "elf" block is an error;
 #   - -o -, -l - and -MF - write to stdout what they'd write to a file.
@@ -28,8 +29,8 @@ endif()
 
 execute_process(COMMAND "${PTASM}" "${SOURCE}" -m "${CONFIG}" -o "${out}" -l "${list}" -MD -w
                 RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE errors)
-if(NOT result EQUAL 0)
-    message(FATAL_ERROR "with -w, expected exit 0, got ${result}:\n${errors}")
+if(NOT result EQUAL 2)
+    message(FATAL_ERROR "with -w and lines left out, expected exit 2, got ${result}:\n${errors}")
 endif()
 if(NOT errors MATCHES "warning: AAB has no .+reg.+ form")
     message(FATAL_ERROR "with -w, expected 'warning: AAB has no [reg] form' on stderr, got:\n${errors}")
@@ -72,8 +73,15 @@ endif()
 set(hex "${WORK}/out.hex")
 execute_process(COMMAND "${PTASM}" "${SOURCE}" -m "${CONFIG}" -w -f hex -o "${hex}" -l "${list}" -MD -MF "${deps}"
                 RESULT_VARIABLE result OUTPUT_QUIET ERROR_QUIET)
+if(NOT result EQUAL 2)
+    message(FATAL_ERROR "-f hex with -w: expected exit 2, got ${result}")
+endif()
+# With nothing left out, -w changes nothing: exit 0.
+file(WRITE "${WORK}/clean.asm" "AAA\n")
+execute_process(COMMAND "${PTASM}" "${WORK}/clean.asm" -m "${CONFIG}" -w -o "${WORK}/clean.bin"
+                RESULT_VARIABLE result ERROR_VARIABLE errors)
 if(NOT result EQUAL 0)
-    message(FATAL_ERROR "-f hex with -w: expected exit 0, got ${result}")
+    message(FATAL_ERROR "-w with nothing left out: expected exit 0, got ${result}:\n${errors}")
 endif()
 file(READ "${hex}" expected_hex)
 file(READ "${list}" expected_list)
@@ -87,8 +95,8 @@ foreach(case IN ITEMS "-o;-;-l;${list}" "-o;${hex};-l;-" "-o;${hex};-MD;-MF;-")
     else()
         set(expected "${hex}: ${SOURCE} ${CONFIG}\n")
     endif()
-    if(NOT result EQUAL 0 OR NOT printed STREQUAL expected)
-        message(FATAL_ERROR "'${case}': expected exit 0 and on stdout:\n${expected}\ngot ${result}:\n${printed}")
+    if(NOT result EQUAL 2 OR NOT printed STREQUAL expected)
+        message(FATAL_ERROR "'${case}': expected exit 2 and on stdout:\n${expected}\ngot ${result}:\n${printed}")
     endif()
 endforeach()
 file(REMOVE "${hex}" "${list}" "${deps}")

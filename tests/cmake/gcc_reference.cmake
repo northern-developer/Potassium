@@ -33,7 +33,7 @@ foreach(level O0 O2)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "GNU as failed on ${variant}.s (${result}):\n${errors}")
     endif()
-    execute_process(COMMAND "${PTASM}" "${variant}.s" -m "${CONFIG}" -s intel -f elf -o "${variant}-ptasm.o"
+    execute_process(COMMAND "${PTASM}" "${variant}.s" -m "${CONFIG}" -s intel -f elf --no-ident -o "${variant}-ptasm.o"
                     RESULT_VARIABLE result ERROR_VARIABLE errors)
     if(NOT result EQUAL 0 OR NOT errors STREQUAL "")
         string(APPEND failures "ptasm on ${variant}.s (${result}):\n${errors}\n")

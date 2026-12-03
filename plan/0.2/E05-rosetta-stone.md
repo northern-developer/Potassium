@@ -18,11 +18,21 @@ One well-specified instruction set in all three of the project's planned forms -
 
 **Status:** Completed (0.2.2), 2026-11-19 -- the machine-file half (E5.T1): both have semantics for every instruction, an `abi` block checked against GCC, and programs checked against QEMU. The TCG half moved to 0.3:E1.A10, the TableGen half to 0.4:E1.A7.
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.2.2
+
 Both targets of E7 of 0.1, expressed as cpu.json, TableGen and TCG.
 
 ### A2: `--model NAME`
 
 **Status:** Completed (0.2.4), 2026-12-01 -- polish
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.2.4
 
 Proposed with E5.T2: by default ptasm accepts
 every instruction of a merged machine file; `--model NAME` makes an
@@ -51,6 +61,11 @@ error listing the file's models. SPEC §1 and §6.1, the man page.
 **Status:** Completed (0.2.1), 2026-11-18: the CMake target
 `ptasm-lib` (`libptasm.a`) holds `src/cpu/` and `Diagnostics`, which
 depend on nothing else here; `ptasm-core` links it publicly.
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.2.1
 
 Today everything is one static library, `ptasm-core`, under a thin
 `ptasm` executable. Split out `libptasm`: what reads and checks the
@@ -102,6 +117,11 @@ chip does.
 
 **Status:** Completed (0.2.4), 2026-12-01 -- polish
 
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** test_machine_file
+- **Released in:** 0.2.4
+
 `ptasm --tidy-machine FILE`: the file as written, with every pattern and
 string in its standard spelling and the JSON laid out one way, to
 stdout, never over the file. The loader's untidy-spelling warnings
@@ -135,6 +155,11 @@ range, so both assemblers read the same number; none needed skipping.
 The comparison's first-difference search, a walk of minutes on
 megabytes, is now a binary search, under a second. Originally E5.T4's
 point 5, the user, 2026-11-20.
+
+- **Type:** change
+- **Requirements:** not recorded (closed before requirement IDs, 0.2.5)
+- **Verified by:** not recorded (closed before 0.2.5)
+- **Released in:** 0.2.3
 
 E5.T4 compiles each expansion into a macro and knows each
 pseudo-instruction form's size and real forms, but plain `-I` lists

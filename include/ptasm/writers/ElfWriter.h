@@ -1,6 +1,7 @@
 #pragma once
 #include <optional>
 #include <ostream>
+#include <string>
 #include <utility>
 
 #include "ptasm/assembler/Bom.h"
@@ -18,7 +19,10 @@
 // the Bom's, each with its relocations against section symbols.
 class ElfWriter : public ObjectWriter {
 public:
-	explicit ElfWriter(std::optional<DebugSource> debug = std::nullopt) : debug(std::move(debug)) {}
+	// `ident`, if not empty, follows the source's .ident lines in .comment
+	// (ptasm's version, unless --no-ident).
+	explicit ElfWriter(std::optional<DebugSource> debug = std::nullopt, std::string ident = {})
+	    : debug(std::move(debug)), ident(std::move(ident)) {}
 
 	// The cpu.json must give the ELF settings, and output is little-endian
 	// only so far.
@@ -31,4 +35,5 @@ public:
 
 private:
 	std::optional<DebugSource> debug; // -g
+	std::string ident;
 };

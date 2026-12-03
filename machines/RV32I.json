@@ -1272,7 +1272,28 @@
       "RDTIMEH": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc81, R0" },
       "RDINSTRETH": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc82, R0" }
       }
-    }
+    },
+    "priv": {
+      "helpers": {
+        "mret": { "uses": [], "defs": [], "sideEffects": true },
+        "sret": { "uses": [], "defs": [], "sideEffects": true },
+        "wfi": { "uses": [], "defs": [], "sideEffects": true }
+      },
+      "instructions": {
+        "MRET": { "sem": "helper(mret)", "forms": { "": { "bytes": "0x73 0x00 0x20 0x30" } } },
+        "SRET": { "sem": "helper(sret)", "forms": { "": { "bytes": "0x73 0x00 0x20 0x10" } } },
+        "WFI": { "sem": "helper(wfi)", "forms": { "": { "bytes": "0x73 0x00 0x50 0x10" } } }
+      }
+    },
+    "zifencei": {
+      "helpers": {
+        "fence_i": { "uses": [], "defs": [], "sideEffects": true }
+      },
+      "instructions": {
+        "FENCE.I": { "sem": "helper(fence_i)", "forms": { "": { "bytes": "0x0F 0x10 0x00 0x00" } } }
+      }
+    },
+    "bare-metal": { "base": ["zicsr", "zifencei", "priv"] }
   },
-  "defaultModel": "zicsr"
+  "defaultModel": "bare-metal"
 }

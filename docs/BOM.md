@@ -5,7 +5,7 @@ writer reads: the machine, the sections and their lines, the
 relocations, the symbols and the source text. It lives in
 `include/ptasm/assembler/Bom.h`. This file describes its structures and
 the rules writers rely on; `docs/ARCHITECTURE.md` places it in the
-pipeline, and E4.T1 holds the design history.
+pipeline, and 0.1:E4.T1 holds the design history.
 
 ## Why one model
 
@@ -18,9 +18,11 @@ no command line -- so a hand-built `Bom` unit-tests any writer.
 
 ```
 Bom
- |-- machine        Machine: cpuName, Description, optional Elf (owned)
+ |-- machine        Machine: cpuName, Description, optional Elf, the
+ |                  register list, syntaxes, nops, helpers, abi (owned)
  |-- sections[]     Section
  |     |-- sectionName, address, isAbsolute, startedByOrg, alignment
+ |     |-- flags, type, entsize           .section's ELF flags, type, entry size
  |     `-- lines[]  Statement
  |           |-- kind: Bytes | Instruction | Data | Reserve
  |           |-- address, size, bytes, lineNumber
@@ -31,7 +33,8 @@ Bom
  |-- sourceLines[]  the source as written, one per line
  |-- listingNotes[] ListingNote: labels, .EQU/.SET values, section switches
  |-- fileName, idents[]  .file and .ident
- `-- frames[]       Frame: .cfi_*'s unwind rules; ehFrame, debugFrame
+ |-- frames[]       Frame: .cfi_*'s unwind rules; ehFrame, debugFrame
+ `-- attributes     .attribute's build attributes, by tag
 ```
 
 - **`Section`**: a contiguous run of lines with its own location
@@ -49,7 +52,8 @@ Bom
     section holds without storing them.
 
   `size` is fixed when the line is sized (pass 1) and never changes;
-  `bytes` are filled when it's encoded (pass 4).
+  `bytes` are filled when it's encoded (pass 5; relaxation, pass 2,
+  may grow a line before layout, never after).
 - **`Operand`**: its `ArgType`, register number, expression `Term`s,
   position, address part (`%hi`), and after resolving, its value and an
   optional `SymbolRef` (one symbol plus an addend) when a linker must
@@ -97,6 +101,6 @@ Bom
 
 ## Not yet used
 
-- `Bom::sourcePath` is empty: the `Assembler` isn't told its source's
-  path. It, `Statement::lineNumber` and `sourceLines` are there for a
-  debug-info writer (`.debug_line`), which is on the wish list.
+- `Bom::sourcePath` is empty and nothing reads it: the DWARF writer
+  (`-g`) takes the source's name from its `WriterSettings`, and each
+  line's file and line from the `SourceMap` (`.include`d files too).

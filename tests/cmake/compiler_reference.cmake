@@ -33,7 +33,7 @@ if(CSOURCE)
             if(NOT result EQUAL 0)
                 message(FATAL_ERROR "llvm-mc failed on ${variant}.s (${result}):\n${errors}")
             endif()
-            execute_process(COMMAND "${PTASM}" "${variant}.s" -m "${CONFIG}" -s ${syntax} -f elf -o "${variant}-ptasm.o"
+            execute_process(COMMAND "${PTASM}" "${variant}.s" -m "${CONFIG}" -s ${syntax} -f elf --no-ident -o "${variant}-ptasm.o"
                             RESULT_VARIABLE result ERROR_VARIABLE errors)
             if(NOT result EQUAL 0 OR NOT errors STREQUAL "")
                 string(APPEND failures "ptasm on ${variant}.s (${result}):\n${errors}\n")
@@ -75,5 +75,5 @@ set(syntaxFlag)
 if(SYNTAX) # the source's syntax, when its extension doesn't give it
     set(syntaxFlag -s ${SYNTAX})
 endif()
-run_or_fail("ptasm" "${PTASM}" "${SOURCE}" -m "${CONFIG}" ${syntaxFlag} -f elf -o "${WORK}/ptasm.o")
+run_or_fail("ptasm" "${PTASM}" "${SOURCE}" -m "${CONFIG}" ${syntaxFlag} -f elf --no-ident -o "${WORK}/ptasm.o")
 run_or_fail("the comparison" "${PYTHON}" -I "${COMPARE}" "${WORK}/llvm-mc.o" "${WORK}/ptasm.o")

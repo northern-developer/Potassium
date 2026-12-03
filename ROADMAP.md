@@ -16,12 +16,15 @@ of truth: the machine file (`machines/<CPU>.json`).
    (`plan/0.4/E01-llvm.md`).
 4. **A Renode CPU model**, generated from the same machine file
    (`plan/0.3/E02-renode.md`).
+5. **A Ghidra processor module**, generated from the same machine file,
+   for disassembly and then decompiling (`plan/0.3/E04-ghidra.md`).
 
 **The tools**: `ptasm`, the assembler; `ptsim`,
 which writes the QEMU and Renode CPU models (0.3); and `ptllvm`, which
 writes the LLVM backend (0.4); and `ptbsp`, which writes board support
-for a cpu and board pair: start-up code, linker scripts, vectors, a C
-library's port layer or none, a Rust runtime crate (0.5). All four
+for a cpu and board pair: start-up code, linker scripts and vectors
+(0.3), then the runtimes: a C library's port layer or none, a Rust
+runtime crate (0.5). All four
 share `libptasm`, which reads and checks the machine file, linked
 statically. The writers produce source files, not binaries: separate
 projects build LLVM, and QEMU and Renode, from them, and a further
@@ -36,15 +39,32 @@ choice should rule this out.
 A prototype CPU drives the work; the goals are reached for it first, and
 for any CPU the machine file can describe.
 
+## Releases
+
+What is released when; each release's README has the detail.
+
+| Release | What | State |
+|---|---|---|
+| 0.1.1-0.1.3 | The assembler: Intel and AT&T syntax, ELF, listings, debug lines | published |
+| 0.2.1-0.2.4 | The machine file in layers, semantics, compiler input (GCC and clang's output) | published; 0.2.4 on 2026-12-01 |
+| **0.2.5** | **The documentation release**, the end of 0.2: everything tool qualification needs (0.2:E13), the API documentation (E13.A8), RV32I's privileged instructions (E3.A14), the work products by Automotive SPICE 4.0 (E14) | published 2026-12-03 |
+| 0.3.1 | A survey and design review, then the machine file's system and board layers, and board support (`ptbsp`'s start-up code, linker scripts, vectors) | planned |
+| 0.3.2 | The generated QEMU model | planned |
+| 0.3.3 | Renode; RISC-V's Ibex as the first CPU checked three ways; ARMv6-M | planned |
+| 0.3.4 | The Ghidra processor module | planned |
+| 0.4 | The LLVM backend (`ptllvm`) | planned |
+| 0.5 | The runtimes: a C library's port layer, a Rust runtime crate (`ptbsp`) | planned |
+| 0.6 | The documentation and how-tos, before 1.0 | planned |
+
 ## Where things are
 
 | | |
 |---|---|
 | `plan/0.1/README.md` | Release 0.1, finished with 0.1.3: its goal and every Epic and Ticket, with status. |
-| `plan/0.2/README.md` | The current release, 0.2: the machine file and the assembler; 0.2.1 is its first. |
-| `plan/0.3/README.md` | The emulators: QEMU and Renode. |
+| `plan/0.2/README.md` | The current release, 0.2: the machine file and the assembler; 0.2.1 is its first, 0.2.5 its last. |
+| `plan/0.3/README.md` | The emulators, QEMU and Renode, board support, and Ghidra. |
 | `plan/0.4/README.md` | The compiler: LLVM. |
-| `plan/0.5/README.md` | Board support: `ptbsp`. |
+| `plan/0.5/README.md` | The runtimes: `ptbsp`'s C and Rust layers. |
 | `plan/0.6/README.md` | The documentation and how-tos, before 1.0. |
 | `plan/wishlist.md` | Work not yet placed in any release. |
 | `docs/SPEC.md` | What ptasm does today. |
@@ -95,11 +115,19 @@ Epic, Ticket, Addendum.
   its own V.R), cross-referencing the current V.R's E.T it was ported
   to or backported from. A `README-0m.md` gives the prior state,
   flattened, then the delta.
+- **The documents kept true**:
+  `docs/DESIGN.md` and `docs/ARCHITECTURE.md` are read against the
+  code before every release is published, and again, as a whole, as a
+  default task of each V.R's first release (V.R.1), since a new V.R
+  changes the design most (0.2.5's E14.T1 found both had drifted).
 - **Status**: no status in file names. Each file's
   `**Status:**` line takes one of Unassigned, Assigned, In progress,
   Completed (with the release that shipped it: "Completed (0.1.1)") or
   Dropped (with the reason), optionally followed by a date and a note;
-  the generated V.R README tables show them.
+  the generated V.R README tables show them. From 0.2, a completed item
+  also lists its type, requirements, tests and release, which
+  `scripts/records.py` gathers into the change record
+  (`docs/qualification/CHANGES.md`).
 - **Ports**: both V.Rs mark a port or backport. Unless it is a big task,
   one end is the full Ticket (or Epic) and the other just an Addendum
   that cross-references it.

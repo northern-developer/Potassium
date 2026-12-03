@@ -26,6 +26,7 @@
 
 #include "harness.h"
 
+// SPEC-EXPR-21
 TEST_CASE("AT&T scaled-index operands keep both their entries, even past maxOperands") {
     const std::string base = PTASM_SOURCE_DIR;
     std::ifstream cpuConfigFile(base + "/machines/TESTCPU-0.json");
@@ -56,6 +57,7 @@ TEST_CASE("AT&T scaled-index operands keep both their entries, even past maxOper
     CHECK(args[4].value == 2); // src2 is AT&T's first term; R2 is its index
 }
 
+// SPEC-SRC-17, SPEC-DIR-2
 TEST_CASE(".EQU does not allow redefinition -- errors instead of silently keeping the original value") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -65,6 +67,7 @@ TEST_CASE(".EQU does not allow redefinition -- errors instead of silently keepin
     CHECK(diagnosticsText == "test.asm:2: error: 'VAR' is already defined; .EQU does not allow redefinition\n");
 }
 
+// SPEC-MF-3
 TEST_CASE("Non-ASCII input: fine in comments and strings, a syntax error elsewhere and if not UTF-8") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -88,6 +91,7 @@ TEST_CASE("Non-ASCII input: fine in comments and strings, a syntax error elsewhe
     CHECK(diagnosticsText == "test.asm:1: error: 'NOPE' isn't an instruction of T\xC3\x89ST eMachine:0\n");
 }
 
+// SPEC-DIR-1
 TEST_CASE(".ORG sums every term instead of keeping only the last number") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -98,6 +102,7 @@ TEST_CASE(".ORG sums every term instead of keeping only the last number") {
     CHECK(bom.sections.front().address == 0x14);
 }
 
+// SPEC-EXPR-4
 TEST_CASE("Subtraction subtracts: in expressions and in bracketed [X - n] operands") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -115,6 +120,7 @@ TEST_CASE("Subtraction subtracts: in expressions and in bracketed [X - n] operan
     CHECK(lines[2].bytes == std::vector<std::uint8_t>{0x16, 0x02, 0x00, 0x04});
 }
 
+// SPEC-DIR-18, SPEC-SEC-5
 TEST_CASE(".bss holds only zeros, .SPACE and .ALIGN") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -139,6 +145,7 @@ TEST_CASE("Zero-byte data lines assemble (they used to read past an empty operan
     CHECK(bom.symbols.values().contains("EMPTY"));
 }
 
+// SPEC-EXPR-4
 TEST_CASE("Unary minus: any term may be negated, in operands, data and .EQU") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -162,6 +169,7 @@ TEST_CASE("Unary minus: any term may be negated, in operands, data and .EQU") {
     CHECK(allBytes(bom) == std::vector<std::uint8_t>{0x13, 0x01, 0x01, 0x01});
 }
 
+// SPEC-DIR-9, SPEC-DIR-19, SPEC-DIR-20, SPEC-MF-62
 TEST_CASE("Data directives take expressions; values follow the field-fit rule") {
     std::string diagnosticsText;
     const Bom bom = assembleText(".ORG 0\na: NOP\nb: .WORD b - a, 0 - 1, 0xFFFF, b + 2\n.LONG 0 - 2\n",
@@ -178,6 +186,7 @@ TEST_CASE("Data directives take expressions; values follow the field-fit rule") 
     CHECK(diagnosticsText == "test.asm:1: error: 16777216 doesn't fit a 24-bit address\n");
 }
 
+// SPEC-SRC-2, SPEC-EXPR-17
 TEST_CASE("AT&T: disp(%RIP) is Intel's [RIP + disp]") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string intelText;
@@ -191,6 +200,7 @@ TEST_CASE("AT&T: disp(%RIP) is Intel's [RIP + disp]") {
     CHECK(allBytes(att) == allBytes(intel));
 }
 
+// SPEC-EXPR-20
 TEST_CASE("AT&T: a bare operand is a call's or jump's target, and a memory reference elsewhere (as GAS)") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string intelText;
@@ -206,6 +216,7 @@ TEST_CASE("AT&T: a bare operand is a call's or jump's target, and a memory refer
     CHECK(attText.find("MOV has no 'reg64, [local]:64' form") != std::string::npos);
 }
 
+// SPEC-DIR-17
 TEST_CASE("AT&T's .dc.a is .ADDR") {
     std::string diagnosticsText;
     const Bom bom = assembleText(".ORG 0x10\nhere: .dc.a here\n", dataCpu(kAddress16), diagnosticsText, {.syntax = Syntax::att});
@@ -213,6 +224,7 @@ TEST_CASE("AT&T's .dc.a is .ADDR") {
     CHECK(allBytes(bom) == std::vector<std::uint8_t>{0x10, 0x00});
 }
 
+// SPEC-SRC-3, SPEC-SRC-4
 TEST_CASE("The last line needn't end with a newline, in both grammars") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -234,6 +246,7 @@ TEST_CASE("The last line needn't end with a newline, in both grammars") {
     CHECK(diagnosticsText.empty());
 }
 
+// SPEC-SRC-6
 TEST_CASE("A label may be indented; an indented mnemonic stays a mnemonic") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string source = ".ORG 0\n  y: AAA\n\tz: AAA\n    AAA\n";
@@ -250,6 +263,7 @@ TEST_CASE("A label may be indented; an indented mnemonic stays a mnemonic") {
     CHECK(bom.symbols.values().at("z") == 2);
 }
 
+// SPEC-EXPR-19
 TEST_CASE("AT&T leading-minus displacements parse negative and encode as two's complement") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -275,6 +289,25 @@ TEST_CASE("AT&T leading-minus displacements parse negative and encode as two's c
     CHECK(diagnosticsText.empty());
 }
 
+// SPEC-SRC-24
+TEST_CASE("Symbol names: one symbol in any case in Intel syntax, case-sensitive in AT&T; ELF spells it as defined") {
+    const std::string base = PTASM_SOURCE_DIR;
+    const std::string cpu = base + "/machines/AMD64.json";
+    std::string diagnosticsText;
+    Bom const intel = assembleText("Start: RET\nJMP START\n.GLOBAL START\n", cpu, diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    CHECK(!intel.symbols.isImplicitExtern("START"));
+    std::ostringstream image;
+    ElfWriter().write(intel, image);
+    CHECK(image.str().find(std::string("Start") + '\0') != std::string::npos);
+    CHECK(image.str().find("START") == std::string::npos);
+
+    Bom const att = assembleText("Start: ret\njmp START\n", cpu, diagnosticsText, {.syntax = Syntax::att});
+    CHECK(diagnosticsText.empty());
+    CHECK(att.symbols.isImplicitExtern("START")); // another name: external, for a linker
+}
+
+// SPEC-SRC-3, SPEC-SRC-7
 TEST_CASE("# starts a comment in both grammars") {
     const std::string base = PTASM_SOURCE_DIR;
     for (const Syntax syntax : {Syntax::intel, Syntax::att}) {
@@ -286,6 +319,7 @@ TEST_CASE("# starts a comment in both grammars") {
     }
 }
 
+// SPEC-SRC-20, SPEC-DIR-3
 TEST_CASE(".SET is redefinable and a use sees the value set before it") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -331,6 +365,7 @@ bool says(const std::string& text, const std::string& part) { return text.find(p
 
 } // namespace
 
+// SPEC-SRC-1, SPEC-SRC-8, SPEC-SRC-10
 TEST_CASE("Register names: AMD64's names and R<n> give the same bytes, in any case; regEntry records the name") {
     std::string numberedText;
     std::string namedText;
@@ -349,6 +384,7 @@ TEST_CASE("Register names: AMD64's names and R<n> give the same bytes, in any ca
     CHECK_FALSE(instructionOf(numbered.sections.front().lines[1])->operands[0].regEntry.has_value());
 }
 
+// SPEC-SRC-10, SPEC-MF-40
 TEST_CASE("Register names: RIP is AMD64's program counter by its role, as PC is on every CPU") {
     std::string ripText;
     std::string pcText;
@@ -362,6 +398,7 @@ TEST_CASE("Register names: RIP is AMD64's program counter by its role, as PC is 
     CHECK(bytesOf(any) == bytesOf(rip)); // terms in any order (decision 4)
 }
 
+// SPEC-SRC-2, SPEC-SRC-10
 TEST_CASE("Register names: AT&T's %name, and disp(%rip)") {
     const AssembleOptions att{.syntax = Syntax::att, .format = "elf"};
     std::string numberedText;
@@ -376,6 +413,7 @@ TEST_CASE("Register names: AT&T's %name, and disp(%rip)") {
     CHECK(says(unknownText, "'%rzz' isn't a register"));
 }
 
+// SPEC-SRC-11, SPEC-MF-37
 TEST_CASE("Register names: a register can't be a label, a constant, a symbol or a value") {
     std::string text;
     std::ignore = assembleText(".TEXT\nRAX: RET\nRBX .EQU 4\n.GLOBAL RCX\nK .EQU RDX + 1\n.QUAD RSI\nMOV R0, RDI + 2\n",
@@ -391,6 +429,7 @@ TEST_CASE("Register names: a register can't be a label, a constant, a symbol or 
     CHECK(says(text, "error"));
 }
 
+// SPEC-SRC-11, SPEC-EXPR-16
 TEST_CASE("Register names: three registers, a subtracted register, [[reg]], and [[value]] are errors") {
     std::string text;
     // Two are a base and an index at scale 1 (plan 0.2:E1.T2), as GAS reads them.
@@ -405,6 +444,7 @@ TEST_CASE("Register names: three registers, a subtracted register, [[reg]], and 
 }
 
 
+// SPEC-SRC-9, SPEC-DIR-24, SPEC-DIR-27, SPEC-DIR-39
 TEST_CASE("GAS's directives: what each takes, and the errors (plan 0.2:E2.T1)") {
     const std::string amd64 = std::string(PTASM_SOURCE_DIR) + "/machines/AMD64.json";
     auto const errors = [&](const std::string& source) {
@@ -420,9 +460,10 @@ TEST_CASE("GAS's directives: what each takes, and the errors (plan 0.2:E2.T1)") 
     CHECK(errors(".section .foo, \"aG\", @progbits\n").find("section flag 'G' isn't supported") != std::string::npos);
     CHECK(errors(".section .foo, \"a\", @init_array\n").find("section type '@init_array' isn't supported") !=
           std::string::npos);
-    // DWARF's numbered .file 1 "a.c" (clang -g) isn't read yet: a syntax error.
-    CHECK(errors(".file 1 \"a.c\"\n").find("test.asm:1:") != std::string::npos);
-    CHECK(errors(".file 1, \"a.c\"\n").find("a numbered .file, for DWARF, isn't supported yet") != std::string::npos);
+    // DWARF's numbered .file 1 "a.c" (GCC's and clang's -g) isn't read yet:
+    // one clear error, however it's spelled (plan 0.2:E14.T6).
+    CHECK(errors(".file 1 \"a.c\"\n").find("test.asm:1: error: GCC's -g line directives") != std::string::npos);
+    CHECK(errors(".file 1, \"a.c\"\n").find("test.asm:1: error: GCC's -g line directives") != std::string::npos);
     CHECK(errors(".p2align\n").find(".p2align takes an alignment") != std::string::npos);
     CHECK(errors(".p2align 63\n").find(".P2ALIGN needs a power of two from 0 to 62") != std::string::npos);
     CHECK(errors(".intel_syntax\n").find("read only as .intel_syntax noprefix") != std::string::npos);
@@ -431,6 +472,7 @@ TEST_CASE("GAS's directives: what each takes, and the errors (plan 0.2:E2.T1)") 
     CHECK(errors(".intel_syntax noprefix\n.cfi_startproc\n.cfi_offset rbx, -16\n.cfi_endproc\n.addrsig\n") == "");
 }
 
+// SPEC-SRC-9, SPEC-SRC-14, SPEC-EXPR-2, SPEC-DIR-26, SPEC-DIR-28
 TEST_CASE("GAS's string escapes, dotted labels, .p2align's fill and .size after layout") {
     const std::string amd64 = std::string(PTASM_SOURCE_DIR) + "/machines/AMD64.json";
     std::string diagnosticsText;
@@ -448,6 +490,7 @@ TEST_CASE("GAS's string escapes, dotted labels, .p2align's fill and .size after 
     CHECK(bom.symbols.sizes().at(bom.symbols.key(".LBB0_2")) == 8);
 }
 
+// SPEC-SRC-8, SPEC-EXPR-15, SPEC-DIR-6, SPEC-DIR-11, SPEC-DIR-12, SPEC-DIR-13, SPEC-DIR-18, SPEC-DIR-32, SPEC-MF-34, SPEC-MF-80, SPEC-ELF-28
 TEST_CASE("GNU as's RISC-V syntax, as GCC writes it (plan 0.2:E2.T2): GNU as's bytes") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -504,6 +547,49 @@ std::vector<std::uint8_t> sectionBytes(const Bom& bom, const std::string& name) 
 
 } // namespace
 
+// SPEC-DIR-37
+TEST_CASE("GCC's -g line directives, .file N and .loc, are a clear error, each at its line") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    (void)assembleText(".text\n.file \"a.c\"\n.file 1 \"a.c\"\n.loc 1 3 0\naddi a0, a0, 1\n",
+                       base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.find(":3: error: GCC's -g line directives (.file N, .loc) aren't read") !=
+          std::string::npos);
+    CHECK(diagnosticsText.find(":4: error: GCC's -g line directives (.file N, .loc) aren't read") !=
+          std::string::npos);
+    CHECK(diagnosticsText.find("no viable alternative") == std::string::npos);
+    CHECK(diagnosticsText.find(":2:") == std::string::npos); // .file "name" is still read
+}
+
+// SPEC-SRC-20, SPEC-SRC-21
+TEST_CASE("GAS's .equ redefined is .set's: a use sees the value before it; N .EQU stays fixed") {
+    const std::string base = PTASM_SOURCE_DIR;
+    const std::string rv32i = base + "/machines/RV32I.json";
+    std::string diagnosticsText;
+    // GNU as and llvm-mc: addi a1,a1,1; addi a2,a2,2; addi a0,a0,2 (.equ N, N + 1).
+    Bom const twice = assembleText(".text\n.equ N, 1\naddi a1, a1, N\n.equ N, 2\naddi a2, a2, N\n"
+                                   ".equ M, 1\n.equ M, M + 1\naddi a0, a0, M\n",
+                                   rv32i, diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    CHECK(sectionBytes(twice, ".text") == std::vector<std::uint8_t>{0x93, 0x85, 0x15, 0x00, 0x13, 0x06, 0x26, 0x00,
+                                                                     0x13, 0x05, 0x25, 0x00});
+    // As in both references, a redefined name can't be used before its first .equ.
+    diagnosticsText.clear();
+    (void)assembleText(".text\naddi a0, a0, N\n.equ N, 1\n.equ N, 2\n", rv32i, diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.find("before") != std::string::npos);
+    // Once only, a .equ still refers forward (SPEC-EXPR-5).
+    diagnosticsText.clear();
+    Bom const forward = assembleText(".text\n.equ N, K * 2\n.equ K, 3\naddi a0, a0, N\n", rv32i, diagnosticsText,
+                                     {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    CHECK(sectionBytes(forward, ".text") == std::vector<std::uint8_t>{0x13, 0x05, 0x65, 0x00});
+    // ptasm's own N .EQU v stays a fixed constant, however it is redefined.
+    diagnosticsText.clear();
+    (void)assembleText(".text\nN .EQU 1\n.equ N, 2\n", rv32i, diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.find("already defined") != std::string::npos);
+}
+
+// SPEC-SRC-12, SPEC-MF-42, SPEC-MF-79
 TEST_CASE("A register in a space, by name, where a form takes its space (plan 0.2:E1.A5)") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -537,6 +623,7 @@ TEST_CASE("A register in a space, by name, where a form takes its space (plan 0.
     CHECK(symbol.symbols.isExtern("SR"));
 }
 
+// SPEC-SEC-2
 TEST_CASE("Lines before any section directive are .text's: .text resumes the file's first section") {
     std::string diagnosticsText;
     // As GNU as and llvm-mc read it: one .text of 2 bytes, then .data.
@@ -553,6 +640,17 @@ TEST_CASE("Lines before any section directive are .text's: .text resumes the fil
     CHECK(sectionBytes(bom, ".text") == std::vector<std::uint8_t>{0xc3, 0xc3});
 }
 
+// SPEC-DIR-26, SPEC-DIR-35
+TEST_CASE(".balign pads to a multiple of its own argument; GCC's .set name, . + 0 is a label, usable before it") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    Bom const bom = assembleText(".DATA\n.BYTE anchor\n.balign 4, 0xAA\n.BYTE 2\n.set anchor, . + 0\n.BYTE 3\n",
+                                 base + "/machines/AMD64.json", diagnosticsText);
+    CHECK(diagnosticsText.empty());
+    CHECK(allBytes(bom) == std::vector<std::uint8_t>{0x05, 0xAA, 0xAA, 0xAA, 0x02, 0x03});
+}
+
+// SPEC-DIR-18
 TEST_CASE(".SPACE size, fill (plan 0.2:E2.A9): the fill's low byte, as GNU as and llvm-mc write it") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -576,6 +674,7 @@ TEST_CASE(".SPACE size, fill (plan 0.2:E2.A9): the fill's low byte, as GNU as an
     CHECK(diagnosticsText == "test.asm:2: error: .SPACE's fill must be a constant\n");
 }
 
+// SPEC-CLI-23, SPEC-DIR-36, SPEC-DIAG-2
 TEST_CASE(".include (plan 0.2:E2.A7): a file's lines in place, found as GNU as and llvm-mc find it") {
     const std::string base = PTASM_SOURCE_DIR;
     LoadedCpu loaded = loadQuietly(readJson(base + "/machines/RV32I.json"));

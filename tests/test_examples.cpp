@@ -33,6 +33,7 @@ TEST_CASE("my-source.asm pipeline output matches the recorded golden output") {
     CHECK(actual == expected);
 }
 
+// SPEC-SRC-5, SPEC-SRC-7, SPEC-EXPR-13, SPEC-DIR-23
 TEST_CASE("TESTCPU-0.asm pipeline output matches the recorded golden output") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string actual = runPipeline(base + "/examples/TESTCPU-0.asm", base + "/machines/TESTCPU-0.json", true);
@@ -40,6 +41,7 @@ TEST_CASE("TESTCPU-0.asm pipeline output matches the recorded golden output") {
     CHECK(actual == expected);
 }
 
+// SPEC-SEC-1, SPEC-SEC-7
 TEST_CASE("Assembler::getBom() returns a Section per .ORG region holding every Statement, plus the symbol tables") {
     const std::string base = PTASM_SOURCE_DIR;
     std::ifstream stream(base + "/examples/TESTCPU-0.asm");
@@ -93,6 +95,7 @@ TEST_CASE("TESTCPU-0-negative.asm pipeline output matches the recorded golden ou
     CHECK(actual == expected);
 }
 
+// SPEC-ENC-1, SPEC-ENC-7, SPEC-OUT-1
 TEST_CASE("TESTCPU-0.asm -f bin matches the recorded golden output") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string actual = runWriter(base + "/examples/TESTCPU-0.asm", base + "/machines/TESTCPU-0.json", BinWriter());
@@ -100,6 +103,7 @@ TEST_CASE("TESTCPU-0.asm -f bin matches the recorded golden output") {
     CHECK(actual == expected);
 }
 
+// SPEC-OUT-2
 TEST_CASE("TESTCPU-0.asm -f hex matches the recorded golden output") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string actual = runWriter(base + "/examples/TESTCPU-0.asm", base + "/machines/TESTCPU-0.json", IntelHexWriter());
@@ -107,6 +111,7 @@ TEST_CASE("TESTCPU-0.asm -f hex matches the recorded golden output") {
     CHECK(actual == expected);
 }
 
+// SPEC-OUT-5
 TEST_CASE("TESTCPU-0.asm -f srec matches the recorded golden output") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string actual = runWriter(base + "/examples/TESTCPU-0.asm", base + "/machines/TESTCPU-0.json", SRecordWriter());
@@ -114,6 +119,7 @@ TEST_CASE("TESTCPU-0.asm -f srec matches the recorded golden output") {
     CHECK(actual == expected);
 }
 
+// SPEC-LST-1, SPEC-LST-2, SPEC-LST-3, SPEC-LST-4, SPEC-LST-5, SPEC-LST-6, SPEC-LST-7
 TEST_CASE("TESTCPU-0.asm -l listing matches the recorded golden output") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string actual = runWriter(base + "/examples/TESTCPU-0.asm", base + "/machines/TESTCPU-0.json", ListingWriter());
@@ -121,6 +127,29 @@ TEST_CASE("TESTCPU-0.asm -l listing matches the recorded golden output") {
     CHECK(actual == expected);
 }
 
+// SPEC-LST-4, SPEC-LST-5, SPEC-LST-6, SPEC-LST-7
+TEST_CASE("The listing of named sections: section-relative symbol rows, section ends, each section's class") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    const Bom bom = assembleText(".TEXT\nf: RET\n.DATA\nmsg: .LONG 7\n.BSS\nbuf: .SPACE 4\n",
+                                 base + "/machines/AMD64.json", diagnosticsText);
+    CHECK(diagnosticsText.empty());
+    std::ostringstream out;
+    ListingWriter().write(bom, out);
+    const std::string listing = out.str();
+    for (const char* expected : {"         msg (.data)+0000000000000000\n",
+                                 "0000000000000005           ; end of .data: next free 0000000000000005\n",
+                                 ".text . . . . . . . . . . . . . . . . . 64 Bit   0000000000000001 BYTE    'CODE'\n",
+                                 ".data . . . . . . . . . . . . . . . . . 64 Bit   0000000000000004 BYTE    'DATA'\n",
+                                 ".bss  . . . . . . . . . . . . . . . . . 64 Bit   0000000000000004 BYTE    'BSS'\n",
+                                 "f . . . . . . . . . . . . . . . . . . . ADDR     0000000000000000 .text\n",
+                                 "msg . . . . . . . . . . . . . . . . . . ADDR     0000000000000001 LONG\n"}) {
+        CAPTURE(expected);
+        CHECK(listing.find(expected) != std::string::npos);
+    }
+}
+
+// SPEC-SRC-13
 TEST_CASE("TESTCPU-0.asm's .EQU constants resolve at full 64-bit width, without truncating or saturating") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string actual = runPipeline(base + "/examples/TESTCPU-0.asm", base + "/machines/TESTCPU-0.json", true);
@@ -148,6 +177,7 @@ TEST_CASE("TESTCPU-0.asm's AAY R1, R2, R3 (3 registers) encodes correctly via th
     CHECK(actual.find(expectedBytes) != std::string::npos);
 }
 
+// SPEC-DIR-10, SPEC-DIR-11
 TEST_CASE("TESTCPU-0.asm's .ASCIZ auto-appends a NUL terminator that .ASCII does not") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string actual = runWriter(base + "/examples/TESTCPU-0.asm", base + "/machines/TESTCPU-0.json", BinWriter());
@@ -158,6 +188,7 @@ TEST_CASE("TESTCPU-0.asm's .ASCIZ auto-appends a NUL terminator that .ASCII does
     CHECK(actual.find(std::string("done\0", 5)) != std::string::npos);
 }
 
+// SPEC-DIR-12, SPEC-DIR-14, SPEC-DIR-15
 TEST_CASE("TESTCPU-0.asm's .WORD/.LONG/.QUAD encode little-endian at their declared width") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string actual = runWriter(base + "/examples/TESTCPU-0.asm", base + "/machines/TESTCPU-0.json", BinWriter());
@@ -171,6 +202,7 @@ TEST_CASE("TESTCPU-0.asm's .WORD/.LONG/.QUAD encode little-endian at their decla
     CHECK(actual.find(std::string("\x08\x07\x06\x05\x04\x03\x02\x01", 8)) != std::string::npos);
 }
 
+// SPEC-DIR-6
 TEST_CASE("TESTCPU-0.asm's .ALIGN 4 pads with 0x00 up to the next 4-byte boundary") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string actual = runWriter(base + "/examples/TESTCPU-0.asm", base + "/machines/TESTCPU-0.json", BinWriter());
@@ -180,6 +212,7 @@ TEST_CASE("TESTCPU-0.asm's .ALIGN 4 pads with 0x00 up to the next 4-byte boundar
     CHECK(actual.find(std::string("\x08\x07\x06\x05\x04\x03\x02\x01\x00\x00\xaa", 11)) != std::string::npos);
 }
 
+// SPEC-SRC-23, SPEC-DIR-5
 TEST_CASE("TESTCPU-0.asm's .EXTERN is recorded (checked via the -v trace)") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string actual = runPipeline(base + "/examples/TESTCPU-0.asm", base + "/machines/TESTCPU-0.json", true);
@@ -187,6 +220,7 @@ TEST_CASE("TESTCPU-0.asm's .EXTERN is recorded (checked via the -v trace)") {
     CHECK(actual.find("EXTERN: SomeOtherFilesFunction") != std::string::npos);
 }
 
+// SPEC-DIAG-8
 TEST_CASE("TESTCPU-0-negative.asm fails gracefully: unsupported mnemonic and unsupported mnemonic/mode pair") {
     const std::string base = PTASM_SOURCE_DIR;
     // verbose=true: the "# Not Found" messages this test checks for are
@@ -203,6 +237,7 @@ TEST_CASE("TESTCPU-0-negative.asm fails gracefully: unsupported mnemonic and uns
     CHECK(diagnosticsText.find("error: AAB has no '[reg]' form; AAB accepts: reg") != std::string::npos);
 }
 
+// SPEC-DIR-1, SPEC-SEC-1, SPEC-OUT-1, SPEC-OUT-2, SPEC-OUT-5
 TEST_CASE("TESTCPU-0.asm's second .ORG opens a new block: -f bin zero-fills the gap, -f hex starts a new record") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string bin = runWriter(base + "/examples/TESTCPU-0.asm", base + "/machines/TESTCPU-0.json", BinWriter());
@@ -222,6 +257,7 @@ std::string written(const Bom& bom, const ObjectWriter& writer) {
 }
 } // namespace
 
+// SPEC-OUT-3
 TEST_CASE("-f hex above 0xFFFF: an extended linear address record when the upper 16 bits change") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -235,6 +271,7 @@ TEST_CASE("-f hex above 0xFFFF: an extended linear address record when the upper
           "S0030000FC\nS3060000FFFF34C7\nS3060001000012E6\nS307123400007856E4\nS70500000000FA\n");
 }
 
+// SPEC-OUT-6
 TEST_CASE("-f srec: 24-bit addresses use S2/S8, 16-bit S1/S9") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -244,6 +281,7 @@ TEST_CASE("-f srec: 24-bit addresses use S2/S8, 16-bit S1/S9") {
     CHECK(written(narrow, SRecordWriter()) == "S0030000FC\nS105FFFE3412B7\nS9030000FC\n");
 }
 
+// SPEC-OUT-2, SPEC-OUT-5
 TEST_CASE("hex and srec split a line longer than one record holds") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -264,6 +302,7 @@ TEST_CASE("SAP-1.asm -f bin matches the recorded golden output (docs/cpus/SAP-1.
     CHECK(actual == expected);
 }
 
+// SPEC-DIAG-8
 TEST_CASE("SAP-1-negative.asm with -w: an extra operand and an unknown mnemonic become warnings") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
@@ -276,6 +315,7 @@ TEST_CASE("SAP-1-negative.asm with -w: an extra operand and an unknown mnemonic 
     CHECK_FALSE(bom.sections.empty());
 }
 
+// SPEC-MF-25, SPEC-MF-90, SPEC-ENC-3
 TEST_CASE("AMD64.asm -f elf matches the recorded golden output (a PIE function from clang's output, three data sections)") {
     const std::string base = PTASM_SOURCE_DIR;
     const std::string actual = runWriter(base + "/examples/AMD64.asm", base + "/machines/AMD64.json", ElfWriter());
@@ -283,6 +323,7 @@ TEST_CASE("AMD64.asm -f elf matches the recorded golden output (a PIE function f
     CHECK(actual == expected);
 }
 
+// SPEC-DIAG-9
 TEST_CASE("AMD64-negative.asm with -w: two errors become warnings, and the absolute MOV R6, msg draws the PIE warning") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;

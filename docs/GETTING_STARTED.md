@@ -27,7 +27,7 @@ Other presets, same two-step `cmake --build --preset <name>` pattern:
 | `coverage` | clang source-based coverage of the test suite; `scripts/verify.sh --release` turns it into `build/coverage/report.txt`. |
 | `tsan` | ThreadSanitizer (mutually exclusive with `asan`); ptasm has no threads, so this is for when it does. |
 | `clang-tidy` | Builds with `clang-tidy` wired in via `PTASM_CLANG_TIDY`, scoped to this project's own hand-written targets (not the ANTLR-generated code or any fetched dependency -- see `CMakeLists.txt`'s comment on why). |
-| `docs` | Builds the Doxygen docs target, if configured. |
+| `docs` | The API documentation of `libptasm` (the headers in `include/ptasm/cpu/` and `Diagnostics.h`) with Doxygen, into `build/docs/html/`; an undocumented declaration fails it. `verify.sh --release` builds it. |
 | `default` | Release build, no tests. |
 
 Running the built binary directly (after `cmake --build --preset test`):
@@ -101,7 +101,9 @@ fails if any file under `tests/golden/` changed. Options:
   `src/` (any finding fails; the tests are left out, since doctest's
   macros give false leaks); and fuzzing, `scripts/fuzz.sh`, for
   `PTASM_FUZZ_SECONDS` (default 60) per harness -- any finding fails.
-  It implies `--tidy`.
+  It implies `--tidy`. Once everything has passed, it writes the
+  verification report, `docs/qualification/VERIFICATION-REPORT.md`,
+  for the release's commit (`docs/VERIFICATION.md`, §5).
 
 **Fuzzing** on its own: `scripts/fuzz.sh [SECONDS]` builds the `fuzz`
 preset (clang, libFuzzer, ASan, UBSan) and runs both harnesses in
@@ -109,35 +111,56 @@ preset (clang, libFuzzer, ASan, UBSan) and runs both harnesses in
 
 ### What `ctest` runs
 
+**Labels** pick a part of the suite: `ctest -L standalone` runs the
+tests that need nothing beyond the build (the doctest suites, the CLI and
+identity checks, `machine-file-includes`, `att-twins-match-intel`), and a
+CPU's label (`rv32i`, `or1k`, `amd64`, `i386`, `msp430`, `testcpu-0`,
+`sap-1`) the tests of that CPU. Together they are the minimum a user runs
+on a build (the safety manual, AoU-2). Which tests are `standalone` is
+reviewed with each release; `CMakeLists.txt` sets the labels, after every
+test is registered.
+
 The doctest suites, one per area, all through one harness
 (`tests/harness.h`) with test CPUs in `tests/fixtures/`:
 `test_examples` (each example against its golden files), `test_source`,
-`test_encoding`, `test_elf`, `test_errors`, `test_instruction_set`,
-`test_cli` and `test_diagnostics`. Then the scripted checks, each
+`test_encoding`, `test_elf`, `test_errors`, `test_frames` (unwind
+information), `test_instruction_set`, `test_machine_file` (includes,
+`replace`, models), `test_semantics` (semantics, facts, `abi`,
+`--dump-forms`), `test_cli` and `test_diagnostics`. Then the scripted checks, each
 registered only when the tools it needs are found:
 
 | Check | What it proves | Needs |
 |---|---|---|
 | `cli-errors-block-output` | Exit codes, no output on error, `-w`, missing files | -- |
+| `cli-options` | The options only the binary shows: a quiet successful run, `-p` and `--org`, `-v`, `-I` with `--semantics` and `--origins`, `--dump-machine`, `-g` with a format other than `elf` (`tests/cmake/cli_options.cmake`) | -- |
+| `ident-rv32i`, `ident-testcpu-0` | ptasm's identity (SPEC §8) in ELF's `.comment`, the S0 header and the listing's first line, built independently from the version, commit, machine and `--dump-machine`'s SHA-256; none in Intel HEX; none anywhere with `--no-ident` | -- |
+| `machine-file-includes` | A machine file that includes another assembles the same; `-MD` names both files | -- |
 | `att-twins-match-intel` | Each example with an AT&T twin (`.s`, today TESTCPU-0) gives byte-identical output in every format | -- |
 | `valgrind-amd64-elf` | The AMD64 example under Valgrind | Valgrind; not under a sanitizer |
 | `example-checks-amd64` | The AMD64 example, in every format: determinism and ELF lint (`tests/cmake/example_checks.cmake`) | `readelf` |
 | `testcpu0-elf-matches-bin` | TESTCPU-0 as ELFCLASS32: every section's `objdump -s` bytes equal `-f bin` at its address | `objdump` |
 | `link-pie-amd64` | The AMD64 example, the program in `tests/link/program.c` as clang compiles it, linked into a PIE with `tests/link/main.c` and run; the C compiler's own object must print the same | x86-64, a C compiler |
+| `link-shared-amd64` | clang's position-independent code assembled by ptasm in both syntaxes, linked as a shared library and run: it must print what the C compiler's own object prints | x86-64, a C compiler, clang |
 | `link-i386` | The same for i386 (ELFCLASS32, REL), linked with `ld -m elf_i386` | x86-64, clang, GNU ld |
 | `link-msp430` | The same for MSP430, linked with `ld.lld`; checks the pointer table of ptasm's object and clang's | clang targeting MSP430, lld |
 | `link-rv32i`, `link-or1k` | The same for RV32I and OpenRISC 1000 against GCC, linked with GNU ld and run under QEMU | the GNU toolchain, QEMU |
+| `link-pic-rv32i`, `link-pic-or1k` | The same with GCC's position-independent code (the GOT) | the GNU toolchain, QEMU |
 | `isa-rv32i`, `isa-or1k` | Every form in `tests/fixtures/RV32I-all.asm` / `OR1K-class1.asm`, byte for byte against GNU as | the GNU assembler |
 | `isa-rv32i-random`, `isa-or1k-random` | Every form `ptasm -I` lists, with random operands, every register in every position and each field's edges (a branch's farthest reach too, up to 1 MiB), byte for byte against GNU as (`tests/isa_random.py`, seed 1). A failure prints its seed and an offset-to-line map | the GNU assembler, Python |
 | `isa-rv32i-random-fresh`, `isa-or1k-random-fresh` | The same with a fresh seed each run | the `release` preset |
 | `compiler-survey-program`, `-loops`, `-data`, `-calls` (label `compiler`) | clang's own assembly for `tests/link/program.c` and `tests/compiler/*.c`, compiled each run at `-O0` and `-O2 -fno-vectorize -fno-slp-vectorize`, AT&T and Intel, assembled unmodified by ptasm and by llvm-mc: the objects must match in every section, relocation and symbol, `.eh_frame` aside (`tests/cmake/compiler_reference.cmake`, `tests/compiler/compare_elf.py`) | clang, llvm-mc, Python |
 | `compiler-forms-amd64`, `compiler-directives-amd64`, `compiler-relaxation-amd64` (label `compiler`) | The same comparison for a line of every AMD64.json form (`scripts/gen-amd64.py --forms`), for GAS's directives and data, and for jumps at the edge of `rel8`'s reach | llvm-mc, Python |
+| `compiler-pic-*`, `compiler-noplt-*` (label `compiler`) | The survey's comparison for clang's `-fPIC` output, and `-fPIC -fno-plt`'s calls through the GOT, with `tests/compiler/pic.c` too | clang, llvm-mc, Python |
+| `compiler-formulas-amd64`, `compiler-formulas-intel-amd64`, `compiler-frames-amd64`, `compiler-deferred-amd64` (label `compiler`) | The same comparison for GAS's expressions in both syntaxes, `.cfi_*` unwind directives, and values known only after layout | llvm-mc, Python |
+| `gcc-survey-rv32i-*`, `gcc-survey-or1k-*` (label `compiler`) | GCC's own assembly for the same C files, assembled unmodified by ptasm and by GNU as: the objects must match (`tests/cmake/gcc_reference.cmake`); RISC-V's GNU as with `-mno-relax` | GCC and GNU as for the CPU, Python |
+| `gcc-pic-rv32i-*`, `gcc-pic-or1k-*`, `gcc-medany-rv32i-*`, `gcc-tls-rv32i`, `gcc-unwind-rv32i`, `gcc-unwind-or1k` (label `compiler`) | The same for GCC's position-independent code, RISC-V's `-mcmodel=medany` (linked too: the same executable as GNU as's object), local-exec TLS, and `.eh_frame` from `-fasynchronous-unwind-tables` | GCC and GNU as for the CPU (GNU ld for `medany`; `llvm-dwarfdump` for `unwind`), Python |
 | `amd64-json-generated` | `machines/AMD64.json` is what `scripts/gen-amd64.py` writes | Python |
 | `man-page-generated`, `man-page-lint` | `docs/ptasm.1` is what `scripts/gen-man.py` writes from SPEC §1 (run it after changing an option there), and `groff` reads it without a warning | Python; groff |
 | `roundtrip-rv32i`, `-or1k`, `-i386`, `-msp430` | Every instruction of a generated source (`tests/isa_random.py`, seed 1) disassembles as written: mnemonic and operands, compared after each disassembler's own spelling (`tests/isa_roundtrip.py`) | the CPU's `objdump` (`llvm-objdump` for MSP430), Python |
 | `roundtrip-rv32i-fixture`, `roundtrip-or1k-fixture` | The same for `RV32I-all.asm` and `OR1K-class1.asm` | the CPU's `objdump`, Python |
 | `roundtrip-*-fresh` | The generated round trips with a fresh seed each run | the `release` preset |
 | `debug-line-RV32I-all`, `-RV32I-sections`, `-OR1K-class1` | `-g`'s address-to-line rows (and sequence ends) equal GNU as `-g`'s for the same source, after `isa-*`'s rewrite (`tests/debug_line_reference.py`); with `llvm-dwarfdump`, the object also passes `--verify` | the GNU assembler and `objdump`, Python |
+| `debug-lldb-backtrace-qemu` (label `debug`) | A backtrace through a call chain by ptasm's `.eh_frame`, in LLDB under QEMU (under Renode, LLDB doesn't unwind past frame 0 even for GNU as's object) | as below, `qemu-system-riscv32` |
 | `debug-lldb-qemu`, `debug-lldb-renode` (label `debug`) | A `-g` RV32I program (`tests/debug/count.asm`), linked at RAM, debugged in LLDB through the emulator's GDB server: a breakpoint by source line, registers, a step to the next line (`tests/debug/debug_session.py`, `session.lldb`) | LLDB, GNU `ld` for RISC-V, Python; `qemu-system-riscv32` or Renode |
 | `semantics-rv32i`, `semantics-or1k`, `semantics-testcpu-0`, and `-fail` of each (label `semantics`) | The programs in `tests/semantics/<cpu>/` run from the CPU's micro-ops and meet their `; expect:` lines; those in `<cpu>-fail/` must each fail (`tests/semantics/ptsem.py`) | Python |
 | `semantics-qemu-rv32i`, `semantics-qemu-or1k` (labels `semantics`, `qemu`) | The same programs at the board's RAM address (`--org`), run by the tester and by QEMU's system emulator from the same bytes: every register, the flags and every byte stored must agree (`tests/semantics/qemu_check.py`, through QEMU's GDB server) | `qemu-system-riscv32`, `qemu-system-or1k`, Python |
@@ -146,6 +169,12 @@ registered only when the tools it needs are found:
 | `debug-info-verifies` | Every example with an `elf` block, assembled with `-g`, passes `llvm-dwarfdump --verify` | `llvm-dwarfdump` |
 | `cpu-json-schema` | Every `machines/*.json` against `machines/cpu_schema.json` (`tests/check-cpu-json.py`) | Python, `jsonschema` |
 | `ticket-tracker-in-sync` | Every `plan/<V.R>/README.md` table matches its plan files (`scripts/update-tracker.py --check`) | Python |
+| `sbom-in-sync` | `docs/qualification/sbom.cdx.json` is what `scripts/gen-sbom.py` writes | Python |
+| `spec-trace`, `trace-self-test` | Every SPEC requirement ID tested or marked inspection, and `TRACE.md` current (below, "Requirement IDs"); then `trace.py`'s own tests | Python |
+| `validate-kit` | The validation kit (`scripts/validate.py`, below) on a made-up `ctest` result and on programs of its own | Python |
+| `change-record`, `records-self-test` | Every closed plan item names its type, requirements, tests and release, each requirement and test existing, and `docs/qualification/CHANGES.md` current (`scripts/records.py --check`; only where the plan's Ticket files are); then `records.py`'s own tests | Python |
+| `compliance-map` | Every clause and practice of the compliance map's scope mapped once, and every document it names there (`scripts/compliance.py`) | Python |
+| `verification-report-kit` | The verification report (`scripts/verification-report.py`) from a made-up build folder | Python |
 | `example-checks-all` | Every example under Valgrind, determinism and ELF lint | the `release` preset |
 | `prototype-*` | A private overlay's golden files (below) | the overlay |
 
@@ -158,6 +187,63 @@ if those aren't on `PATH`, point each build folder at a QEMU build once:
 gives the debugging tests `qemu-system-riscv32`; Renode is found on
 `PATH` or given as its launcher, `-DPTASM_RENODE=<renode>/renode`, and
 LLDB as `-DPTASM_LLDB` when it isn't on `PATH`.
+
+### Validating ptasm in your setup
+
+`scripts/validate.py` (standard-library Python) checks the ptasm you
+built, where you will use it, and writes a Markdown report for a tool
+qualification (`docs/SAFETY_MANUAL.md`, AoU-2 and AoU-8), shaped as
+Eclipse S-CORE's Tool Verification Report: a header and the safety and
+security evaluations pre-filled for you to complete (each `[integrator]`),
+then the results below and the known defects this version still has:
+
+```sh
+python3 scripts/validate.py --ptasm build/default/ptasm --build build/test \
+    --program firmware/main.s,RV32I --program firmware/start.s,RV32I --out validation.md
+```
+
+- **Versions**: ptasm's, and every tool the build found (from its
+  `CMakeCache.txt`).
+- **Requirements** (`--build`, a configured build with its tests): runs
+  its `ctest` and reports each of SPEC's requirements passed, failed or
+  not run, by the tests that cite it (`--results` reads an earlier
+  run's `ctest --output-junit` file instead).
+- **Your programs** (`--program SOURCE,MACHINE[,SYNTAX]`, repeatable):
+  each assembled twice and compared (determinism); then compared,
+  whole object, with the CPU's reference assembler (AMD64: llvm-mc;
+  RV32I and OR1K: GNU as), or, without one, decoded by an independent
+  disassembler (I386, MSP430; plain instruction sources only). A check
+  with no tool here is "not available", never passed.
+
+It exits 1 if anything failed.
+
+### Requirement IDs
+
+Each statement in `docs/SPEC.md` that a test can pass or fail opens with
+an ID, `[SPEC-<AREA>-<n>]` (`[SPEC-DIR-12]`): the area is SPEC's section
+(`CLI`, `SRC`, `EXPR`, `DIR`, `SEC`, `MF`, `SEM`, `ENC`, `OUT`, `ELF`,
+`LST`, `DIAG`, `LIM`), the number the next unused in it. An ID is never
+reused or renumbered: one taken out of SPEC is listed under "Retired
+requirement IDs" with what replaced it. A statement checked by reading
+rather than a test is `[SPEC-<AREA>-<n>; inspection]`.
+
+Above SPEC, `docs/REQUIREMENTS.md` holds the tool requirements,
+`[REQ-<n>]`, numbered and retired the same way: what ptasm must do for
+its users. Each names the SPEC areas that refine it (`- **Refined by:**
+`ELF`, ...`), and every SPEC area is under at least one.
+
+A test cites the IDs it checks in a comment on the line above it:
+`// SPEC-DIR-12` above a `TEST_CASE`, `# SPEC-DIR-12` above an
+`add_test` in `CMakeLists.txt` or in a test script. `scripts/trace.py`
+writes the trace table, `docs/qualification/TRACE.md`; rerun it after
+changing any of the three. `ctest` checks it (`spec-trace`): every ID
+tested or marked inspection, no ID twice, no citation of an ID SPEC
+doesn't have, every tool requirement refined by SPEC's areas and every
+area under one; every area implemented by one of ARCHITECTURE's
+elements (§10, `[ARCH-<n>]`) and every source file one element's; every
+`AoU-<n>` and `KD-<n>` cited defined, once, in the safety manual or the
+known defects; and the table current. A new source file therefore needs its element in
+ARCHITECTURE §10.
 
 ### Golden files
 
@@ -177,11 +263,40 @@ exact call the test makes:
 - For a verbose trace golden (`runPipeline`), drop the CLI's `Input:`
   line (`grep -v "^Input: "`); the harness never prints it. Warnings
   and errors go to stderr, so they're never part of a stdout golden.
-- For a writer golden (`-f bin`/`hex`/`srec`, `-l`), redirect that
-  output as is.
+- For a writer golden (`-f bin`/`hex`/`srec`/`elf`, `-l`), add
+  `--no-ident` and redirect that output as is: the test's writer names
+  no ptasm, so a new version or commit doesn't change the golden file.
 
 Then run `scripts/verify.sh --allow-golden-changes` -- the `asan` preset
 as well as `test`: several real bugs here showed up only under `asan`.
+
+## Verifying a release
+
+From 0.2.5, each release's tag (`v<V.R.m>`) is signed with an SSH key
+(git's SSH signing); the tags before it aren't signed. To check one, in
+a clone of the published repository:
+
+```sh
+git -c gpg.ssh.allowedSignersFile=docs/qualification/allowed_signers tag -v v0.2.5
+```
+
+It prints `Good "git" signature for Northern.Developer.45th@gmail.com
+with ED25519 key SHA256:Y9YBegujGGHoNWDNT4+i7fSY/S7XKtd0k/fV/KdJqAU`.
+`allowed_signers` comes with the same clone, so check that fingerprint
+somewhere else too: GitHub marks the tag "Verified" when the key is the
+account's signing key.
+
+**Building the same ptasm again.** Its output is deterministic (the
+same input gives the same bytes, `example-checks-*`); the binary itself
+isn't checked to be bit for bit the same between machines. To rebuild
+the ptasm a release was qualified with: check out the signed tag; use
+the compiler and CMake versions in `docs/qualification/TOOLS.md` and the
+`default` preset; and keep the dependencies fixed. CPM fetches them
+from GitHub by version tag (`CMakeLists.txt`, listed in
+`docs/qualification/sbom.cdx.json`), and a tag can be moved: for a
+build that must not change, keep the copy the presets fetch into
+(`.cache/cpm`, CPM's `CPM_SOURCE_CACHE`) and record its hashes. The ANTLR tool, needed only to regenerate the parsers, is
+checked by SHA-256.
 
 ## A private CPU overlay
 
@@ -211,10 +326,35 @@ nothing changes. `PTASM_PROTOTYPE_DIR` points it elsewhere.
   on. Start here.
 - **`docs/ARCHITECTURE.md`** -- the pipeline, data model, boundaries,
   and where to make each kind of change.
+- **`docs/REQUIREMENTS.md`** -- the tool requirements: what ptasm
+  must do for its users, each refined by SPEC's areas.
 - **`docs/SPEC.md`** -- the specification of ptasm's behavior as it
   stands: CLI, source language, directives, sections, the cpu.json
   format, encoding, output formats and diagnostics. Update it with any
   behavior change.
+- **`docs/VERIFICATION.md`** -- how ptasm is verified: the levels of
+  testing, the tiers each change and release must pass, the tools, the
+  quality-assurance rules, and each release's verification report.
+- **`docs/PROCESS.md`** -- how a problem and a change go from report
+  to release, and the plan as the project's management.
+- **`docs/CONFIGURATION.md`** -- what a version is made of, how
+  versions and releases are fixed, the dependencies.
+- **`docs/KNOWN_DEFECTS.md`** -- every defect found in a published
+  release: the versions it affects, how to tell and how to avoid it. A
+  fix of one adds its entry in the same commit.
+- **`docs/SAFETY_MANUAL.md`** -- ptasm's assumptions of use, for
+  qualifying it as a software tool (ISO 26262-8 clause 11).
+- **`docs/qualification/`** -- for qualifying ptasm as a tool:
+  `TOOLS.md`, what ptasm is built and checked with; `TRACE.md`, each
+  tool requirement with its SPEC areas, and each SPEC requirement with
+  the tests that check it; `TCL-ANALYSIS.md`,
+  a tool classification to start from; `CYBERSECURITY.md`, the attack
+  surface, supply chain and vulnerability handling; `CHANGES.md`, the
+  change record: every change and problem by release; `COMPLIANCE.md`,
+  each clause of the standards against the documents that address it,
+  listed, not claimed; and `sbom.cdx.json`,
+  its bill of materials, generated by `scripts/gen-sbom.py` (rerun it
+  when a dependency or the version changes; `ctest` checks it).
 - **`docs/USERS_GUIDE.md`** -- writing a `cpu.json` target file.
 - **`docs/BOM.md`** -- the build every writer reads.
 - **`docs/cpus/`** -- per-CPU target notes, one per `machines/<CPU>.json`,
@@ -255,3 +395,16 @@ too small for a Ticket. Numbers start at 1 within their parent.
    nothing implemented until agreed.
 6. Once work starts, keep its write-up current as you go (what's done,
    what's still open, what was found along the way).
+7. When it's done, list after its `**Status:**` what the change record
+   needs, then run `scripts/records.py` (`ctest` checks it,
+   `change-record`):
+
+   ```
+   - **Type:** change | problem
+   - **Requirements:** SPEC-ELF-4 (changed), REQ-3 (added) | none: <why>
+   - **Verified by:** test_elf; ident-rv32i | inspection
+   - **Released in:** 0.2.5
+   ```
+
+   A problem logged in a release's issue log takes its
+   `- **Released in**:` line the same way.

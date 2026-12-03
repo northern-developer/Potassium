@@ -1,4 +1,4 @@
-# 0.5:E1: Board support (`ptbsp`)
+# 0.5:E1: The runtimes (`ptbsp`)
 
 **Status:** Assigned (2026-11-17)
 
@@ -6,13 +6,13 @@
 
 C and Rust programs that build and run on a cpu and board pair with no
 hand-written board code: everything a program needs to start, use the
-board's devices and stop, generated from the machine file.
+board's devices and stop, generated from the machine file. The start-up
+code, linker script and vectors moved to 0.3:E6;
+this Epic builds the C and Rust layers on them.
 
 ## What it may write (to settle)
 
-- the linker script (`memory.x` for Rust) from the board's memory map;
-- start-up code (reset entry, stack, clearing `.bss`, copying `.data`)
-  and the interrupt vector table and trap entry, from the system file;
+- `memory.x` for Rust, from 0.3:E6's linker script;
 - `setjmp`/`longjmp` and a context switch, from the ABI's registers;
 - with a C library: its port layer (console output and input on the
   board's UART, exit, `sbrk`); without one, the same start-up and

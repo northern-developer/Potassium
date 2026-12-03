@@ -79,6 +79,7 @@ std::optional<std::string> semanticsOf(const nlohmann::json& cpu, const std::str
 
 } // namespace
 
+// SPEC-SEM-3
 TEST_CASE("Semantics parse into calls and print in the standard spelling") {
     std::string error;
     auto const statements = ptasm::parseSemantics("set( rd ,add(rs1,  rs2) );store.32(add(rs1, -4), 0x10)", error);
@@ -99,6 +100,7 @@ TEST_CASE("Semantics parse into calls and print in the standard spelling") {
     CHECK(has(error, "{op} has no semArgs value"));
 }
 
+// SPEC-SEM-2
 TEST_CASE("Placeholders are filled from semArgs, and every argument must fill one") {
     std::string error;
     CHECK(ptasm::fillPlaceholders("set(rd, {op}(rs1, {b}))", {{"op", "add"}, {"b", "rs2"}}, {"op", "b"}, error) ==
@@ -110,6 +112,7 @@ TEST_CASE("Placeholders are filled from semArgs, and every argument must fill on
     CHECK(ptasm::fillPlaceholders("set(rd, add(rs1, rs2))", {{"op", "add"}}, {}, error));
 }
 
+// SPEC-MF-86, SPEC-SEM-2
 TEST_CASE("RV32I's semantics load, from a string, a semSets entry or a mode set's template") {
     nlohmann::json cpu = rv32i();
     cpu["semSets"] = {{"alu", "set(rd, {op}(rs1, rs2))"}};
@@ -134,6 +137,7 @@ TEST_CASE("RV32I's semantics load, from a string, a semSets entry or a mode set'
     CHECK(semanticsOf(cpu, "XOR", "reg, reg, reg") == std::nullopt);
 }
 
+// SPEC-SEM-2
 TEST_CASE("A form's own sem is the fallback where its fields differ (LUI)") {
     nlohmann::json cpu = rv32i();
     cpu["instructions"]["LUI"]["forms"]["reg, imm"]["sem"] = "set(rd, shl(u_imm, 12))";
@@ -145,6 +149,7 @@ TEST_CASE("A form's own sem is the fallback where its fields differ (LUI)") {
     CHECK(anyHas(problemsOf(withSem("LUI", "set(rd, shl(u_imm, 12))")), "'u_imm' isn't a field of this form"));
 }
 
+// SPEC-SEM-4, SPEC-SEM-5, SPEC-SEM-11
 TEST_CASE("Semantics problems are reported with the column and a clear message") {
     auto const one = [](const std::string& mnemonic, const std::string& sem) { return problemsOf(withSem(mnemonic, sem)); };
     CHECK(anyHas(one("OR", "set(rd, orr(rs1, rs2))"), "unknown operation 'orr'"));
@@ -178,11 +183,13 @@ TEST_CASE("Semantics problems are reported with the column and a clear message")
     CHECK(anyHas(problemsOf(noSem), R"("semArgs" without a "sem")"));
 }
 
+// SPEC-SEM-11
 TEST_CASE("A branch writes PC under if, and a write to PC beside it isn't a double write") {
     CHECK(problemsOf(withSem("BEQ", "if(setcc(rs1, rs2, eq), set(PC, b_off), store.32(rs1, rs2))")).empty());
     CHECK(problemsOf(withSem("JALR", "set(t7, and(add(rs1, i_imm), -2)); set(rd, pc.next); set(PC, t7)")).empty());
 }
 
+// SPEC-MF-46, SPEC-SEM-10
 TEST_CASE("Flags on the register list, and helpers, are names semantics may use") {
     nlohmann::json cpu = withSem("ECALL", "helper(sys); set(C, 0); trap(syscall, 1)");
     cpu["description"]["regBits"] = kRegBits;
@@ -205,6 +212,7 @@ TEST_CASE("Flags on the register list, and helpers, are names semantics may use"
     CHECK(anyHas(problems, "helper 'sys' declares 'nothing', which isn't a field of this form"));
 }
 
+// SPEC-SEM-4
 TEST_CASE("RV32I's own semantics load, on every form") {
     nlohmann::json const forms = formsJson(loadQuietly(rv32iFile()));
     CHECK(problemsOf(rv32iFile()).empty());
@@ -217,12 +225,14 @@ TEST_CASE("RV32I's own semantics load, on every form") {
     CHECK(without.empty());
 }
 
+// SPEC-MF-42
 TEST_CASE("A register named like a register space is an error: a form couldn't tell them apart (plan 0.2:E1.A5)") {
     nlohmann::json cpu = rv32iFile();
     cpu["registers"]["CSR"] = {{"space", "status"}, {"index", 1}};
     CHECK(anyHas(problemsOf(cpu), "register 'CSR' has the name of a register space"));
 }
 
+// SPEC-SEM-1
 TEST_CASE("Machine files load as before") {
     for (const char* name : {"RV32I", "OR1K", "MSP430", "AMD64", "I386", "SAP-1", "TESTCPU-0"}) {
         CAPTURE(name);
@@ -231,6 +241,7 @@ TEST_CASE("Machine files load as before") {
     }
 }
 
+// SPEC-SEM-14
 TEST_CASE("The abi block is checked: register names, values, the breakpoint") {
     nlohmann::json const good = rv32i();
     CHECK(problemsOf(good).empty());
@@ -252,6 +263,7 @@ TEST_CASE("The abi block is checked: register names, values, the breakpoint") {
     CHECK(anyHas(with({{"stacks", 1}}), "abi stacks: unknown key"));
 }
 
+// SPEC-MF-86, SPEC-SEM-13
 TEST_CASE("delaySlot: on a mode set or an instruction, kept on each form, and needs a write to PC") {
     nlohmann::json const or1k =
         nlohmann::json::parse(readFile(std::string(PTASM_SOURCE_DIR) + "/machines/OR1K.json"));
@@ -270,6 +282,7 @@ TEST_CASE("delaySlot: on a mode set or an instruction, kept on each form, and ne
     CHECK(anyHas(problemsOf(tooMany), R"("delaySlot" must be how many instructions run before the jump, 0 to 8)"));
 }
 
+// SPEC-CLI-16, SPEC-SEM-24
 TEST_CASE("--dump-forms gives each form as expanded, with its fields and semantics") {
     nlohmann::json const forms = formsJson(loadQuietly(rv32iFile()));
     CHECK(forms.at("description").at("byteOrder") == "little");
@@ -286,8 +299,99 @@ TEST_CASE("--dump-forms gives each form as expanded, with its fields and semanti
     });
     REQUIRE(ebreak != forms.at("forms").end());
     CHECK(ebreak->at("bytes") == nlohmann::json::array({0x73, 0x00, 0x10, 0x00}));
+    CHECK(ebreak->at("semantics") == "trap(breakpoint)");
 }
 
+// SPEC-OUT-8, SPEC-OUT-10, SPEC-OUT-11, SPEC-OUT-12, SPEC-OUT-13
+TEST_CASE("--dump-forms' keys: the top level, a form, its fields and facts, a pseudo-instruction") {
+    nlohmann::json const forms = formsJson(loadQuietly(rv32iFile()));
+    auto const keys = [](const nlohmann::json& object) {
+        std::set<std::string> names;
+        for (const auto& [key, value] : object.items()) {
+            names.insert(key);
+        }
+        return names;
+    };
+    CHECK(keys(forms) == std::set<std::string>{"abi", "cpuName", "description", "forms", "pseudos", "registers"});
+    CHECK(keys(forms.at("description")) ==
+          std::set<std::string>{"addressBits", "byteOrder", "regBits", "regCount", "relOffset"});
+    auto const beq = std::ranges::find_if(forms.at("forms"), [](const nlohmann::json& form) {
+        return form.at("mnemonic") == "BEQ" && form.at("form") == "reg, reg, local";
+    });
+    REQUIRE(beq != forms.at("forms").end());
+    CHECK(keys(*beq) == std::set<std::string>{"delaySlot", "facts", "fields", "form", "mnemonic", "operands",
+                                              "semantics", "set", "size"});
+    CHECK(beq->at("size") == 4);
+    CHECK(keys(beq->at("fields").at("b_off")) == std::set<std::string>{"build", "pieces", "signed"});
+    CHECK(beq->at("fields").at("b_off").at("build") == "pcrel");
+    CHECK(keys(beq->at("fields").at("b_off").at("pieces").at(0)) ==
+          std::set<std::string>{"bits", "lsb", "valueLsb"});
+    CHECK(beq->at("operands").at("b_off") == "op3.num1");
+    CHECK(keys(beq->at("facts")) == std::set<std::string>{"commutes", "defs", "flow", "indirect", "link", "loads",
+                                                         "move", "roles", "sideEffects", "stores", "targets",
+                                                         "uses"});
+    CHECK(beq->at("facts").at("flow") == "branch");
+    CHECK(beq->at("facts").at("targets").at("b_off") == "jump");
+
+    LoadedCpu const sap1 = loadQuietly(nlohmann::json::parse(readFile(std::string(PTASM_SOURCE_DIR) +
+                                                                      "/machines/SAP-1.json")));
+    nlohmann::json const sap1Forms = formsJson(sap1);
+    auto const hlt = std::ranges::find_if(sap1Forms.at("forms"), [](const nlohmann::json& form) {
+        return form.at("mnemonic") == "HLT";
+    });
+    REQUIRE(hlt != sap1Forms.at("forms").end());
+    CHECK(hlt->at("fields").at("op_hlt").at("value") == 15);
+    CHECK(hlt->at("semantics").is_null());
+
+    nlohmann::json const& bgt = forms.at("pseudos").at("BGT");
+    CHECK(keys(bgt) == std::set<std::string>{"becomes", "forms", "operands"});
+    CHECK(bgt.at("operands") == nlohmann::json::array({"rs", "rt", "target"}));
+    nlohmann::json const& first = bgt.at("becomes").at(0);
+    CHECK(first.at("do") == nlohmann::json::array({"BLT rt, rs, target"}));
+    CHECK(first.at("steps").at(0).at("mnemonic") == "BLT");
+    CHECK(first.at("steps").at(0).at("forms").at("reg, reg, local").at("fields").at("rs1") == "op2.reg1");
+}
+
+// SPEC-OUT-9
+TEST_CASE("--dump-forms' registers: width, DWARF number, parts, roles, spaces, flags") {
+    auto const named = [](const nlohmann::json& forms, const std::string& name) {
+        for (const nlohmann::json& entry : forms.at("registers")) {
+            if (entry.at("name") == name) {
+                return entry;
+            }
+        }
+        return nlohmann::json();
+    };
+    nlohmann::json const rv32i = formsJson(loadQuietly(rv32iFile()));
+    nlohmann::json const argument = named(rv32i, "a0");
+    CHECK(argument.at("number") == 10);
+    CHECK(argument.at("bits") == 32);
+    CHECK(argument.at("dwarf") == 10);
+
+    nlohmann::json amd64File =
+        nlohmann::json::parse(readFile(std::string(PTASM_SOURCE_DIR) + "/machines/AMD64.json"));
+    constexpr int kEaxBits = 32;
+    amd64File["registers"]["eax"] = {
+        {"number", 0}, {"bits", kEaxBits}, {"parent", "rax"}, {"lsb", 0}, {"writes", "zeroExtend"}};
+    nlohmann::json const amd64 = formsJson(loadQuietly(amd64File));
+    CHECK(named(amd64, "rsp").at("dwarf") == 7);
+    CHECK(named(amd64, "rsp").at("role") == "sp");
+    nlohmann::json const eax = named(amd64, "eax");
+    CHECK(eax.at("parent") == "rax");
+    CHECK(eax.at("lsb") == 0);
+    CHECK(eax.at("writes") == "zeroExtend");
+    CHECK_FALSE(eax.contains("dwarf"));
+    CHECK_FALSE(named(amd64, "rip").contains("number"));
+
+    nlohmann::json const or1k = formsJson(loadQuietly(
+        nlohmann::json::parse(readFile(std::string(PTASM_SOURCE_DIR) + "/machines/OR1K.json"))));
+    nlohmann::json const status = named(or1k, "SR");
+    CHECK(status.at("space") == "spr");
+    CHECK(status.at("index") == 17);
+    CHECK(status.at("flags").at("CY") == 10);
+}
+
+// SPEC-MF-55, SPEC-SEM-8
 TEST_CASE("Facts are worked out from the semantics: roles, flow, memory, commutes, targets") {
     LoadedCpu const loaded = loadQuietly(rv32iFile());
     const ptasm::Encoding* add = loaded.cpu.isa().find("ADD", "reg, reg, reg");
@@ -319,6 +423,7 @@ TEST_CASE("Facts are worked out from the semantics: roles, flow, memory, commute
     CHECK(or1k.cpu.isa().find("L.RFE", "")->facts.sideEffects);
 }
 
+// SPEC-SEM-9
 TEST_CASE("A written fact must agree with the semantics, or be in replace") {
     nlohmann::json plain = rv32iFile();
     plain["instructions"]["ADD"]["commutes"] = false;
@@ -380,6 +485,7 @@ std::string assembled(const nlohmann::json& cpu, const std::string& source, bool
 
 } // namespace
 
+// SPEC-SEM-19, SPEC-SEM-20, SPEC-SEM-21
 TEST_CASE("becomes: a pseudo-instruction assembles as its real instructions") {
     nlohmann::json const cpu = rv32iFile();
     CHECK(assembled(cpu, "MV R5, R6\n") == assembled(cpu, "ADDI R5, R6, 0\n"));
@@ -395,6 +501,7 @@ TEST_CASE("becomes: a pseudo-instruction assembles as its real instructions") {
     CHECK(has(assembled(cpu, "MV R5, 3\n"), "MV has no 'reg, imm' form; MV accepts: reg, reg"));
 }
 
+// SPEC-SEM-24, SPEC-LST-2
 TEST_CASE("becomes: the listing shows the source once, with a row per further instruction") {
     std::string diagnosticsText;
     Bom const bom = assembleText("LI R8, 0x12345\n", rv32iFile(), diagnosticsText, {});
@@ -418,6 +525,7 @@ TEST_CASE("becomes: the listing shows the source once, with a row per further in
     CHECK(lines[1]->lineNumber == 1);
 }
 
+// SPEC-SEM-19, SPEC-SEM-20, SPEC-SEM-22
 TEST_CASE("becomes: problems in a pseudo-instruction's definition") {
     auto const with = [](const nlohmann::json& entry) {
         nlohmann::json cpu = rv32iFile();
@@ -441,6 +549,7 @@ TEST_CASE("becomes: problems in a pseudo-instruction's definition") {
     CHECK(anyHas(with({{"becomes", "ADDI R0, R0, 0"}}), "needs \"operands\""));
 }
 
+// SPEC-SEM-23
 TEST_CASE("becomes: each expansion is compiled and checked against every form when the file loads") {
     auto const with = [](const nlohmann::json& entry) {
         nlohmann::json cpu = rv32iFile();
@@ -468,6 +577,7 @@ TEST_CASE("becomes: each expansion is compiled and checked against every form wh
               .empty());
 }
 
+// SPEC-SEM-20
 TEST_CASE("becomes: a bound displacement keeps its sign") {
     nlohmann::json cpu = rv32iFile();
     cpu["instructions"]["PEEK"] = {{"operands", "rd:reg, rs:reg, off:imm"},

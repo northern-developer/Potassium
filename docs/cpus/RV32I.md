@@ -1,8 +1,10 @@
 # RV32I target notes
 
 `machines/RV32I.json` is RISC-V's 32-bit base integer instruction set,
-RV32I, with Zicsr as a model (`zicsr`, applied by default; plan
-0.2:E1.A5): no M, A, F, D or C extension, and not Zifencei's `FENCE.I`. It was built for 0.1:E7.T1. It is linked with
+RV32I, with three models applied by default through `bare-metal`:
+Zicsr (`zicsr`, plan 0.2:E1.A5), Zifencei (`zifencei`) and the
+privileged instructions (`priv`, plan 0.2:E3.A14). No M, A, F, D or C
+extension. It was built for 0.1:E7.T1. It is linked with
 `tests/link/main.c`, run under QEMU, and checked against GCC's own
 object for `tests/link/program.c`.
 
@@ -124,8 +126,23 @@ to (`becomes`, SPEC §6.11):
 
 **Zicsr** (the `zicsr` model, plan 0.2:E1.A5) is RISC-V's CSR access.
 llvm-mc's riscv32 takes it with no flag; GNU as needs `-march=..._zicsr`
-(or `-misa-spec=2.2`). A file can apply the globals alone for a pure
-RV32I (`"defaultModel": "RV32I"`, SPEC §6.1).
+(or `-misa-spec=2.2`). `--model RV32I` applies the globals alone, a
+pure RV32I (SPEC §6.1); `--model zicsr` adds only the CSR instructions.
+
+**The privileged instructions and Zifencei** (the `priv` and
+`zifencei` models, plan 0.2:E3.A14), which a bare-metal kernel's own
+sources need (clang writes `mret` for an interrupt handler):
+
+| ptasm | is |
+|---|---|
+| `MRET`, `SRET` | `0x30200073`, `0x10200073`: return from a machine- or supervisor-mode trap |
+| `WFI` | `0x10500073`: wait for an interrupt |
+| `FENCE.I` | `0x0000100F`: make earlier stores visible to instruction fetch |
+
+Their semantics are a helper each (`helper(mret)`, ...) until the system
+layer can say what they do to the machine (0.3:E1.T2). GNU as needs
+`-march=..._zifencei` for `fence.i`; llvm-mc `-mattr=+zifencei`; both
+take the privileged ones with no flag.
 
 | ptasm | is |
 |---|---|
@@ -166,7 +183,9 @@ examples write `JAL R1, label` instead, which reaches +/-1 MiB.
   (`R_RISCV_BRANCH`) and `FENCE`'s numeric form, plus two errors that
   need `-w`: an M-extension mnemonic, and `%lo` where `LUI` takes `%hi`.
 - `tests/fixtures/RV32I-all.asm`: every instruction form, at its field
-  limits, and Zicsr's (against GNU as with `-march=rv32i_zicsr`).
+  limits, and every model's, against GNU as
+  (`-march=rv32i_zicsr_zifencei`, `isa-rv32i`) and llvm-mc
+  (`-mattr=+zicsr,+zifencei`, `isa-rv32i-llvm-mc`).
 
 ## 5. Known gaps
 

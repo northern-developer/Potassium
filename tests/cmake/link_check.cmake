@@ -45,13 +45,15 @@ function(run_or_fail what)
     endif()
 endfunction()
 
-# Assembles SOURCE as `format` into `out`; any warning fails the test.
+# Assembles SOURCE as `format` into `out`; any warning fails the test, but
+# the EM_NONE one an invented CPU (TESTCPU-0) gets by design.
 function(assemble format out)
     execute_process(COMMAND "${PTASM}" "${SOURCE}" -m "${CONFIG}" -f ${format} -o "${out}"
                     RESULT_VARIABLE result ERROR_VARIABLE errors)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "ptasm -f ${format} failed (${result}):\n${errors}")
     endif()
+    string(REGEX REPLACE "[^\n]*: warning: names no \"eMachine\"[^\n]*\n" "" errors "${errors}")
     if(NOT errors STREQUAL "")
         message(FATAL_ERROR "ptasm warned on the positive example:\n${errors}")
     endif()
@@ -285,6 +287,9 @@ function(check_elf_vs_bin)
         message(FATAL_ERROR "objdump -h failed (${result})")
     endif()
     string(REGEX MATCHALL "\n +[0-9]+ [^ ]+ +[0-9a-f]+ +[0-9a-f]+" sections "${headers}")
+    # .comment (ptasm's version, the source's .ident lines) isn't loaded,
+    # so the bin doesn't hold it.
+    list(FILTER sections EXCLUDE REGEX "^\n +[0-9]+ \\.comment ")
     if(NOT sections)
         message(FATAL_ERROR "objdump found no sections:\n${headers}")
     endif()

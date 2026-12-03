@@ -4,30 +4,39 @@ How ptasm is built, for anyone changing it: the pipeline, the data each
 stage hands the next, the rules that keep the stages apart, and where
 to make each kind of change. Read `docs/DESIGN.md` first for the model
 (operands -> modes -> form -> encoding -> bytes); `docs/SPEC.md` is the
-behavior this code must keep.
+behavior this code must keep. §10 names each element and interface,
+`[ARCH-<n>]`, with the SPEC areas it implements and its source.
 
 ## 1. The pipeline
 
 ```
 main
  |-- Cli(argc, argv) --------------------> Options
- |-- Diagnostics (stderr; -w sets warnOnly)
- |-- -I: print the instruction set, stop
- |-- writer = Options.format->make(WriterSettings)
- |-- loadCpuFile(path, Diagnostics) -----> Cpu + Machine (loadCpu checks both)
+ |-- Diagnostics (stderr; -w sets warnOnly; text, JSON or SARIF)
+ |-- --list-machines, -I, --tidy-machine, --dump-machine/--dump-forms:
+ |     print, stop
+ |-- loadCpuFile(path, Diagnostics, model) -> LoadedCpu: Cpu + Machine
+ |     (its includes merged, the model applied, every form and
+ |      semantics built and checked)
+ |-- identity(LoadedCpu)                   version, commit, machine, hash
+ |-- writer = Options.format->make(WriterSettings, with the identity)
  |-- writer->checkMachine(machine)         can this format take this CPU?
  |-- any error so far: the summary line, stop
  |-- Bom bom{move(machine)}                the Bom owns the Machine
  |-- Assembler(cpu, bom, diagnostics).assemble(sourceText)
+ |     |-- GCC's -g line directives reported and blanked
  |     |-- ANTLR parse (src/grammar/ptasm.g4; Intel or AT&T entry rule)
  |     |-- AsmParser: parse tree -> SourceStatements
  |     |-- run the statements:  SymbolTable, Layout   (pass 1: sizes, addresses)
- |     |-- Layout: place the named sections            (pass 2)
- |     |-- OperandClassifier: resolve operands, relocation symbols (pass 3)
- |     `-- Encoder: form lookup, fields -> bytes + relocations      (pass 4)
+ |     |-- relax: lay out again until no line grows    (pass 2, when needed)
+ |     |-- Layout: place the named sections            (pass 3)
+ |     |-- OperandClassifier: resolve operands, relocation symbols (pass 4)
+ |     `-- Encoder: form lookup, fields -> bytes + relocations      (pass 5)
  |-- writer->check(bom, diagnostics)       what the format can't hold
- |-- if no errors: writer->write(bom, out); the listing likewise
- `-- the summary line, exit status
+ |-- if no errors: writer->write(bom, out); the listing likewise;
+ |     -MD's make rule (the source, its .includes, every machine file)
+ `-- the summary line; exit 1 on any error, 2 when -w left
+       something out, else 0
 ```
 
 Each stage reads the previous one's result and nothing earlier: the
@@ -38,20 +47,21 @@ encoder never sees the command line.
 
 | Folder | Holds |
 |---|---|
-| `src/cli/` | `main`, `Cli` (command line -> `Options`), `Formats` (the `-f` table: name, extension, writer). |
-| `src/cpu/` | `Cpu` and `Machine` (`loadCpuFile`, `loadCpu`), `InstructionSet` (fields, formats, modes, mode sets, instructions; every form built and checked at load), `Form`. |
-| `src/assembler/` | `AsmParser`, `Assembler`, `SymbolTable`, `Layout`, `OperandClassifier`, `Encoder`, `Diagnostics`, and the data types (`Bom.h`, `SourceStatement.h`). |
-| `src/writers/` | `ObjectWriter` and one writer per format: `BinWriter`, `RecordWriter` (`IntelHexWriter`, `SRecordWriter`), `ElfWriter` (with `-g`, the DWARF sections `buildDwarf` makes, and `.cfi_*`'s frames `buildFrames` makes, `Dwarf.h`), `ListingWriter`. |
+| `src/cli/` | `main`, `Cli` (command line -> `Options`), `Formats` (the `-f` table: name, extension, writer), `Identity` (the identity string, with its SHA-256). |
+| `src/cpu/` | `Cpu` and `Machine` (`loadCpuFile`, `loadCpu`); `MachineFile` (`include`, `replace`, models: the files merged into one before it is read); `InstructionSet` (fields, formats, modes, mode sets, instructions, `becomes`; every form built and checked at load), `Form`; `Semantics` (each form's micro-ops, checked, and the facts worked out from them), `Abi`; `MachineGrammar` (the small languages' parser); `FormsJson` (`--dump-forms`), `TidyMachine` (`--tidy-machine`). |
+| `src/assembler/` | `AsmParser`, `GasDirectives` (the directives compilers write, §4.3 of SPEC), `Includes` (`.include`), `Assembler`, `SymbolTable`, `Layout`, `OperandClassifier`, `Encoder`, `Diagnostics`, and the data types (`Bom.h`, `SourceStatement.h`, `SourceMap.h`). |
+| `src/writers/` | `ObjectWriter` and one writer per format: `BinWriter`, `RecordWriter` (`IntelHexWriter`, `SRecordWriter`), `ElfWriter` (with `-g`, the DWARF sections `DwarfWriter`'s `buildDwarf` makes, and `.cfi_*`'s frames `buildFrames` makes, `Dwarf.h`), `ListingWriter`. |
 | `src/grammar/` | `ptasm.g4` (the source language) and `ptasmMachine.g4` (the small languages inside a machine file's strings: operand patterns, semantics, conditions, `becomes` text), with their committed generated parsers (`generated/`, rebuilt by the `regen-parser` target). |
 | `include/ptasm/` | Headers, mirroring `src/`. |
 | `machines/` | The cpu.json files `-m` loads, and `cpu_schema.json`. |
-| `tests/` | doctest suites, `tests/cmake/` scripted checks, `fixtures/`, `golden/`, `link/`. |
+| `tests/` | doctest suites, `tests/cmake/` scripted checks, `fixtures/`, `golden/`, `link/`, `compiler/` (compiler output and its reference comparison), `semantics/`, `abi/`, `debug/` (LLDB sessions), `fuzz/`, `perf/`. |
+| `scripts/` | `verify.sh` (the test tiers), `trace.py` (the requirement, architecture, assumption and defect IDs against the documents and tests), `validate.py` (the validation kit), `verification-report.py` (each release's verification report), `records.py` (the change record), `compliance.py` (the compliance map), `gen-sbom.py`, `gen-man.py`, `update-tracker.py`, `fuzz.sh`; helpers for writing machine files and tests: `gen-amd64.py`, `migrate-cpu-json.py`, `to_att.py`. |
 
 Two static libraries. **`libptasm`** (the CMake target `ptasm-lib`) is
 what reads and checks the machine file: `src/cpu/` (with
 `MachineGrammar`, over `ptasmMachine.g4`'s parser) and `Diagnostics`.
-It depends on nothing else here, so the planned writers, `ptsim` and
-`ptllvm`, can link it alone. `ptasm-core` is the assembler, the
+It depends on nothing else here, so the planned tools, `ptsim`,
+`ptllvm` and `ptbsp`, can link it alone. `ptasm-core` is the assembler, the
 writers and the command line, on top of it; the `ptasm` executable is
 `main` over both.
 
@@ -79,9 +89,12 @@ The types every stage shares, from source to output.
   `Word`s: `reg`, `imm`, `local`, `reloc`, `pc`, `scale`). Encodings are
   looked up by `(mnemonic, Form)`; the text `"reg, [reg + imm]"` exists
   only in cpu.json files and messages.
-- **`Cpu`** (the instruction set, `maxOperands`) and **`Machine`**
-  (`cpuName`, `Description`, optional `Elf`): the two halves of a
-  machine file. `Cpu` is borrowed const; `Machine` is moved into the
+- **`Cpu`** (the instruction set with its forms' semantics,
+  `maxOperands`) and **`Machine`** (`cpuName`, `Description`, optional
+  `Elf`, the register list, `syntaxes`, `nops`, helpers, the `abi`):
+  the two halves of a loaded machine file, made by `loadCpuFile` as a
+  `LoadedCpu`, which also lists the files read and each definition's
+  history (`--origins`). `Cpu` is borrowed const; `Machine` is moved into the
   `Bom`.
 - **`Bom`**: the finished build -- the `Machine`, the `Section`s with
   their `Statement`s and relocations, and the symbol tables. It is the
@@ -159,7 +172,7 @@ A grammar change, or a change to `Statement` or `Bom`, is a design
 change: it is written up (a Ticket) and agreed before code.
 
 **What each writer is to take from the machine file** (plan 0.2:E5.T1;
-the writers are 0.3-0.5's): they link `libptasm`, load the file with
+the writers are 0.3-0.5's, `ptbsp` starting in 0.3): they link `libptasm`, load the file with
 `loadCpuFile`, and read each form's `Encoding` (or `--dump-forms`).
 
 | Writer | Takes |
@@ -170,7 +183,9 @@ the writers are 0.3-0.5's): they link `libptasm`, load the file with
 | QEMU decoder (decodetree) | `fields`, `formats` and each form's fixed values |
 | QEMU TCG translator | each form's semantics, nearly one TCG op per micro-op; `delaySlot`; flags as TCG globals, one per flag; helpers by hand |
 | Renode (tlib, from QEMU's TCG) | the TCG translator's output, plus the board |
-| Debuggers (GDB servers, LLDB) | the register list (debugger numbers to come), the `abi` block's stack, frame and link registers, its `breakpoint` |
+| Debuggers (GDB servers, LLDB) | the register list with each register's `dwarf` number, the `abi` block's stack, frame and link registers, its `breakpoint` |
+| Board support (`ptbsp`) | the system and board layers (0.3), the `abi` block's saved registers |
+| Ghidra (a SLEIGH processor module) | the forms and fields, the register list, `becomes` as aliases, the `abi` block; later the semantics as P-code |
 | ptasm | encodings, `becomes`, each form's `target` |
 
 ## 7. Testing
@@ -180,14 +195,18 @@ the writers are 0.3-0.5's): they link `libptasm`, load the file with
 | Unit | Parsing, encoding, ELF, errors, the instruction set, the CLI, diagnostics | `tests/test_*.cpp` (doctest) |
 | Golden | Each example's output in every format, byte for byte | `tests/golden/`, `test_examples.cpp` |
 | CLI | Exit codes, no output on error, AT&T twins equal to Intel | `ctest` scripted checks |
-| Real tools | Link with `ld`/`ld.lld` and run (QEMU for RV32I, OR1K); bytes against GCC's assembler | `tests/cmake/`, `tests/link/` |
+| Real tools | Link with `ld`/`ld.lld` and run (QEMU for RV32I, OR1K); bytes against GNU as and llvm-mc (`isa-*`); disassembler round trips and randomized encodings | `tests/cmake/`, `tests/link/`, `tests/isa_roundtrip.py`, `tests/isa_random.py` |
+| Compiler output | GCC's and clang's output assembled and compared object for object with GNU as's or llvm-mc's (`gcc-*`, `compiler-*`) | `tests/compiler/`, `compare_elf.py` |
+| Debugging | DWARF line information checked; programs debugged with LLDB under QEMU and Renode | `tests/debug/` |
 | Semantics | Programs run from a machine file's micro-ops, and the same under QEMU; each `abi` block against GCC | `tests/semantics/` (`ptsem.py`, `qemu_check.py`), `tests/abi/check-abi.py` |
 | Performance | The assembler's cost grows linearly with its source (release tier) | `tests/perf/scaling.py` |
-| Repo | Every cpu.json against the schema; each release's table against its plan files | `tests/check-cpu-json.py`, `scripts/update-tracker.py` |
+| Repo | Every cpu.json against the schema; each release's table against its plan files; every SPEC requirement ID cited by a test, every AoU and KD cited defined; the change record; the compliance map; the SBOM; the man page; the validation kit | `tests/check-cpu-json.py`, `scripts/update-tracker.py`, `scripts/trace.py`, `scripts/records.py`, `scripts/compliance.py`, `scripts/gen-sbom.py`, `scripts/validate.py` |
 | Overlay | A private CPU's examples against its golden files, when `prototype/` is linked in | `tests/cmake/prototype_golden.cmake` |
-| Tiers | Standard on every change; release-level before a release | `scripts/verify.sh` (`--tidy`, `--release`) |
+| Tiers | Standard on every change; release-level before a release, then the verification report | `scripts/verify.sh` (`--tidy`, `--release`), `docs/VERIFICATION.md` |
 
-The standard tier runs the `test` and `asan` (ASan + UBSan) presets,
+`ctest -L standalone` runs the tests that need nothing beyond the
+build, and `ctest -L <cpu>` (`rv32i`, `amd64`, ...) one CPU's. The
+standard tier runs the `test` and `asan` (ASan + UBSan) presets,
 the golden check, and Valgrind, determinism and ELF lint on the AMD64
 example. The release tier adds an `-O2` build, every example under
 those checks, coverage, clang's static analyzer and fuzzing
@@ -209,11 +228,186 @@ those checks, coverage, clang's static analyzer and fuzzing
 
 | Decision | Why | Record |
 |---|---|---|
-| Instructions as data, every form built and checked at load | One assembler for every CPU; a broken cpu.json fails before any source is read | E2.T2 |
-| Modes and forms independent of the CPU | A cpu.json never parses source; Intel and AT&T share every encoding | E3.T1, E2.T2, E6.T7 |
-| One grammar, two entry rules | Directives, labels and data are shared; only instruction lines differ | E3.T1 |
-| Field kinds (`addr`, `pcrel`, ...) instead of rules per CPU | Relocations and range checks follow from the kind, for every CPU | E2.T3 |
-| The BOM as the only writer input | Every format agrees; writers are testable alone | E4.T1 |
-| GAS's section, symbol and relocation behavior | Objects link with standard tools as GAS's would | E3.T2, E4.T2, E2.T3 |
-| No output after any error | A wrong byte is worse than none | E5.T1, E5 |
-| Description separate from encodings | The QEMU and LLVM tools will share the description | E2.T4, E6.T8 |
+| Instructions as data, every form built and checked at load | One assembler for every CPU; a broken cpu.json fails before any source is read | 0.1:E2.T2 |
+| Modes and forms independent of the CPU | A cpu.json never parses source; Intel and AT&T share every encoding | 0.1:E3.T1, 0.1:E2.T2, 0.1:E6.T7 |
+| One source grammar, two entry rules | Directives, labels and data are shared; only instruction lines differ | 0.1:E3.T1 |
+| Field kinds (`addr`, `pcrel`, ...) instead of rules per CPU | Relocations and range checks follow from the kind, for every CPU | 0.1:E2.T3 |
+| The BOM as the only writer input | Every format agrees; writers are testable alone | 0.1:E4.T1 |
+| GAS's section, symbol and relocation behavior | Objects link with standard tools as GAS's would | 0.1:E3.T2, 0.1:E4.T2, 0.1:E2.T3 |
+| No output after any error | A wrong byte is worse than none | 0.1:E5.T1, 0.1:E5 |
+| Description separate from encodings | The QEMU and LLVM tools will share the description | 0.1:E2.T4, 0.1:E6.T8 |
+| One grammar for the machine file's small languages | Operand patterns, semantics, conditions and `becomes` read by one parser, which every tool shares through `libptasm` | 0.2:E5.T3 |
+| The machine file in layers (`include`, `replace`, models) | A CPU family's variants share one base; the system and board layers follow the same rules | 0.2:E5.T2 |
+| Semantics as ptasm's own micro-ops, facts worked out from them | One description of what an instruction does, from which each tool's form (TCG, LLVM's patterns, P-code) is generated | 0.2:E5.T1 |
+| Pseudo-instructions compiled into macros at load | No text is parsed while assembling; every tool sees the same expansion | 0.2:E5.T4 |
+| Compiler output read as GNU as reads it, checked against GNU as and llvm-mc | Where the two agree, ptasm follows them; the reference objects are the test | 0.2:E2.T1, 0.2:E2.T2 |
+
+## 10. Elements and interfaces
+
+The software architecture as Automotive SPICE's SWE.2 asks for it: each
+element, the SPEC areas it implements and the source that is it; then
+the interfaces between elements. Each opens with its ID, `[ARCH-<n>]`,
+never reused or renumbered. `scripts/trace.py` checks that every SPEC
+area is implemented by an element, that every path named exists, and
+that every file under `src/` (but the generated parsers) and
+`include/ptasm/` is the source of exactly one element or the
+definition of an interface; `docs/qualification/TRACE.md` lists them.
+
+### Elements
+
+#### ARCH-1: Command line
+
+[ARCH-1] Reads the command line into `Options`, finds the machine file
+by name, picks the writer from the format table, runs the pipeline
+(§1) and writes the output files and the make rule.
+
+- **Implements:** `CLI`
+- **Source:** `src/cli/`, `include/ptasm/cli/`
+
+#### ARCH-2: Diagnostics
+
+[ARCH-2] Collects every problem with its file, line and category,
+decides each one's severity, sorts them and prints them once, as text,
+JSON or SARIF.
+
+- **Implements:** `DIAG`
+- **Source:** `src/assembler/Diagnostics.cpp`, `include/ptasm/assembler/Diagnostics.h`
+
+#### ARCH-3: Machine-file loader
+
+[ARCH-3] Reads a machine file and its includes, merges them with
+`replace` and applies the model; builds every instruction form from
+fields, formats, modes and mode sets, and checks the whole file before
+any source is read.
+
+- **Implements:** `MF`
+- **Source:** `src/cpu/MachineFile.cpp`, `src/cpu/Cpu.cpp`, `src/cpu/InstructionSet.cpp`, `src/cpu/Form.cpp`, `include/ptasm/cpu/MachineFile.h`, `include/ptasm/cpu/InstructionSet.h`, `include/ptasm/cpu/Form.h`, `include/ptasm/cpu/Machine.h`, `include/ptasm/cpu/Problems.h`
+
+#### ARCH-4: Machine-file grammar
+
+[ARCH-4] Parses the small languages inside a machine file's strings:
+operand patterns, semantics, conditions, `becomes` text.
+
+- **Implements:** `MF`, `SEM`
+- **Source:** `src/grammar/ptasmMachine.g4`, `src/cpu/MachineGrammar.cpp`, `include/ptasm/cpu/MachineGrammar.h`
+
+#### ARCH-5: Semantics and ABI
+
+[ARCH-5] Checks each form's semantics against the vocabulary, works out
+its facts, compiles `becomes` into macros, and reads the `abi` block.
+
+- **Implements:** `SEM`
+- **Source:** `src/cpu/Semantics.cpp`, `src/cpu/Abi.cpp`, `include/ptasm/cpu/Semantics.h`, `include/ptasm/cpu/Abi.h`
+
+#### ARCH-6: Machine views
+
+[ARCH-6] Writes the loaded machine as JSON for the other tools
+(`--dump-forms`), and a machine file in its standard spelling
+(`--tidy-machine`).
+
+- **Implements:** `OUT`, `CLI`
+- **Source:** `src/cpu/FormsJson.cpp`, `src/cpu/TidyMachine.cpp`, `include/ptasm/cpu/TidyMachine.h`
+
+#### ARCH-7: Source parser
+
+[ARCH-7] Parses the source, in the syntax chosen, into statements,
+expressions left unevaluated; reads GNU as's directives and
+`.include`d files.
+
+- **Implements:** `SRC`, `EXPR`, `DIR`
+- **Source:** `src/grammar/ptasm.g4`, `src/assembler/AsmParser.cpp`, `src/assembler/GasDirectives.cpp`, `src/assembler/Includes.cpp`, `include/ptasm/assembler/AsmParser.h`, `include/ptasm/assembler/SourceMap.h`, `include/ptasm/assembler/Syntax.h`, `include/ptasm/assembler/SyntaxErrorListener.h`
+
+#### ARCH-8: Assembler passes
+
+[ARCH-8] Runs the statements: symbols, sections and their layout,
+relaxation, the passes of §4; leaves the finished build in the BOM.
+
+- **Implements:** `SRC`, `SEC`, `ENC`, `DIR`, `LIM`
+- **Source:** `src/assembler/Assembler.cpp`, `src/assembler/SymbolTable.cpp`, `src/assembler/Layout.cpp`, `include/ptasm/assembler/Assembler.h`, `include/ptasm/assembler/SymbolTable.h`, `include/ptasm/assembler/Layout.h`
+
+#### ARCH-9: Operand classifier
+
+[ARCH-9] Gives each operand its mode and, once laid out, its value and
+the symbol a linker must finish.
+
+- **Implements:** `EXPR`, `ENC`
+- **Source:** `src/assembler/OperandClassifier.cpp`, `include/ptasm/assembler/OperandClassifier.h`
+
+#### ARCH-10: Encoder
+
+[ARCH-10] Finds each line's form, checks each value against its field,
+and writes the fields and relocations into the line's bytes.
+
+- **Implements:** `ENC`, `LIM`
+- **Source:** `src/assembler/Encoder.cpp`, `include/ptasm/assembler/Encoder.h`
+
+#### ARCH-11: Image writers
+
+[ARCH-11] Write the BOM as a flat binary, Intel HEX or S-records, and
+define what every writer does (`ObjectWriter`).
+
+- **Implements:** `OUT`, `LIM`
+- **Source:** `src/writers/ObjectWriter.cpp`, `src/writers/BinWriter.cpp`, `src/writers/RecordWriter.cpp`, `src/writers/IntelHexWriter.cpp`, `src/writers/SRecordWriter.cpp`, `include/ptasm/writers/ObjectWriter.h`, `include/ptasm/writers/BinWriter.h`, `include/ptasm/writers/RecordWriter.h`, `include/ptasm/writers/IntelHexWriter.h`, `include/ptasm/writers/SRecordWriter.h`
+
+#### ARCH-12: ELF writer
+
+[ARCH-12] Writes the BOM as an ELF relocatable object: sections,
+symbols, relocations, DWARF line information and unwind tables.
+
+- **Implements:** `ELF`, `OUT`, `LIM`
+- **Source:** `src/writers/ElfWriter.cpp`, `src/writers/DwarfWriter.cpp`, `include/ptasm/writers/ElfWriter.h`, `include/ptasm/writers/Dwarf.h`
+
+#### ARCH-13: Listing writer
+
+[ARCH-13] Writes the BOM as a MASM-style listing.
+
+- **Implements:** `LST`
+- **Source:** `src/writers/ListingWriter.cpp`, `include/ptasm/writers/ListingWriter.h`
+
+### Interfaces
+
+#### ARCH-14: Options and writer settings
+
+[ARCH-14] What the command line decided: `Options` for the run, and
+only the settings a writer needs, `WriterSettings`.
+
+- **Between:** ARCH-1; ARCH-11, ARCH-12, ARCH-13
+- **Defined in:** `include/ptasm/cli/Cli.h`, `include/ptasm/cli/Formats.h`
+
+#### ARCH-15: The loaded machine
+
+[ARCH-15] A machine file as loaded and checked, `LoadedCpu`: the
+instruction set (`Cpu`), the CPU itself (`Machine`), the files read and
+each definition's history. `libptasm`'s interface for the other tools.
+
+- **Between:** ARCH-3, ARCH-4, ARCH-5; ARCH-1, ARCH-6, ARCH-7, ARCH-8, ARCH-9, ARCH-10
+- **Defined in:** `include/ptasm/cpu/Cpu.h`, `include/ptasm/cpu/Machine.h`
+
+#### ARCH-16: Source statements
+
+[ARCH-16] One parsed line each: a label, a directive or a statement,
+its expressions unevaluated.
+
+- **Between:** ARCH-7; ARCH-8
+- **Defined in:** `include/ptasm/assembler/SourceStatement.h`
+
+#### ARCH-17: The BOM
+
+[ARCH-17] The finished build, the only thing a writer reads
+(`docs/BOM.md`).
+
+- **Between:** ARCH-8, ARCH-9, ARCH-10; ARCH-11, ARCH-12, ARCH-13
+- **Defined in:** `include/ptasm/assembler/Bom.h`
+
+#### ARCH-18: The machine as JSON
+
+[ARCH-18] The loaded machine for tools that read it rather than link
+`libptasm`: the semantics tester today, the writers' converters later
+(SPEC §8.6).
+
+- **Between:** ARCH-6; tools outside ptasm
+- **Defined in:** `src/cpu/FormsJson.cpp`
+
+### Retired architecture IDs
+
+None yet.

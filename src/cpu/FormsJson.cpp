@@ -113,8 +113,8 @@ const char* relOffsetName(RelOffset offset) {
     return "";
 }
 
-Json registerJson(const Register& entry) {
-    Json json = {{"name", entry.name}, {"bits", entry.bits}};
+Json registerJson(const Register& entry, int regBits) {
+    Json json = {{"name", entry.name}, {"bits", entry.bits != 0 ? entry.bits : regBits}};
     if (entry.number) {
         json["number"] = *entry.number;
     }
@@ -128,8 +128,16 @@ Json registerJson(const Register& entry) {
         json["space"] = entry.space;
         json["index"] = entry.index;
     }
+    if (!entry.parent.empty()) {
+        json["parent"] = entry.parent;
+        json["lsb"] = entry.lsb;
+        json["writes"] = entry.writes == Writes::zeroExtend ? "zeroExtend" : "merge";
+    }
     if (!entry.flags.empty()) {
         json["flags"] = entry.flags;
+    }
+    if (entry.dwarf) {
+        json["dwarf"] = *entry.dwarf;
     }
     return json;
 }
@@ -164,7 +172,7 @@ nlohmann::json formsJson(const LoadedCpu& loaded) {
                    {"relOffset", relOffsetName(description.relOffset)}}}};
     Json registers = Json::array();
     for (const Register& entry : loaded.machine.registers) {
-        registers.push_back(registerJson(entry));
+        registers.push_back(registerJson(entry, description.regBits));
     }
     json["registers"] = registers;
     json["abi"] = loaded.machine.abi;
