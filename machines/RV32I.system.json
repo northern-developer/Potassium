@@ -1,0 +1,75 @@
+{
+  "$schema": "./system_schema.json",
+  "format": 1,
+  "cpu": "RV32I",
+  "exceptions": {
+    "instruction_misaligned": { "number": 0, "vector": "mtvec.BASE", "priority": 4, "pc": "this", "address": "fetch", "raisedBy": ["memory"] },
+    "instruction_access_fault": { "number": 1, "vector": "mtvec.BASE", "priority": 3, "pc": "this", "address": "fetch", "raisedBy": ["memory"] },
+    "illegal_instruction": { "number": 2, "vector": "mtvec.BASE", "priority": 4, "pc": "this", "address": "instruction", "raisedBy": ["decode", "privilege", "access", "trap"] },
+    "breakpoint": { "number": 3, "vector": "mtvec.BASE", "priority": 4, "pc": "this", "address": "fetch", "raisedBy": ["trap"] },
+    "load_misaligned": { "number": 4, "vector": "mtvec.BASE", "priority": 5, "pc": "this", "address": "data", "raisedBy": ["memory"] },
+    "load_access_fault": { "number": 5, "vector": "mtvec.BASE", "priority": 7, "pc": "this", "address": "data", "raisedBy": ["memory"] },
+    "store_misaligned": { "number": 6, "vector": "mtvec.BASE", "priority": 5, "pc": "this", "address": "data", "raisedBy": ["memory"] },
+    "store_access_fault": { "number": 7, "vector": "mtvec.BASE", "priority": 7, "pc": "this", "address": "data", "raisedBy": ["memory"] },
+    "syscall": {
+      "number": { "user": 8, "supervisor": 9, "machine": 11 },
+      "vector": "mtvec.BASE", "priority": 4, "pc": "this", "address": "zero", "raisedBy": ["trap"]
+    },
+    "instruction_page_fault": { "number": 12, "vector": "mtvec.BASE", "priority": 2, "pc": "this", "address": "fetch", "raisedBy": ["memory"] },
+    "load_page_fault": { "number": 13, "vector": "mtvec.BASE", "priority": 6, "pc": "this", "address": "data", "raisedBy": ["memory"] },
+    "store_page_fault": { "number": 15, "vector": "mtvec.BASE", "priority": 6, "pc": "this", "address": "data", "raisedBy": ["memory"] },
+    "interrupt": { "vector": "mtvec.BASE", "priority": 1, "pc": "this", "address": "zero", "raisedBy": ["interrupt"] }
+  },
+  "registers": {
+    "priv": { "reset": 3 },
+    "misa": { "readOnly": true, "reset": "0x40000100", "fields": { "MXL": { "bits": [31, 30] }, "Extensions": { "bits": [25, 0] } } },
+    "mstatus": {
+      "effects": ["modeChange", "interruptRecheck", "warl"],
+      "fields": {
+        "SIE": { "bits": [1, 1] }, "MIE": { "bits": [3, 3] }, "SPIE": { "bits": [5, 5] }, "MPIE": { "bits": [7, 7] },
+        "SPP": { "bits": [8, 8], "values": { "user": 0, "supervisor": 1 } },
+        "MPP": { "bits": [12, 11], "values": { "user": 0, "supervisor": 1, "machine": 3 } },
+        "MPRV": { "bits": [17, 17] }, "SUM": { "bits": [18, 18] }, "MXR": { "bits": [19, 19] },
+        "TVM": { "bits": [20, 20] }, "TW": { "bits": [21, 21] }, "TSR": { "bits": [22, 22] }
+      }
+    },
+    "mtvec": {
+      "effects": ["warl"],
+      "fields": { "BASE": { "bits": [31, 2] }, "MODE": { "bits": [1, 0], "values": { "direct": 0, "vectored": 1 } } }
+    },
+    "mcause": { "fields": { "Interrupt": { "bits": [31, 31] }, "Code": { "bits": [30, 0] } } },
+    "mie": {
+      "fields": {
+        "SSIE": { "bits": [1, 1] }, "MSIE": { "bits": [3, 3] }, "STIE": { "bits": [5, 5] },
+        "MTIE": { "bits": [7, 7] }, "SEIE": { "bits": [9, 9] }, "MEIE": { "bits": [11, 11] }
+      }
+    },
+    "mip": {
+      "fields": {
+        "SSIP": { "bits": [1, 1] }, "MSIP": { "bits": [3, 3] }, "STIP": { "bits": [5, 5] },
+        "MTIP": { "bits": [7, 7] }, "SEIP": { "bits": [9, 9] }, "MEIP": { "bits": [11, 11] }
+      }
+    }
+  },
+  "interrupts": {
+    "machine_external": { "number": 11, "priority": 1, "raises": "interrupt", "enable": ["mie.MEIE"], "pending": "mip.MEIP" },
+    "machine_software": { "number": 3, "priority": 2, "raises": "interrupt", "enable": ["mie.MSIE"], "pending": "mip.MSIP" },
+    "machine_timer": { "number": 7, "priority": 3, "raises": "interrupt", "enable": ["mie.MTIE"], "pending": "mip.MTIP" },
+    "supervisor_external": { "number": 9, "priority": 4, "raises": "interrupt", "enable": ["mie.SEIE"], "pending": "mip.SEIP" },
+    "supervisor_software": { "number": 1, "priority": 5, "raises": "interrupt", "enable": ["mie.SSIE"], "pending": "mip.SSIP" },
+    "supervisor_timer": { "number": 5, "priority": 6, "raises": "interrupt", "enable": ["mie.STIE"], "pending": "mip.STIP" }
+  },
+  "privilege": {
+    "mode": "priv",
+    "modes": { "user": 0, "supervisor": 1, "machine": 3 },
+    "violation": "illegal_instruction"
+  },
+  "spaces": {
+    "csr": { "unlisted": { "trap": "illegal_instruction" }, "accessFromAddress": "riscv" }
+  },
+  "entry": {
+    "save": { "mepc": "pc", "mcause.Code": "number", "mcause.Interrupt": "interrupt", "mtval": "address", "mstatus.MPIE": "mstatus.MIE", "mstatus.MPP": "priv" },
+    "set": { "mstatus.MIE": 0, "priv": 3 }
+  },
+  "memory": { "misaligned": "allow" }
+}

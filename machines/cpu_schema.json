@@ -6,6 +6,7 @@
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string", "description": "The schema an editor checks this file against: cpu_schema.json, by path or URL." },
+    "format": { "type": "integer", "minimum": 1, "maximum": 1, "description": "The machine file format this file is written in; ptasm refuses a later one than it reads. Optional until 1.0." },
     "include": {
       "type": "array", "items": { "type": "string" },
       "description": "The machine files this one builds on, merged first, in order, each relative to this file's folder."
@@ -54,6 +55,15 @@
       "description": "Shared semantics, each by its name: an instruction's or a mode set's \"sem\" may name one, its {placeholders} filled from \"semArgs\".",
       "additionalProperties": { "$ref": "#/$defs/sem" }
     },
+    "spaces": {
+      "type": "object",
+      "description": "Each register space a register's \"space\", a form's word or the semantics' reg(space, address) names, declared here so a misspelt one is an error (plan 0.3:E1.T1).",
+      "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false, "required": ["bits"],
+        "properties": { "bits": { "type": "integer", "minimum": 1, "maximum": 64, "description": "Its addresses' width." } }
+      }
+    },
     "nops": {
       "type": "array", "items": { "type": "string" },
       "description": "A NOP of each length, from 1 byte up, each as \"0x66 0x90\" (plan 0.2:E2.A3): alignment padding in code takes the longest that fits, repeatedly."
@@ -66,6 +76,7 @@
           "type": "object", "additionalProperties": false,
           "properties": {
             "suffixes": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1 } },
+            "extensions": { "type": "array", "items": { "type": "string", "pattern": "^[^./\\\\]+$" }, "description": "Source files with these extensions (without the dot, case-sensitive: \"s\" isn't \"S\") are read in this syntax when neither -s nor the settings file gives one (plan 0.3:E7.A4). An extension may be under one syntax only." },
             "aliases": { "type": "object", "additionalProperties": { "oneOf": [ { "type": "string" },
               { "type": "object", "required": ["as"], "additionalProperties": false,
                 "properties": { "as": { "type": "string" }, "memory": { "type": "integer", "minimum": 1 } } } ] } }
@@ -73,7 +84,8 @@
         },
         "intel": {
           "type": "object", "additionalProperties": false,
-          "properties": { "widths": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1 } } }
+          "properties": { "widths": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 1 } },
+            "extensions": { "type": "array", "items": { "type": "string", "pattern": "^[^./\\\\]+$" }, "description": "Source files with these extensions (without the dot, case-sensitive: \"s\" isn't \"S\") are read in this syntax when neither -s nor the settings file gives one (plan 0.3:E7.A4). An extension may be under one syntax only." } }
         },
         "gas": {
           "type": "object", "additionalProperties": false,
@@ -181,6 +193,10 @@
       "type": "string",
       "description": "What an instruction does, in micro-ops: statements separated by ';', every operation a call (set(rd, add(rs1, rs2)); if(c, set(PC, target))), or the name of a \"semSets\" entry. ptasm checks it when it loads the file: the grammar, each operation, every name (a field of the form, a register, a flag, a temporary, PC, pc.next)."
     },
+    "privileged": {
+      "description": "The lowest privilege mode that may run it, a mode of the system file's \"privilege\", or true for the highest (plan 0.3:E1.T1).",
+      "oneOf": [ { "const": true }, { "type": "string", "minLength": 1 } ]
+    },
     "delaySlot": {
       "type": "integer", "minimum": 0, "maximum": 8,
       "description": "How many instructions after a jump run before it takes effect (OR1K, SPARC: 1). On a mode set or an instruction; the instruction's wins."
@@ -209,6 +225,7 @@
             "writes": { "enum": ["merge", "zeroExtend"] },
             "alias": { "type": "string" },
             "requires": { "type": "string", "description": "An optional field an instruction keeps whenever this register is an operand (x86's %sil keeps REX)." },
+            "hidden": { "type": "boolean", "description": "State with no assembler name and no address, reached only by the semantics and the system file (RISC-V's privilege mode, plan 0.3:E1.T1)." },
             "dwarf": { "type": "integer", "minimum": 0, "description": "Its DWARF register number, as LLVM numbers it. Default: its number, for a whole general register; none for a part of one or a register in a space." },
             "flags": {
               "type": "object",
@@ -353,6 +370,7 @@
         "sem": { "$ref": "#/$defs/sem" },
         "semArgs": { "$ref": "#/$defs/semArgs" },
         "delaySlot": { "$ref": "#/$defs/delaySlot" },
+        "privileged": { "$ref": "#/$defs/privileged" },
         "patterns": {
           "type": "object",
           "additionalProperties": {
@@ -400,9 +418,11 @@
         "sem": { "$ref": "#/$defs/sem" },
         "semArgs": { "$ref": "#/$defs/semArgs" },
         "delaySlot": { "$ref": "#/$defs/delaySlot" },
+        "privileged": { "$ref": "#/$defs/privileged" },
         "target": { "$ref": "#/$defs/target" },
         "commutes": { "$ref": "#/$defs/commutes" },
         "sideEffects": { "type": "boolean", "description": "Worked out from the semantics; written plainly it must agree, so an override goes in \"replace\"." },
+        "flow": { "enum": ["call", "branch", "return", "jump", "trap", "eret"], "description": "Worked out from the semantics; written plainly it must agree, except \"eret\", a return from an exception, which refines a worked-out \"jump\"." },
         "operands": { "type": "string", "description": "A pseudo-instruction's operand pattern, each operand named for \"becomes\": \"rd:reg, value:imm\"." },
         "becomes": {
           "description": "A pseudo-instruction: what it is assembled as, in assembly text (Intel order; instructions separated by ';'), or alternatives tried in order, each with a \"when\" (fits(name, bits) or fitsu(name, bits)) but the last.",
@@ -429,7 +449,8 @@
           "properties": {
             "target": { "$ref": "#/$defs/target" },
             "commutes": { "$ref": "#/$defs/commutes" },
-            "sideEffects": { "type": "boolean" }
+            "sideEffects": { "type": "boolean" },
+            "flow": { "enum": ["call", "branch", "return", "jump", "trap", "eret"] }
           }
         }
       }

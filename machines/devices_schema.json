@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ptasm device catalogue: each type of device, as facts",
+  "description": "devices.json, beside the board files (plan 0.3:E1.T3). Facts only, in ptasm's own terms; each writer translates a type into its own model. Structure only: ptasm --check-board checks the rest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["devices"],
+  "$defs": {
+    "number": { "oneOf": [ { "type": "integer", "minimum": 0 }, { "type": "string", "pattern": "^(0[xX][0-9A-Fa-f]+|[0-9]+[KMG]?)$" } ] },
+    "register": {
+      "type": "object", "additionalProperties": false, "required": ["offset", "bits", "access"],
+      "properties": {
+        "offset": { "$ref": "#/$defs/number", "description": "From the device's base, before the scale." },
+        "bits": { "enum": [8, 16, 32, 64] },
+        "access": { "enum": ["r", "w", "rw"] },
+        "count": { "type": "integer", "minimum": 1, "description": "An array of this many." },
+        "stride": { "$ref": "#/$defs/number", "description": "The distance between an array's registers." },
+        "exitCode": {
+          "type": "object", "additionalProperties": false, "required": ["shift"],
+          "properties": { "shift": { "type": "integer", "minimum": 0, "maximum": 63 } },
+          "description": "A write of (status << shift) ends the run with that status (a stop device's finisher)."
+        },
+        "values": { "type": "object", "additionalProperties": { "$ref": "#/$defs/number" }, "description": "Named values: what a write or a read means (a stop device's pass and fail)." }
+      }
+    }
+  },
+  "properties": {
+    "$schema": { "type": "string" },
+    "format": { "const": 1 },
+    "devices": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false, "required": ["compatible", "size"],
+        "properties": {
+          "compatible": { "type": "string", "minLength": 1, "description": "Its devicetree name: the one outside name a type has." },
+          "size": { "$ref": "#/$defs/number", "description": "The bytes it takes, unless a board gives its own." },
+          "scale": { "type": "integer", "minimum": 1, "description": "The distance between registers one offset apart; 1 by default." },
+          "registers": { "type": "object", "additionalProperties": { "$ref": "#/$defs/register" } },
+          "outputs": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "description": "Its interrupt outputs, by name." },
+          "lines": { "type": "integer", "minimum": 1, "description": "The interrupt lines it receives, numbered from 0." },
+          "props": { "type": "object", "additionalProperties": { "$ref": "#/$defs/number" }, "description": "Each property's default, which a board may override." }
+        }
+      }
+    }
+  }
+}

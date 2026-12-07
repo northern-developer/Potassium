@@ -161,12 +161,13 @@ TEST_CASE("AT&T scaled-index operand: other operand shapes do not match the scal
     // Plain base+displacement isn't the scaled-index mode.
     assembleText(".ORG 0\n    AAZ 4(%R1)\n", cpu, diagnosticsText, att);
     CHECK(diagnosticsText ==
-          "test.asm:2: error: AAZ has no '[reg + imm]' form; AAZ accepts: [reg + reg * imm + imm|local|reloc]\n");
+          "test.asm:2: error: AAZ has no '[reg + imm]' form\n"
+          "test.asm:2: note: AAZ accepts: [reg + reg * imm + imm|local|reloc]\n");
 
     // An extra operand changes the rule key.
     assembleText(".ORG 0\n    AAZ 4(%R1,%R2,2), %R3\n", cpu, diagnosticsText, att);
-    CHECK(diagnosticsText == "test.asm:2: error: AAZ has no 'reg, [reg + reg * imm + imm]' form; AAZ accepts: "
-                             "[reg + reg * imm + imm|local|reloc]\n");
+    CHECK(diagnosticsText == "test.asm:2: error: AAZ has no 'reg, [reg + reg * imm + imm]' form\n"
+                             "test.asm:2: note: AAZ accepts: [reg + reg * imm + imm|local|reloc]\n");
 
     // The scale must be a number, not a register.
     assembleText(".ORG 0\n    AAZ 4(%R1,%R2,%R3)\n", cpu, diagnosticsText, att);
@@ -192,8 +193,8 @@ TEST_CASE("An address part checks the whole address, not the field; a part with 
     assembleText(".TEXT\nLUI R10, %hi(0x100000000)\n", addressPartsCpu(), diagnosticsText);
     CHECK(diagnosticsText.find("%hi(4294967296) isn't a 32-bit address") != std::string::npos);
     assembleText(".TEXT\nLUI R10, %lo(0x10)\n", addressPartsCpu(), diagnosticsText);
-    CHECK(diagnosticsText.find("LUI has no 'reg, %lo(imm)' form; LUI accepts: reg, %hi(imm|local|reloc); reg, imm") !=
-          std::string::npos);
+    CHECK(diagnosticsText.find("LUI has no 'reg, %lo(imm)' form\ntest.asm:2: note: LUI accepts: reg, "
+                               "%hi(imm|local|reloc); reg, imm") != std::string::npos);
     assembleText(".DATA\n.LONG %lo(0x10)\n", addressPartsCpu(), diagnosticsText);
     CHECK_FALSE(diagnosticsText.empty()); // a part is an operand's, not data's
 }

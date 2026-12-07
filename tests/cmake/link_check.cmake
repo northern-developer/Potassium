@@ -32,6 +32,8 @@
 # NM (msp430), OBJDUMP (msp430, elf-vs-bin), GCC, LD and QEMU (rv32i, or1k);
 # CC and CLANG (shared).
 
+cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
+
 file(MAKE_DIRECTORY "${WORK}")
 include("${CMAKE_CURRENT_LIST_DIR}/clang_reference.cmake")
 

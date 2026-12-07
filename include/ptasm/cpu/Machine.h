@@ -93,6 +93,12 @@ struct Elf {
 /// How writing a part of a register treats the rest of it.
 enum class Writes : std::uint8_t { none, merge, zeroExtend };
 
+/// A register space ("spaces", plan 0.3:E1.T1): an address space of
+/// registers outside the general ones, reached by name or by number.
+struct Space {
+	int bits{}; ///< its addresses' width
+};
+
 /// One name in the register list ("registers"): a register, a part of
 /// one, or another name for one (plan 0.2:E1.T1).
 struct Register {
@@ -108,6 +114,9 @@ struct Register {
 	Writes writes = Writes::none; ///< what writing it does to the rest of its parent
 	std::string alias; ///< another name for this register; its other values are copied from it
 	std::map<std::string, int> flags; ///< a flags register's flags, each by its bit (plan 0.2:E5.T1)
+	/** State with no assembler name and no address: only the semantics and
+	    the system file reach it (RISC-V's privilege mode, plan 0.3:E1.T1). */
+	bool hidden = false;
 
 	/// An optional field an instruction keeps whenever this register is an
 	/// operand (plan 0.2:E1.T2): x86's %sil needs REX even with no bit set.
@@ -141,6 +150,9 @@ struct SyntaxTables {
 	std::map<std::string, int> attSuffixes; ///< "l" -> 32
 	std::map<std::string, Alias> attAliases; ///< "movslq" -> MOVSXD, memory 32 (keys lower case)
 	std::map<std::string, int> intelWidths; ///< "dword" -> 32 (keys lower case)
+	/** A source file's extension, without the dot, and the syntax ("att" or
+	    "intel") it is read in when -s doesn't say (plan 0.3:E7.A4): "s" -> "intel". */
+	std::map<std::string, std::string> extensions;
 
 	// GNU as's directives whose meaning is the target's (plan 0.2:E2.T2):
 	// .word's width (RISC-V's and OR1K's 32 bits), and whether .align
@@ -164,6 +176,7 @@ struct Machine {
 	Description description; ///< the "description" block
 	std::optional<Elf> elf; ///< the "elf" block; none without one
 	std::vector<Register> registers; ///< in name order; empty when the file has no list
+	std::map<std::string, Space> spaces; ///< the declared register spaces, by name
 	std::map<std::string, Helper> helpers; ///< the declared helpers, by name
 
 	/// The "abi" block, checked (plan 0.2:E5.T1); null when the file has none.

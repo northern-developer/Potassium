@@ -8,8 +8,8 @@ output, and how such an error would be caught. A partner qualifying
 ptasm records their own versions in place of these: the validation kit,
 `scripts/validate.py`, prints them.
 
-The versions are those that ran 0.2.4's release check (`scripts/verify.sh
---release`, 2026-12-01) on Ubuntu, x86-64. The components built into
+The versions are those that ran 0.3.1's release check (`scripts/verify.sh
+--release`, 2026-12-07) on Ubuntu, x86-64. The components built into
 ptasm are also in the software bill of materials,
 [`sbom.cdx.json`](sbom.cdx.json) (CycloneDX 1.6), generated from the
 build files by `scripts/gen-sbom.py`; `ctest` checks it is current
@@ -45,6 +45,18 @@ has one. The shipped CPUs have these:
 
 A custom CPU has none of these; the safety manual (plan 0.2:E13.T1)
 says where error detection comes from instead.
+
+`ptbsp`'s files are checked by building and running them on the
+shipped boards, with the tools under "Checking ptasm":
+
+| Board | Linker script | Run |
+|---|---|---|
+| `riscv-virt` (RV32I) | recorded (golden), linked by GNU ld and ld.lld, each section's place read back | QEMU's `virt` from reset: start-up, `main` in assembly and C (clang), a timer interrupt, an unhandled trap, a syscall, a C handler, exit codes |
+| `or1k-virt` (OR1K) | recorded, linked by GNU ld (ld.lld has no OR1K) | QEMU's `virt` from reset: as RV32I's, C by GCC for OpenRISC 1000 |
+
+An error in QEMU's model of a board could hide one in `ptbsp`'s files
+that the hardware would show; the safety manual's AoU-16 asks for the
+item's own tests on the target.
 
 An error in a reference tool can't change ptasm's output, but it can
 hide an error in ptasm if both are wrong the same way. Each CPU has one

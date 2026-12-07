@@ -2,6 +2,8 @@
 # the object must pass llvm-dwarfdump --verify.
 # -D PTASM, DWARFDUMP, SOURCE_DIR, WORK.
 
+cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
+
 file(MAKE_DIRECTORY "${WORK}")
 foreach(cpu AMD64 I386 MSP430 OR1K RV32I)
     set(object "${WORK}/${cpu}.o")

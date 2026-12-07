@@ -27,6 +27,59 @@
 
 #include "harness.h"
 
+// SPEC-DIR-48, SPEC-ELF-30
+TEST_CASE("elf.weak makes STB_WEAK symbols among the globals, defined or not, in either order with .GLOBAL") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    const Bom bom = assembleText(".TEXT\nloc: ADDI R0, R0, 0\n.weak defd\ndefd: ADDI R0, R0, 0\n"
+                                 ".weak undef_unref\n.weak undef_unref\n.weak undef_ref\nJAL R1, undef_ref\n"
+                                 ".GLOBAL gw\n.weak gw\ngw: ADDI R0, R0, 0\n"
+                                 ".weak wg\n.GLOBAL wg\nwg: ADDI R0, R0, 0\n",
+                                 base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    std::ostringstream out;
+    ElfWriter().write(bom, out);
+    const std::string image = out.str();
+    const Elf32_Shdr symtab = elf32Section(image, SHT_SYMTAB);
+    const Elf32_Shdr strtab = elf32Section(image, SHT_STRTAB);
+    std::map<std::string, Elf32_Sym> byName;
+    size_t firstNonLocal = 0;
+    for (size_t i = 0; i < symtab.sh_size / sizeof(Elf32_Sym); ++i) {
+        const auto sym = readAt<Elf32_Sym>(image, symtab.sh_offset + (i * sizeof(Elf32_Sym)));
+        const std::string rest = image.substr(strtab.sh_offset + sym.st_name);
+        byName[rest.substr(0, rest.find('\0'))] = sym;
+        if (ELF32_ST_BIND(sym.st_info) == STB_LOCAL) {
+            firstNonLocal = i + 1;
+        }
+    }
+    CHECK(symtab.sh_info == firstNonLocal);
+    for (const char* name : {"defd", "undef_unref", "undef_ref", "gw", "wg"}) {
+        CAPTURE(name);
+        REQUIRE(byName.contains(name));
+        CHECK(ELF32_ST_BIND(byName.at(name).st_info) == STB_WEAK);
+    }
+    CHECK(ELF32_ST_BIND(byName.at("loc").st_info) == STB_LOCAL);
+    CHECK(byName.at("defd").st_shndx != SHN_UNDEF);
+    CHECK(byName.at("gw").st_shndx != SHN_UNDEF);
+    CHECK(byName.at("wg").st_shndx != SHN_UNDEF);
+    CHECK(byName.at("undef_ref").st_shndx == SHN_UNDEF);
+    CHECK(byName.at("undef_unref").st_shndx == SHN_UNDEF);
+    CHECK(ELF32_ST_TYPE(byName.at("undef_unref").st_info) == STT_NOTYPE);
+}
+
+// SPEC-DIR-48
+TEST_CASE("elf.weak and .local on one name is an error at the later line, in either order") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    assembleText(".TEXT\n.weak a\n.local a\na: ADDI R0, R0, 0\n", base + "/machines/RV32I.json", diagnosticsText,
+                 {.format = "elf"});
+    CHECK(diagnosticsText.find(":3: error: 'a' can't be both .weak and .local") != std::string::npos);
+    diagnosticsText.clear();
+    assembleText(".TEXT\n.local b\n.weak b\nb: ADDI R0, R0, 0\n", base + "/machines/RV32I.json", diagnosticsText,
+                 {.format = "elf"});
+    CHECK(diagnosticsText.find(":3: error: 'b' can't be both .weak and .local") != std::string::npos);
+}
+
 // SPEC-ELF-11
 TEST_CASE("ELFCLASS32 -f elf: absolute labels relocate as addr16 (5), PC-relative ones as pcrel16 (2)") {
     // The ELF32 fixture plus a PC-relative jump.
@@ -861,7 +914,37 @@ TEST_CASE("isPic() (plan 0.2:E2.A5): .option pic and --pic make RISC-V's la the 
     CHECK(diagnosticsText.empty());
     // Another .option is still an error.
     assembleText(".text\n.option rvc\n", base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
-    CHECK(diagnosticsText == "test.asm:2: error: .option is read as .option pic, .option nopic or .option norelax only\n");
+    CHECK(diagnosticsText ==
+          "test.asm:2: error: .option is read as .option pic, nopic, norelax, push or pop only\n");
+}
+
+// SPEC-DIR-47
+TEST_CASE(".option push and .option pop (plan 0.3:E7.A2): pic's state saved and restored, as GNU as and llvm-mc") {
+    const std::string base = PTASM_SOURCE_DIR;
+    std::string diagnosticsText;
+    auto const typesOf = [&](const std::string& source, bool pic) {
+        Bom const bom = assembleText(".text\n" + source, base + "/machines/RV32I.json", diagnosticsText,
+                                     {.format = "elf", .pic = pic});
+        CHECK(diagnosticsText.empty());
+        std::vector<int> types;
+        for (const Relocation& reloc : sectionRelocations(bom.sections.front())) {
+            types.push_back(reloc.type.value_or(-1));
+        }
+        return types;
+    };
+    // GOT_HI20 (20) inside the block, PCREL_HI20 (23) after it, as both references write it.
+    CHECK(typesOf(".option nopic\n.option push\n.option pic\nla a0, x\n.option pop\nla a1, x\n", false) ==
+          std::vector<int>{20, 24, 23, 24});
+    // --pic is the state pushed when the source hasn't set one.
+    CHECK(typesOf(".option push\n.option nopic\nla a0, x\n.option pop\nla a1, x\n", true) ==
+          std::vector<int>{23, 24, 20, 24});
+    // Nested, and an unpopped push at the end is no error.
+    CHECK(typesOf(".option push\n.option pic\n.option push\n.option nopic\n.option pop\nla a0, x\n.option push\n",
+                  false) == std::vector<int>{20, 24});
+    // A pop with nothing pushed is an error, in both references' words.
+    assembleText(".text\n.option push\n.option pop\n.option pop\n", base + "/machines/RV32I.json", diagnosticsText,
+                 {.format = "elf"});
+    CHECK(diagnosticsText == "test.asm:4: error: .option pop with no .option push\n");
 }
 
 // SPEC-SRC-16, SPEC-EXPR-11, SPEC-ELF-21

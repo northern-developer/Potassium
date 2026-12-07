@@ -12,9 +12,11 @@ behavior this code must keep. §10 names each element and interface,
 ```
 main
  |-- Cli(argc, argv) --------------------> Options
+ |     (without -m: each option left out from the settings file)
  |-- Diagnostics (stderr; -w sets warnOnly; text, JSON or SARIF)
- |-- --list-machines, -I, --tidy-machine, --dump-machine/--dump-forms:
- |     print, stop
+ |-- the settings file's problems: report, stop
+ |-- --list-machines, -I, --tidy-machine, --dump-machine/--dump-forms,
+ |     --check-system, --check-board: print or check, stop
  |-- loadCpuFile(path, Diagnostics, model) -> LoadedCpu: Cpu + Machine
  |     (its includes merged, the model applied, every form and
  |      semantics built and checked)
@@ -47,21 +49,22 @@ encoder never sees the command line.
 
 | Folder | Holds |
 |---|---|
-| `src/cli/` | `main`, `Cli` (command line -> `Options`), `Formats` (the `-f` table: name, extension, writer), `Identity` (the identity string, with its SHA-256). |
+| `src/ptbsp/` | `ptbsp`'s `main`; `LinkerScript` (`link.ld`); `StartCode` (`start.asm` from the processor's templates, with its trap entry; `board.inc`). |
+| `src/cli/` | `main`, `Cli` (command line -> `Options`), `Formats` (the `-f` table: name, extension, writer), `Settings` (the settings file: found, read, checked, written), `Identity` (the identity string, with its SHA-256). |
 | `src/cpu/` | `Cpu` and `Machine` (`loadCpuFile`, `loadCpu`); `MachineFile` (`include`, `replace`, models: the files merged into one before it is read); `InstructionSet` (fields, formats, modes, mode sets, instructions, `becomes`; every form built and checked at load), `Form`; `Semantics` (each form's micro-ops, checked, and the facts worked out from them), `Abi`; `MachineGrammar` (the small languages' parser); `FormsJson` (`--dump-forms`), `TidyMachine` (`--tidy-machine`). |
 | `src/assembler/` | `AsmParser`, `GasDirectives` (the directives compilers write, §4.3 of SPEC), `Includes` (`.include`), `Assembler`, `SymbolTable`, `Layout`, `OperandClassifier`, `Encoder`, `Diagnostics`, and the data types (`Bom.h`, `SourceStatement.h`, `SourceMap.h`). |
 | `src/writers/` | `ObjectWriter` and one writer per format: `BinWriter`, `RecordWriter` (`IntelHexWriter`, `SRecordWriter`), `ElfWriter` (with `-g`, the DWARF sections `DwarfWriter`'s `buildDwarf` makes, and `.cfi_*`'s frames `buildFrames` makes, `Dwarf.h`), `ListingWriter`. |
 | `src/grammar/` | `ptasm.g4` (the source language) and `ptasmMachine.g4` (the small languages inside a machine file's strings: operand patterns, semantics, conditions, `becomes` text), with their committed generated parsers (`generated/`, rebuilt by the `regen-parser` target). |
 | `include/ptasm/` | Headers, mirroring `src/`. |
-| `machines/` | The cpu.json files `-m` loads, and `cpu_schema.json`. |
-| `tests/` | doctest suites, `tests/cmake/` scripted checks, `fixtures/`, `golden/`, `link/`, `compiler/` (compiler output and its reference comparison), `semantics/`, `abi/`, `debug/` (LLDB sessions), `fuzz/`, `perf/`. |
+| `machines/` | The cpu.json files `-m` loads, and `cpu_schema.json`; a CPU's system file, `<CPU>.system.json`, and `system_schema.json`; the boards, `<board>.board.json`, the device catalogue, `devices.json`, and their schemas; `ptbsp`'s templates, `<CPU>.start.asm` and `<CPU>.trap.asm`; `settings_schema.json`. |
+| `tests/` | doctest suites, `tests/cmake/` scripted checks, `fixtures/`, `golden/`, `link/`, `compiler/` (compiler output and its reference comparison), `semantics/`, `abi/`, `debug/` (LLDB sessions), `fuzz/`, `perf/`, `ptbsp/` (its command line, its files linked and run on QEMU from reset). |
 | `scripts/` | `verify.sh` (the test tiers), `trace.py` (the requirement, architecture, assumption and defect IDs against the documents and tests), `validate.py` (the validation kit), `verification-report.py` (each release's verification report), `records.py` (the change record), `compliance.py` (the compliance map), `gen-sbom.py`, `gen-man.py`, `update-tracker.py`, `fuzz.sh`; helpers for writing machine files and tests: `gen-amd64.py`, `migrate-cpu-json.py`, `to_att.py`. |
 
 Two static libraries. **`libptasm`** (the CMake target `ptasm-lib`) is
 what reads and checks the machine file: `src/cpu/` (with
 `MachineGrammar`, over `ptasmMachine.g4`'s parser) and `Diagnostics`.
-It depends on nothing else here, so the planned tools, `ptsim`,
-`ptllvm` and `ptbsp`, can link it alone. `ptasm-core` is the assembler, the
+It depends on nothing else here, so the other tools link it alone:
+`ptbsp` does, and the planned `ptsim` and `ptllvm` will. `ptasm-core` is the assembler, the
 writers and the command line, on top of it; the `ptasm` executable is
 `main` over both.
 
@@ -257,8 +260,9 @@ definition of an interface; `docs/qualification/TRACE.md` lists them.
 
 #### ARCH-1: Command line
 
-[ARCH-1] Reads the command line into `Options`, finds the machine file
-by name, picks the writer from the format table, runs the pipeline
+[ARCH-1] Reads the command line into `Options`, with the settings
+file's defaults when there is no `-m`, finds the machine file by name,
+picks the writer from the format table, runs the pipeline
 (§1) and writes the output files and the make rule.
 
 - **Implements:** `CLI`
@@ -298,6 +302,42 @@ its facts, compiles `becomes` into macros, and reads the `abi` block.
 
 - **Implements:** `SEM`
 - **Source:** `src/cpu/Semantics.cpp`, `src/cpu/Abi.cpp`, `include/ptasm/cpu/Semantics.h`, `include/ptasm/cpu/Abi.h`
+
+#### ARCH-19: System-file loader
+
+[ARCH-19] Reads a CPU's system file, its registers' fields, access and
+reset values, its exceptions and privilege, and checks every name in it
+against the loaded machine (plan 0.3:E1.T1).
+
+- **Implements:** `SYS`
+- **Source:** `src/cpu/SystemFile.cpp`, `include/ptasm/cpu/SystemFile.h`
+
+#### ARCH-20: Board-file loader
+
+[ARCH-20] Reads the device catalogue and a board file, its memory map,
+its devices and where each interrupt goes, and checks every name in it
+against the catalogue and its processor's loaded machine and system
+file (plan 0.3:E1.T3).
+
+- **Implements:** `BRD`
+- **Source:** `src/cpu/BoardFile.cpp`, `include/ptasm/cpu/BoardFile.h`
+
+#### ARCH-21: Machine-file lookup
+
+[ARCH-21] Finds machine and board files by bare name in the machine
+folders, and reads a JSON file whole, for every tool that reads them
+(plan 0.3:E6.T1).
+
+- **Implements:** `CLI`, `BSP`
+- **Source:** `src/cpu/MachineFiles.cpp`, `include/ptasm/cpu/MachineFiles.h`
+
+#### ARCH-22: ptbsp
+
+[ARCH-22] `ptbsp`'s command line and its writers: from a checked board,
+the files a program needs to start on it (plan 0.3:E6).
+
+- **Implements:** `BSP`
+- **Source:** `src/ptbsp/main.cpp`, `src/ptbsp/LinkerScript.cpp`, `src/ptbsp/LinkerScript.h`, `src/ptbsp/StartCode.cpp`, `src/ptbsp/StartCode.h`
 
 #### ARCH-6: Machine views
 

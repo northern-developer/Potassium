@@ -315,8 +315,10 @@ void Assembler::run(const directive::Equ& equ) {
     if (!equ.name.empty() && namesLater(namesOf(equ)) && !commandLineNames.contains(symbols.key(equ.name))) {
         if (!symbols.addConstant(equ.name, 0)) {
             diagnostics->error(equ.line, "'" + equ.name + "' is already defined; .EQU does not allow redefinition");
+            noteFirstDefinition(equ.name);
             return;
         }
+        recordDefinition(equ.name, equ.line);
         symbols.markDeferred(equ.name);
         laterEqus.push_back(equ);
         return;
@@ -329,7 +331,9 @@ void Assembler::run(const directive::Equ& equ) {
             diagnostics->error(equ.line, symbols.isRedefinable(equ.name)
                                              ? "'" + equ.name + "' is already a .SET constant; a name can't be both"
                                              : "'" + equ.name + "' is already defined; .EQU does not allow redefinition");
+            noteFirstDefinition(equ.name);
         } else {
+            recordDefinition(equ.name, equ.line);
             if (!equ.formula) {
                 addListingNote({.lineNumber = equ.line, .kind = ListingNote::Kind::equ, .name = equ.name, .value = value});
             }
@@ -542,7 +546,9 @@ void Assembler::run(const directive::Set& set) {
     } else if (!symbols.addRedefinable(set.name, value, set.line)) {
         diagnostics->error(set.line, "'" + set.name + "' is already defined as a label or .EQU constant; "
                                                       "a name can't also be a .SET constant");
+        noteFirstDefinition(set.name);
     } else {
+        recordDefinition(set.name, set.line);
         addListingNote({.lineNumber = set.line, .kind = ListingNote::Kind::set, .name = set.name, .value = value});
     }
     if (verbose) {
@@ -676,7 +682,22 @@ void Assembler::run(const directive::SymbolSize& size) {
 }
 
 void Assembler::run(const directive::Local& local) {
+    if (symbols.isWeak(local.name)) {
+        diagnostics->error(local.line, "'" + local.name + "' can't be both .weak and .local");
+        return;
+    }
     symbols.markLocal(local.name);
+}
+
+void Assembler::run(const directive::Weak& weak) {
+    if (symbols.isLocal(weak.name)) {
+        diagnostics->error(weak.line, "'" + weak.name + "' can't be both .weak and .local");
+        return;
+    }
+    symbols.markWeak(weak.name);
+    if (verbose) {
+        std::cout << "WEAK: " << weak.name << '\n';
+    }
 }
 
 // A .LOCAL common symbol is allocated here, in .bss, as GAS and llvm-mc
@@ -740,6 +761,18 @@ void Assembler::run(const directive::ElfFlag& flag) {
 
 void Assembler::run(const directive::Pic& option) {
     pic = option.on;
+}
+
+// An unpopped push at the end of the source is no error, as in GNU as and llvm-mc.
+void Assembler::run(const directive::OptionStack& option) {
+    if (option.push) {
+        pushedPic.push_back(pic);
+    } else if (pushedPic.empty()) {
+        diagnostics->error(option.line, ".option pop with no .option push");
+    } else {
+        pic = pushedPic.back();
+        pushedPic.pop_back();
+    }
 }
 
 void Assembler::run(const directive::Ident& ident) {
@@ -1042,11 +1075,24 @@ void Assembler::runPasses() {
     dumpData();
 }
 
+void Assembler::recordDefinition(const std::string& name, size_t line) {
+    definedAt.emplace(symbols.key(name), line);
+}
+
+void Assembler::noteFirstDefinition(const std::string& name) {
+    if (auto const first = definedAt.find(symbols.key(name)); first != definedAt.end()) {
+        diagnostics->note("'" + name + "' is first defined here", first->second);
+    }
+}
+
 void Assembler::run(const directive::Label& label) {
     if (!symbols.addLabel(label.name, layout.address(), layout.currentIndex())) {
         diagnostics->error(label.line, commandLineNames.contains(symbols.key(label.name))
                                            ? "'" + label.name + "' is already defined by --defsym"
                                            : "'" + label.name + "' is already defined");
+        noteFirstDefinition(label.name);
+    } else {
+        recordDefinition(label.name, label.line);
     }
     layout.noteLabel(label.line, label.name);
     addListingNote({.lineNumber = label.line, .kind = ListingNote::Kind::label, .name = label.name});
@@ -1287,8 +1333,8 @@ bool Assembler::expandPseudo(const Statement& line, const ptasm::Pseudo& pseudo)
     const Instruction& source = *instructionOf(line);
     ptasm::Form const form = classifier.formOf(line, false);
     if (!pseudo.forms.contains(form)) {
-        diagnostics->error(line.lineNumber, source.mnemonic + " has no '" + ptasm::formText(form) + "' form; " +
-                                                source.mnemonic + " accepts: " + acceptedForms(pseudo));
+        diagnostics->error(line.lineNumber, source.mnemonic + " has no '" + ptasm::formText(form) + "' form");
+        diagnostics->note(source.mnemonic + " accepts: " + acceptedForms(pseudo));
         return false;
     }
     std::vector<const Operand*> const byPosition = operandsByPosition(source, pseudo.names.size());

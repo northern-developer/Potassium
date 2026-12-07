@@ -1,5 +1,6 @@
 {
   "$schema": "./cpu_schema.json",
+  "format": 1,
   "cpuName": "scratch -- see the run-my-source target in CMakeLists.txt",
   "description": {
     "regCount": 8,

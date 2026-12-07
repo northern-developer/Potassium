@@ -107,7 +107,7 @@ TEST_CASE("A duplicate label is an error") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
     assembleText(".ORG 0\nhere:\n    AAA\nhere:\n    AAA\n", base + "/machines/TESTCPU-0.json", diagnosticsText);
-    CHECK(diagnosticsText == "test.asm:4: error: 'here' is already defined\n");
+    CHECK(diagnosticsText == "test.asm:4: error: 'here' is already defined\ntest.asm:2: note: 'here' is first defined here\n");
 }
 
 // SPEC-SRC-13, SPEC-EXPR-22, SPEC-MF-4, SPEC-DIAG-7, SPEC-LIM-5
@@ -231,7 +231,7 @@ TEST_CASE("An indented duplicate label is still a duplicate") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
     assembleText(".ORG 0\nhere: AAA\n  here: AAA\n", base + "/machines/TESTCPU-0.json", diagnosticsText);
-    CHECK(diagnosticsText == "test.asm:3: error: 'here' is already defined\n");
+    CHECK(diagnosticsText == "test.asm:3: error: 'here' is already defined\ntest.asm:2: note: 'here' is first defined here\n");
 }
 
 // SPEC-MF-61, SPEC-DIAG-7
@@ -282,16 +282,19 @@ TEST_CASE(".SET errors: use before the first .SET, and clashes with labels and .
     CHECK(diagnosticsText == "test.asm:2: error: undefined symbol 'X'\n");
 
     assembleText(".ORG 0\nX .SET 1\nX .EQU 2\n", cpu, diagnosticsText);
-    CHECK(diagnosticsText == "test.asm:3: error: 'X' is already a .SET constant; a name can't be both\n");
+    CHECK(diagnosticsText == "test.asm:3: error: 'X' is already a .SET constant; a name can't be both\n"
+                             "test.asm:2: note: 'X' is first defined here\n");
 
     assembleText(".ORG 0\nX .EQU 2\nX .SET 1\n", cpu, diagnosticsText);
-    CHECK(diagnosticsText == "test.asm:3: error: 'X' is already defined as a label or .EQU constant; a name can't also be a .SET constant\n");
+    CHECK(diagnosticsText == "test.asm:3: error: 'X' is already defined as a label or .EQU constant; a name can't also be a .SET constant\n"
+                             "test.asm:2: note: 'X' is first defined here\n");
 
     assembleText(".ORG 0\nhere: AAA\nhere .SET 1\n", cpu, diagnosticsText);
-    CHECK(diagnosticsText == "test.asm:3: error: 'here' is already defined as a label or .EQU constant; a name can't also be a .SET constant\n");
+    CHECK(diagnosticsText == "test.asm:3: error: 'here' is already defined as a label or .EQU constant; a name can't also be a .SET constant\n"
+                             "test.asm:2: note: 'here' is first defined here\n");
 
     assembleText(".ORG 0\nhere .SET 1\nhere: AAA\n", cpu, diagnosticsText);
-    CHECK(diagnosticsText == "test.asm:3: error: 'here' is already defined\n");
+    CHECK(diagnosticsText == "test.asm:3: error: 'here' is already defined\ntest.asm:2: note: 'here' is first defined here\n");
 }
 
 TEST_CASE("disp(reg) cut short by the line's end is a syntax error, not a crash (issue 44)") {
@@ -325,7 +328,7 @@ TEST_CASE("A cpu.json number too large for a double is invalid JSON, named by it
     diagnostics.setConfigName("number-overflow.json");
     CHECK_FALSE(loadCpuFile(base + "/tests/fuzz/regressions/fuzz_cpu_json/number-overflow.json", diagnostics).has_value());
     diagnostics.flush();
-    CHECK(text.str().starts_with("number-overflow.json: error: invalid JSON: "));
+    CHECK(text.str().starts_with("number-overflow.json: fatal error: invalid JSON: "));
     CHECK(text.str().find("number overflow") != std::string::npos);
 }
 
@@ -358,7 +361,7 @@ TEST_CASE("--defsym: a constant as .EQU makes; the source can't define it again"
     CHECK(diagnosticsText == "test.asm:1: error: 'Limit' is already defined by --defsym\n");
 
     assembleText("    nop\n", cpu, diagnosticsText, {.defsyms = {{"A", 1}, {"a", 2}}});
-    CHECK(diagnosticsText == "ptasm: error: --defsym 'a' is given more than once\n");
+    CHECK(diagnosticsText == "ptasm: fatal error: --defsym 'a' is given more than once\n");
     // AT&T names keep their case, so A and a are two names there.
     assembleText("    nop\n", cpu, diagnosticsText, {.syntax = Syntax::att, .defsyms = {{"A", 1}, {"a", 2}}});
     CHECK(diagnosticsText.empty());

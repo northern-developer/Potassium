@@ -26,6 +26,15 @@ doesn't decode (or decodes two ways), and an operation used outside its
 defined range: a shift by the width or more, an undefined result (a
 division by zero) written anywhere or tested. Standard-library Python
 only.
+
+With a system file beside the machine file (<CPU>.system.json, plan
+0.3:E1.T1; checked first with ptasm --check-system), the registers start
+at their reset values, and exceptions are taken as it says: a trap(name),
+a word that doesn't decode, a misaligned access, a reg(...) access
+above the current mode or to an unlisted address, and a "privileged"
+instruction above it raise theirs, precisely (nothing the instruction
+wrote is kept). Its fixed fields, read-only registers and ignored
+addresses hold on every write. Without one, a trap fails the program.
 """
 
 import json
@@ -44,6 +53,14 @@ class Failure(Exception):
 
 class Stop(Exception):
     pass
+
+
+class Raised(Exception):
+    """An exception an instruction raises; `address` is a data address, if any."""
+
+    def __init__(self, name, address=None):
+        super().__init__(name)
+        self.name, self.address = name, address
 
 
 class Undefined:
@@ -110,8 +127,52 @@ def signed(value, width):
     return value - (1 << width) if value >> (width - 1) & 1 else value
 
 
+def number(value):
+    """A system file's number: a JSON number or a string, "0x100"."""
+    return int(value, 0) if isinstance(value, str) else value
+
+
+class System:
+    """The system file, as the tester uses it."""
+
+    def __init__(self, data, machine):
+        self.exceptions = data.get("exceptions", {})
+        self.entry = data.get("entry", {})
+        self.privilege = data.get("privilege")
+        spaces = data.get("spaces", {})
+        self.ignored = {name for name, space in spaces.items() if space.get("unlisted") == "ignore"}
+        self.unlisted = {name: space["unlisted"]["trap"] for name, space in spaces.items()
+                         if isinstance(space.get("unlisted"), dict)}
+        self.by_address = {name for name, space in spaces.items() if space.get("accessFromAddress") == "riscv"}
+        self.registers = {}  # key -> its system-file entry
+        for name, entry in data.get("registers", {}).items():
+            if name.upper() == "PC":
+                continue
+            key = machine.key_of(name)
+            if key is None:  # only the system file knows it
+                key = name.upper()
+                machine.names[key] = key
+                machine.addressed[(entry["space"], number(entry["index"]))] = key
+                if "bits" in entry:
+                    machine.widths[key] = entry["bits"]
+            self.registers[key] = entry
+        misaligned = data.get("memory", {}).get("misaligned", "allow")
+        if isinstance(misaligned, dict) and ("load" in misaligned or "store" in misaligned):
+            self.misaligned = {kind: misaligned.get(kind, "allow") for kind in ("load", "store")}
+        else:
+            self.misaligned = {"load": misaligned, "store": misaligned}
+        self.misaligned = {kind: None if value == "allow" else value["trap"] for kind, value in self.misaligned.items()}
+
+    def raiser(self, cause):
+        """The exception `cause` raises, or None."""
+        for name, kind in sorted(self.exceptions.items(), key=lambda item: item[1]["priority"]):
+            if cause in kind["raisedBy"]:
+                return name
+        return None
+
+
 class Machine:
-    def __init__(self, tables):
+    def __init__(self, tables, system=None):
         self.tables = tables
         description = tables["description"]
         self.width = description["regBits"] or 32
@@ -122,9 +183,13 @@ class Machine:
         self.names = {}       # a list name -> its key ("R<n>", or the name)
         self.flags = {}       # a flag -> (its register's key, bit)
         self.widths = {}
+        self.spaces = {name: space["bits"] for name, space in tables.get("spaces", {}).items()}
+        self.addressed = {}   # (space, index) -> its key
         for entry in tables["registers"]:
             key = "R%d" % entry["number"] if "number" in entry else entry["name"].upper()
             self.names[entry["name"].upper()] = key
+            if "space" in entry:
+                self.addressed[(entry["space"], entry["index"])] = key
             if "const" in entry:
                 self.constants[key] = entry["const"] & mask(self.width)
             if entry.get("bits"):
@@ -137,6 +202,11 @@ class Machine:
         self.forms = self.decoder(tables["forms"])
         breakpoint = (tables.get("abi") or {}).get("breakpoint")
         self.breakpoint = breakpoint.upper() if breakpoint else None
+        self.system = System(system, self) if system else None
+        if self.system:
+            for key, entry in self.system.registers.items():
+                if "reset" in entry:
+                    self.registers[key] = number(entry["reset"]) & mask(self.width_of(key))
 
     # -- state
 
@@ -148,6 +218,11 @@ class Machine:
             return self.names[upper]
         return None
 
+    def key_at(self, space, address):
+        """reg(space, address): its register, the address cut to the space's bits."""
+        address &= mask(self.spaces[space])
+        return self.addressed.get((space, address), "%s:%d" % (space, address))
+
     def width_of(self, key):
         return self.widths.get(key, self.width)
 
@@ -155,6 +230,85 @@ class Machine:
         if key in self.constants:
             return self.constants[key]
         return self.registers.get(key, 0) & mask(self.width_of(key))
+
+    def write_register(self, key, value):
+        """A write as the CPU does it: constants, read-only registers and
+        ignored addresses keep their value, fixed fields theirs."""
+        if key in self.constants:
+            return
+        system = self.system
+        if system:
+            if ":" in key and key.split(":")[0] in system.ignored:
+                return
+            entry = system.registers.get(key, {})
+            if entry.get("readOnly"):
+                return
+            for field in entry.get("fields", {}).values():
+                if "fixed" in field:
+                    high, low = field["bits"]
+                    value = (value & ~(mask(high - low + 1) << low)) | (number(field["fixed"]) << low)
+        self.registers[key] = value & mask(self.width_of(key))
+
+    def target(self, text):
+        """"SR" or "SR.SM": (key, high bit, low bit)."""
+        name, _, field = text.partition(".")
+        key = self.key_of(name)
+        if not field:
+            return key, self.width_of(key) - 1, 0
+        high, low = self.system.registers[key]["fields"][field]["bits"]
+        return key, high, low
+
+    def read_target(self, text):
+        key, high, low = self.target(text)
+        return (self.read_register(key) >> low) & mask(high - low + 1)
+
+    def set_target(self, text, value):
+        key, high, low = self.target(text)
+        bits = mask(high - low + 1) << low
+        self.write_register(key, (self.read_register(key) & ~bits) | ((value << low) & bits))
+
+    def mode(self):
+        return self.read_target(self.system.privilege["mode"])
+
+    def check_access(self, key, write, space, address):
+        """A reg(...) access: an unlisted address may trap; one above the
+        current mode, or a write to a read-only address, raises the violation."""
+        system = self.system
+        if not system:
+            return
+        if ":" in key and space in system.unlisted:
+            raise Raised(system.unlisted[space])
+        if not system.privilege:
+            return
+        violation = system.privilege["violation"]
+        if space in system.by_address:
+            # RISC-V's CSR numbers: bits 9:8 the lowest mode, 11:10 = 3 read-only.
+            if self.mode() < (address >> 8) & 3 or (write and (address >> 10) & 3 == 3):
+                raise Raised(violation)
+            return
+        needed = system.registers.get(key, {}).get("access", {}).get("write" if write else "read")
+        if needed and self.mode() < number(system.privilege["modes"][needed]):
+            raise Raised(violation)
+
+    def check_privileged(self, form):
+        """An instruction above the current mode raises the violation."""
+        needed = form.get("privileged")
+        system = self.system
+        if needed is None or not system or not system.privilege:
+            return
+        modes = system.privilege["modes"]
+        lowest = max(number(v) for v in modes.values()) if needed is True else number(modes[needed])
+        if self.mode() < lowest:
+            raise Raised(system.privilege["violation"])
+
+    def check_aligned(self, address, size, kind):
+        if self.system and self.system.misaligned[kind] and address % size:
+            raise Raised(self.system.misaligned[kind], address)
+
+    def in_place(self, text):
+        """A register or field's bits where they sit: "mtvec.BASE" is mtvec & ~3."""
+        key, high, low = self.target(text)
+        return self.read_register(key) & (mask(high - low + 1) << low)
 
     def read_memory(self, address, size):
         data = [self.memory.get((address + i) & mask(64), 0) for i in range(size)]
@@ -208,7 +362,9 @@ class Machine:
         if not found:
             raise Failure("0x%x: %s doesn't decode" % (address, self.word(address, 4).to_bytes(4, "big").hex()))
         mnemonics = {entry["form"]["mnemonic"] for entry in found}
-        if len(mnemonics) > 1:
+        # The same bits under two names (RV32I's CSRRW with an immediate is
+        # CSRRWI) are one instruction when their semantics are the same.
+        if len(mnemonics) > 1 and len({entry["form"]["semantics"] for entry in found}) > 1:
             raise Failure("0x%x decodes as %s" % (address, " and ".join(sorted(mnemonics))))
         # One mnemonic's forms with the same bits (LUI imm and %hi): each
         # is run, and they must agree.
@@ -278,6 +434,9 @@ class Step:
             return self.address, width
         if name in self.temporaries:
             return self.temporaries[name]
+        if "." in name and self.machine.system:  # a register's field, "mstatus.MPP"
+            _, high, low = self.machine.target(name)
+            return self.machine.read_target(name), high - low + 1
         if name in self.fields:
             kind, item = self.fields[name]
             if kind == "reg":
@@ -290,6 +449,13 @@ class Step:
         if key is not None:
             return self.machine.read_register(key), self.machine.width_of(key)
         self.fail("'%s' has no value" % name)
+
+    def register_at(self, args, write=False):
+        space = args[0][1]
+        address = self.defined(self.value(args[1]))[0] & mask(self.machine.spaces[space])
+        key = self.machine.key_at(space, address)
+        self.machine.check_access(key, write, space, address)
+        return key
 
     def defined(self, result):
         if isinstance(result[0], Undefined):
@@ -307,9 +473,15 @@ class Step:
             a, aw = self.defined(self.value(args[0]))
             b, bw = self.defined(self.value(args[1]))
             return int(compare(a, b, max(aw, bw), args[2][1])), 1
+        if operation == "number":
+            return int(self.fields[args[0][1]][1][1:]), self.machine.width
+        if operation == "reg":
+            key = self.register_at(args)
+            return self.machine.read_register(key), self.machine.width_of(key)
         values = [self.defined(self.value(arg)) for arg in args]
         if operation == "load":
             size = int(suffix[1:]) // 8
+            self.machine.check_aligned(values[0][0], size, "load")
             loaded = self.machine.read_memory(values[0][0], size)
             if suffix[0] == "s":
                 loaded = signed(loaded, size * 8) & mask(self.machine.width)
@@ -336,6 +508,10 @@ class Step:
     def statement(self, node):
         name, args = node[1], node[2]
         if name == "set":
+            if args[0][0] != "name":  # reg(space, address)
+                result = self.defined(self.value(args[1]))
+                self.writes.append((("key", self.register_at(args[0][2], write=True)), result[0]))
+                return
             target = args[0][1]
             result = self.value(args[1])
             if re.fullmatch(r"t\d+", target) and target not in self.fields:
@@ -351,8 +527,12 @@ class Step:
                 self.run(args[1:])
         elif name.startswith("store."):
             address = self.defined(self.value(args[0]))[0]
-            self.stores.append((address, int(name.split(".")[1]) // 8, self.defined(self.value(args[1]))[0]))
+            size = int(name.split(".")[1]) // 8
+            self.machine.check_aligned(address, size, "store")
+            self.stores.append((address, size, self.defined(self.value(args[1]))[0]))
         elif name == "trap":
+            if self.machine.system and args[0][1] in self.machine.system.exceptions:
+                raise Raised(args[0][1])
             self.trap = args[0][1]
         elif name == "halt":
             self.halted = True
@@ -364,17 +544,22 @@ class Step:
     def commit(self):
         machine = self.machine
         for target, value in self.writes:
+            if isinstance(target, tuple):
+                machine.write_register(target[1], value)
+                continue
+            if "." in target:
+                machine.set_target(target, value)
+                continue
             if target in self.fields:
                 key = self.fields[target][1]
             elif target.upper() in machine.flags:
                 key, bit = machine.flags[target.upper()]
                 current = machine.registers.get(key, 0)
-                machine.registers[key] = (current & ~(1 << bit)) | ((value & 1) << bit)
+                machine.write_register(key, (current & ~(1 << bit)) | ((value & 1) << bit))
                 continue
             else:
                 key = machine.key_of(target)
-            if key not in machine.constants:
-                machine.registers[key] = value & mask(machine.width_of(key))
+            machine.write_register(key, value)
         for address, size, value in self.stores:
             machine.write_memory(address, size, value)
 
@@ -556,6 +741,50 @@ def check(machine, wanted):
 RAN = set()  # the mnemonics any program ran
 
 
+def take_exception(machine, raised, address, size, jump):
+    """Takes an exception as the system file's entry says: each saved
+    register from the state before, then "set", then the delay-slot flag,
+    then the vector."""
+    system = machine.system
+    kind = system.exceptions[raised.name]
+    in_slot = jump is not None
+    if in_slot:
+        saved_pc = jump[2]  # the jump's own address
+    elif kind["pc"] == "next":
+        saved_pc = (address + size) & mask(machine.width)
+    else:
+        saved_pc = address
+    fault = {"fetch": address, "data": raised.address, "instruction": machine.word(address, size or 4),
+             "zero": 0, "none": None}[kind["address"]]
+    code = kind["number"]
+    if isinstance(code, dict):  # by the mode it was raised in
+        modes = system.privilege["modes"]
+        code = code[next(name for name, value in modes.items() if number(value) == machine.mode())]
+    vector = machine.in_place(kind["vector"]) if isinstance(kind["vector"], str) and not \
+        re.fullmatch(r"0[xX][0-9a-fA-F]+|\d+", kind["vector"]) else number(kind["vector"])
+    saves = []
+    for register, what in system.entry.get("save", {}).items():
+        if what == "pc":
+            saves.append((register, saved_pc))
+        elif what == "number":
+            saves.append((register, number(code)))
+        elif what == "interrupt":
+            saves.append((register, 0))  # the tester raises exceptions only
+        elif what == "address":
+            if fault is not None:
+                saves.append((register, fault))
+        else:
+            saves.append((register, machine.read_target(what)))
+    for register, value in saves:
+        machine.set_target(register, value)
+    for target, value in system.entry.get("set", {}).items():
+        machine.set_target(target, number(value))
+    flag = system.entry.get("delaySlot", {}).get("flag")
+    if flag:
+        machine.set_target(flag, 1 if in_slot else 0)
+    machine.pc = vector
+
+
 def state_of(machine):
     """The final state, as qemu_check.py compares it."""
     registers = {key: machine.read_register(key) for key in
@@ -565,8 +794,8 @@ def state_of(machine):
     return {"pc": machine.pc, "registers": registers, "flags": flags, "memory": memory}
 
 
-def run(ptasm, machine_path, tables, program, steps, org=None, state=None):
-    machine = Machine(tables)
+def run(ptasm, machine_path, tables, program, steps, org=None, state=None, system=None):
+    machine = Machine(tables, system)
     with tempfile.TemporaryDirectory() as folder:
         srec = os.path.join(folder, "program.srec")
         command = [ptasm, program, "-m", machine_path, "-f", "srec", "-o", srec]
@@ -576,24 +805,28 @@ def run(ptasm, machine_path, tables, program, steps, org=None, state=None):
         if result.returncode != 0:
             raise Failure("ptasm: " + result.stderr.strip())
         machine.pc = load_srec(srec, machine)
-    jump = None  # (target, instructions left before it)
+    jump = None  # (target, instructions left before it, the jump's address)
     for _ in range(steps):
-        entries = machine.decode(machine.pc)
+        try:
+            entries = machine.decode(machine.pc)
+        except Failure:
+            cause = machine.system.raiser("decode") if machine.system else None
+            if cause is None:
+                raise
+            take_exception(machine, Raised(cause), machine.pc, 0, jump)
+            jump = None
+            continue
         entry = entries[0]
         if entry["form"]["mnemonic"] == machine.breakpoint:
             break
         step = Step(machine, entry, machine.pc)
         RAN.add(entry["form"]["mnemonic"])
-        step.run(entry["statements"])
-        for other in entries[1:]:
-            alternative = Step(machine, other, machine.pc)
-            alternative.run(other["statements"])
-            mine = [(step.fields.get(t, (0, t))[1], v) for t, v in step.writes], step.stores, step.pc, step.trap
-            theirs = [(alternative.fields.get(t, (0, t))[1], v) for t, v in alternative.writes], \
-                alternative.stores, alternative.pc, alternative.trap
-            if mine != theirs:
-                raise Failure("0x%x: forms %r and %r of %s disagree" % (
-                    machine.pc, entry["form"]["form"], other["form"]["form"], entry["form"]["mnemonic"]))
+        try:
+            run_step(machine, step, entries)
+        except Raised as raised:
+            take_exception(machine, raised, machine.pc, entry["size"], jump)
+            jump = None
+            continue
         if step.trap is not None:
             raise Failure("0x%x: trap(%s) with no handler" % (machine.pc, step.trap))
         step.commit()
@@ -601,13 +834,13 @@ def run(ptasm, machine_path, tables, program, steps, org=None, state=None):
             break
         after = (machine.pc + entry["size"]) & mask(machine.width)
         if jump is not None:
-            target, left = jump
-            jump = None if left <= 1 else (target, left - 1)
+            target, left, source = jump
+            jump = None if left <= 1 else (target, left - 1, source)
             if left <= 1:
                 after = target
         if step.pc is not None:
             if entry["form"]["delaySlot"]:
-                jump = (step.pc, entry["form"]["delaySlot"])
+                jump = (step.pc, entry["form"]["delaySlot"], machine.pc)
             else:
                 after = step.pc
         machine.pc = after
@@ -617,6 +850,37 @@ def run(ptasm, machine_path, tables, program, steps, org=None, state=None):
         state.update(state_of(machine))
         return []
     return check(machine, expectations(program))
+
+
+def run_step(machine, step, entries):
+    """Runs an instruction's semantics, and each other form with its bits:
+    they must agree."""
+    entry = entries[0]
+    machine.check_privileged(entry["form"])
+    step.run(entry["statements"])
+    for other in entries[1:]:
+        alternative = Step(machine, other, machine.pc)
+        alternative.run(other["statements"])
+        mine = [(step.fields.get(t, (0, t))[1], v) for t, v in step.writes], step.stores, step.pc, step.trap
+        theirs = [(alternative.fields.get(t, (0, t))[1], v) for t, v in alternative.writes], \
+            alternative.stores, alternative.pc, alternative.trap
+        if mine != theirs:
+            raise Failure("0x%x: forms %r and %r of %s disagree" % (
+                machine.pc, entry["form"]["form"], other["form"]["form"], entry["form"]["mnemonic"]))
+
+
+def load_system(ptasm, machine_path):
+    """The system file beside the machine file, checked by ptasm; None if there is none."""
+    base = machine_path[:-len(".json")] if machine_path.endswith(".json") else machine_path
+    path = base + ".system.json"
+    if not os.path.exists(path):
+        return None
+    checked = subprocess.run([ptasm, "--check-system", "-m", machine_path], capture_output=True, text=True)
+    if checked.returncode != 0:
+        print("%s: FAIL ptasm --check-system: %s" % (os.path.basename(path), checked.stderr.strip()))
+        sys.exit(1)
+    with open(path) as handle:
+        return json.load(handle)
 
 
 def main():
@@ -642,10 +906,11 @@ def main():
     ptasm, machine_path, target = arguments
     tables = json.loads(subprocess.run([ptasm, "--dump-forms", "-m", machine_path], capture_output=True, text=True,
                                        check=True).stdout)
+    system = load_system(ptasm, machine_path)
     if state_path is not None:
         state = {}
         try:
-            run(ptasm, machine_path, tables, target, steps, org, state)
+            run(ptasm, machine_path, tables, target, steps, org, state, system)
         except Failure as failure:
             print("%s: FAIL %s" % (os.path.basename(target), failure))
             sys.exit(1)
@@ -657,7 +922,7 @@ def main():
     failed = 0
     for program in programs:
         try:
-            problems = run(ptasm, machine_path, tables, program, steps)
+            problems = run(ptasm, machine_path, tables, program, steps, system=system)
         except Failure as failure:
             problems = [str(failure)]
         name = os.path.basename(program)

@@ -1,0 +1,21 @@
+{
+  "$schema": "./board_schema.json",
+  "format": 1,
+  "processor": "OR1K",
+  "cpus": 1,
+  "clockHz": 20000000,
+  "memory": {
+    "ram": { "base": "0x0", "size": "128M", "kind": "ram" }
+  },
+  "devices": {
+    "uart0": {
+      "type": "ns16550a", "base": "0x90000000", "size": "0x100",
+      "irq": { "to": "cpu.external", "line": 2 },
+      "props": { "clockHz": 20000000 }
+    },
+    "test": { "type": "sifive_test", "base": "0x96000000" }
+  },
+  "console": "uart0",
+  "stop": "test",
+  "load": "ram"
+}

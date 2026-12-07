@@ -50,6 +50,7 @@ std::optional<std::string> fillPlaceholders(std::string_view text, const std::ma
 struct SemanticsScope {
 	std::map<std::string, Build> fields; ///< the form's operand fields, each with how it is built
 	const std::vector<Register>* registers = nullptr; ///< the register list, with its flags; null for none
+	const std::map<std::string, Space>* spaces = nullptr; ///< the declared register spaces; null for none
 	const std::map<std::string, Helper>* helpers = nullptr; ///< the declared helpers; null for none
 	int regCount{}; ///< general registers R0 to R<regCount-1> may be named
 	std::string link; ///< the abi block's link register; "" when none

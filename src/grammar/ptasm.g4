@@ -483,7 +483,7 @@ DATA_ADDR
 // '.'-keyword: on an equal-length match ANTLR picks the earlier rule, so
 // .ORG and the rest stay keywords.
 SECTION_NAME
-    : '.' [_A-Z] [_A-Z0-9.]*
+    : '.' [_A-Z] [_A-Z0-9.$]*
     ;
 
 /*
@@ -495,8 +495,9 @@ SECTION_NAME
 REG : 'R'[0-9]+
     ;
 
+// '$' as GNU as takes it, though never first: in AT&T it opens an immediate.
 NAME
-    : [_A-Z] [_A-Z0-9.]*
+    : [_A-Z] [_A-Z0-9.$]*
     ;
 
 // 1b, 1f: a numbered label's nearest definition before or after.

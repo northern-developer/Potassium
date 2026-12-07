@@ -7,9 +7,11 @@
 #include <variant>
 #include <vector>
 
+#include "ptasm/cpu/MachineFiles.h"
 #include "ptasm/cli/Formats.h"
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/assembler/Syntax.h"
+#include "ptasm/cpu/Machine.h"
 
 // A run's settings, resolved and checked: every default applied, every
 // path worked out. Nothing past main sees this; each part of the program
@@ -23,15 +25,19 @@ struct Options {
 	std::string outputPath;
 	// -l: nothing without it, "" for a bare -l (stdout), else the file.
 	std::optional<std::string> listPath;
-	Syntax syntax = Syntax::intel;
+	Syntax syntax = Syntax::intel; // -s or the settings', else from the extension alone (.s AT&T)
+	bool syntaxGiven = false;      // -s or the settings file chose it; else the machine's extensions may (sourceSyntax)
 	std::optional<int64_t> org;
 	bool verbose = false;
 	bool warnOnly = false;
+	bool fatalWarnings = false; // --fatal-warnings: every warning an error
 	DiagnosticsFormat diagnosticsFormat = DiagnosticsFormat::text;
 	bool isa = false;
 	bool origins = false;     // -I --origins: where each instruction was defined and changed
 	bool semantics = false;   // -I --semantics: each form's semantics and worked-out facts
 	bool dumpMachine = false; // --dump-machine: the machine file as loaded, as JSON
+	bool checkSystem = false; // --check-system: check -m's system file, then exit
+	std::string checkBoardPath; // --check-board: the board file to check, then exit; empty without it
 	bool dumpForms = false;   // --dump-forms: every form as expanded, as JSON
 	std::string tidyMachinePath; // --tidy-machine: the machine file to print tidied; empty without it
 	bool pad = false;
@@ -44,20 +50,25 @@ struct Options {
 	bool listMachines = false;
 	// -MD: the make rule's file (-MF, or the output's path with ".d").
 	std::optional<std::string> dependencyPath;
+	// The settings file the run's defaults came from (plan 0.3:E7.T1), and
+	// each default used, as "-f elf"; or the file's problems, when it can't
+	// be used, which stop the run.
+	std::string settingsPath;
+	std::vector<std::string> defaultsUsed;
+	std::vector<std::string> settingsProblems;
 };
 
-// A folder a bare -m name is looked up in, and how --list-machines names it.
-struct MachineFolder {
-	std::string label; // "$PTASM_MACHINES", "installed" or "source tree"
-	std::string path;
-};
-
-// The folders a bare -m name is looked up in, in order.
-[[nodiscard]] std::vector<MachineFolder> machineFolders();
+using ptasm::MachineFolder;
+using ptasm::machineFolders;
 
 // --list-machines: each folder in lookup order, then the machine files in
 // it with their cpuName; a name an earlier folder already has is shadowed.
 void listMachines(std::ostream& out);
+
+// The syntax the source is read in (plan 0.3:E7.A4): -s or the settings
+// file's, else the machine file's syntax for the source's extension, else
+// .s's AT&T and anything else's Intel.
+[[nodiscard]] Syntax sourceSyntax(const Options& options, const SyntaxTables& tables);
 
 // The command line. Knows nothing about assembling.
 class Cli {
@@ -68,8 +79,9 @@ public:
 
 	// The run's options, or the exit code when the run ends here: --help
 	// (0), a bad flag or value, or no source file without -I (1), each
-	// after printing what the user needs to see. main returns the code at
-	// once.
+	// after printing what the user needs to see; --show-defaults, and a run
+	// that changes the settings file, also end here. main returns the code
+	// at once.
 	[[nodiscard]] std::variant<Options, int> parse(int argc, const char* const* argv) const;
 
 private:

@@ -112,7 +112,8 @@ struct SemFacts {
 	std::map<std::string, std::string> roles;
 	/// Control flow: "" (none), "jump", "branch" (PC written under if),
 	/// "call" (with a link), "return" (PC from the abi link register),
-	/// "trap". `indirect`: the target is computed from a register. `link`:
+	/// "trap", "eret" (a return from an exception: written, as it reads as a
+	/// "jump"). `indirect`: the target is computed from a register. `link`:
 	/// the field or register given the return address; a call through a
 	/// link field (RV32I's JAL rd) is a jump when that field is the zero
 	/// register, which the writers decide per use.
@@ -140,6 +141,10 @@ struct Encoding {
     std::optional<std::string> semantics;
     /// How many instructions after it run before its jump takes effect.
     int delaySlot{};
+    /// The lowest privilege mode that may run it (plan 0.3:E1.T1), a mode
+    /// the system file names; empty for the highest (`"privileged": true`);
+    /// nothing when any mode may.
+    std::optional<std::string> privileged;
     /// What its semantics show, overrides applied; empty without semantics.
     SemFacts facts;
     /// Each pcrel field's target: worked out from the semantics, else the

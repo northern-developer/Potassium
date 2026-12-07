@@ -1,6 +1,6 @@
 # Verification report
 
-ptasm 0.2.5, from source commit `3a596a3330dd`, verified 2026-12-02.
+ptasm 0.3.1, from source commit `f3abfc317e85`, verified 2026-12-07.
 
 Written by `scripts/verify.sh --release` (`scripts/verification-report.py`)
 only once every check below has passed; `docs/VERIFICATION.md` says what
@@ -10,15 +10,15 @@ each one is. Don't edit it by hand.
 
 | Build | Tests run | Passed | Failed |
 |---|---|---|---|
-| `test` | 125 | 125 | 0 |
-| `asan` | 124 | 124 | 0 |
-| `release` | 133 | 133 | 0 |
+| `test` | 149 | 149 | 0 |
+| `asan` | 148 | 148 | 0 |
+| `release` | 157 | 157 | 0 |
 
 ## Requirements
 
-- **Tool requirements:** 19 (`docs/REQUIREMENTS.md`), each refined by SPEC's areas.
-- **Architecture:** 13 elements, 5 interfaces (`docs/ARCHITECTURE.md` §10), every source file one element's.
-- **SPEC's requirements:** 335: 331 pass, 4 inspection.
+- **Tool requirements:** 22 (`docs/REQUIREMENTS.md`), each refined by SPEC's areas.
+- **Architecture:** 17 elements, 5 interfaces (`docs/ARCHITECTURE.md` §10), every source file one element's.
+- **SPEC's requirements:** 385: 381 pass, 4 inspection.
 
 ## Coverage
 
@@ -26,7 +26,7 @@ The test suite's coverage of `src/` (clang's source-based coverage; no gate):
 
 | regions | functions | lines | branches |
 |---|---|---|---|
-| 93.51% | 98.51% | 92.57% | 83.78% |
+| 93.14% | 98.65% | 91.96% | 83.12% |
 
 ## Analysis
 
@@ -39,7 +39,7 @@ The test suite's coverage of `src/` (clang's source-based coverage; no gate):
 
 | Tool | Version |
 |---|---|
-| ptasm | ptasm 0.2.5 |
+| ptasm | ptasm 0.3.1 |
 | Python | 3.14.4 |
 | platform | Linux-7.0.0-43-generic-x86_64-with-glibc2.43 |
 | CMAKE_CXX_COMPILER | /usr/bin/c++: c++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0 |

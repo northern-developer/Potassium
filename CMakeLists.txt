@@ -7,7 +7,7 @@ include(${cpp-library_SOURCE_DIR}/cpp-library.cmake)
 
 cpp_library_enable_dependency_tracking()
 # The release version, set here; ptasm --version reports it.
-set(PTASM_VERSION 0.2.5)
+set(PTASM_VERSION 0.3.1)
 project(ptasm-core VERSION ${PTASM_VERSION} LANGUAGES CXX)
 # cpp-library otherwise takes its version from the latest git tag.
 set(CPP_LIBRARY_VERSION ${PTASM_VERSION})
@@ -39,7 +39,7 @@ cpp_library_setup(
             assembler/Diagnostics.h assembler/SyntaxErrorListener.h cpu/InstructionSet.h
             writers/ListingWriter.h writers/ElfWriter.h writers/RecordWriter.h cpu/Machine.h cpu/Cpu.h assembler/Syntax.h cli/Formats.h cli/Cli.h cli/Identity.h
     SOURCES assembler/Assembler.cpp assembler/Encoder.cpp assembler/SymbolTable.cpp assembler/Layout.cpp assembler/OperandClassifier.cpp assembler/AsmParser.cpp assembler/GasDirectives.cpp assembler/Includes.cpp writers/BinWriter.cpp writers/IntelHexWriter.cpp writers/SRecordWriter.cpp writers/RecordWriter.cpp writers/ListingWriter.cpp
-            writers/ElfWriter.cpp writers/DwarfWriter.cpp cli/Formats.cpp cli/Cli.cpp cli/Identity.cpp writers/ObjectWriter.cpp
+            writers/ElfWriter.cpp writers/DwarfWriter.cpp cli/Formats.cpp cli/Cli.cpp cli/Identity.cpp cli/Settings.cpp writers/ObjectWriter.cpp
     TESTS test_examples.cpp test_source.cpp test_encoding.cpp test_elf.cpp test_errors.cpp test_frames.cpp
           test_instruction_set.cpp test_cli.cpp test_diagnostics.cpp test_machine_file.cpp test_semantics.cpp
     REQUIRES_CPP_VERSION 20
@@ -69,14 +69,17 @@ CPMAddPackage(
 # libptasm: what reads and checks the machine file, shared by ptasm and,
 # later, ptsim and ptllvm (plan 0.2:E5.A3). Linked statically.
 add_library(ptasm-lib STATIC src/cpu/Cpu.cpp src/cpu/Form.cpp src/cpu/InstructionSet.cpp src/cpu/MachineFile.cpp
-                             src/cpu/MachineGrammar.cpp src/cpu/Semantics.cpp src/cpu/Abi.cpp src/cpu/FormsJson.cpp src/cpu/TidyMachine.cpp
+                             src/cpu/MachineGrammar.cpp src/cpu/Semantics.cpp src/cpu/Abi.cpp src/cpu/FormsJson.cpp src/cpu/TidyMachine.cpp src/cpu/SystemFile.cpp
+                             src/cpu/BoardFile.cpp src/cpu/MachineFiles.cpp
                              src/assembler/Diagnostics.cpp)
 add_library(ptasm::lib ALIAS ptasm-lib)
 set_target_properties(ptasm-lib PROPERTIES OUTPUT_NAME ptasm)
 target_compile_features(ptasm-lib PUBLIC cxx_std_20)
 target_include_directories(ptasm-lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(ptasm-lib PUBLIC nlohmann_json::nlohmann_json)
-target_compile_definitions(ptasm-lib PRIVATE PTASM_VERSION="${PTASM_VERSION}")
+# MachineFiles.cpp's last folder for a bare name: <source>/machines/.
+target_compile_definitions(ptasm-lib PRIVATE PTASM_VERSION="${PTASM_VERSION}"
+                                             PTASM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ptasm-core PUBLIC ptasm-lib)
 
 target_link_libraries(ptasm-core PRIVATE nlohmann_json::nlohmann_json)
@@ -213,6 +216,7 @@ if(BUILD_TESTING)
     # format check, stdout's order (plan 0.2:E13.T2).
     add_test(NAME cli-options
              COMMAND ${CMAKE_COMMAND} -DPTASM=$<TARGET_FILE:ptasm> -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli-options
+                     -DMACHINES=${CMAKE_CURRENT_SOURCE_DIR}/machines
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/cli_options.cmake)
     # -f elf's .comment names ptasm's version, unless --no-ident (plan 0.2:E13.A5).
     # SPEC-CLI-21, SPEC-ELF-4, SPEC-OUT-5, SPEC-OUT-15, SPEC-LST-1
@@ -357,7 +361,7 @@ if(BUILD_TESTING)
     if(Python3_FOUND)
         foreach(cpu IN ITEMS rv32i or1k testcpu-0)
             string(TOUPPER ${cpu} machine)
-            # SPEC-SEM-3, SPEC-SEM-4, SPEC-SEM-6, SPEC-SEM-7, SPEC-SEM-12, SPEC-SEM-17
+            # SPEC-SEM-3, SPEC-SEM-4, SPEC-SEM-6, SPEC-SEM-7, SPEC-SEM-12, SPEC-SEM-17, SPEC-SEM-30, SPEC-SEM-31
             add_test(NAME semantics-${cpu}
                      COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/ptsem.py
                              $<TARGET_FILE:ptasm> ${CMAKE_CURRENT_SOURCE_DIR}/machines/${machine}.json
@@ -373,15 +377,18 @@ if(BUILD_TESTING)
             set(qemu "")
             if(cpu STREQUAL "rv32i")
                 set(qemu ${PTASM_QEMU_SYSTEM_RISCV32})
+                set(board riscv-virt)
             elseif(cpu STREQUAL "or1k")
                 set(qemu ${PTASM_QEMU_SYSTEM_OR1K})
+                set(board or1k-virt)
             endif()
             if(qemu)
-                # SPEC-SEM-7, SPEC-SEM-18
+                # SPEC-SEM-7, SPEC-SEM-18, SPEC-SEM-30, SPEC-SEM-31
                 add_test(NAME semantics-qemu-${cpu}
                          COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/qemu_check.py
                                  $<TARGET_FILE:ptasm> ${CMAKE_CURRENT_SOURCE_DIR}/machines/${machine}.json
-                                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${cpu} ${qemu} ${cpu})
+                                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${cpu} ${qemu}
+                                 ${CMAKE_CURRENT_SOURCE_DIR}/machines/${board}.board.json)
                 set_tests_properties(semantics-qemu-${cpu} PROPERTIES LABELS "semantics;qemu" TIMEOUT 300)
             endif()
         endforeach()
@@ -1029,10 +1036,11 @@ if(BUILD_TESTING)
         add_test(NAME trace-self-test
                  COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_trace.py")
         # The validation kit, scripts/validate.py (plan 0.2:E13.T3), on a
-        # made-up ctest result and on programs of its own.
+        # made-up ctest result, on programs of its own, and on the shipped
+        # boards (plan 0.3:E6.T4).
         add_test(NAME validate-kit
                  COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_validate.py"
-                         $<TARGET_FILE:ptasm> ${PTASM_LLVM_MC})
+                         $<TARGET_FILE:ptasm> "${PTASM_LLVM_MC}" ${CMAKE_CURRENT_BINARY_DIR} $<TARGET_FILE:ptbsp>)
         # The change record (plan 0.2:E14.T5): every closed item's fields, and
         # docs/qualification/CHANGES.md current. Only where the plan's Ticket
         # files and issue logs are, which the published tree doesn't have.
@@ -1149,17 +1157,129 @@ endif()
 add_executable(ptasm src/cli/main.cpp)
 target_link_libraries(ptasm PRIVATE ptasm::core nlohmann_json::nlohmann_json)
 
+# ptbsp (plan 0.3:E6): board support from a board file; its own tool,
+# sharing libptasm.
+add_executable(ptbsp src/ptbsp/main.cpp src/ptbsp/LinkerScript.cpp src/ptbsp/StartCode.cpp)
+target_link_libraries(ptbsp PRIVATE ptasm::lib nlohmann_json::nlohmann_json CLI11::CLI11)
+target_compile_definitions(ptbsp PRIVATE PTASM_VERSION="${PTASM_VERSION}")
+
 # `cmake --install <build> --component ptasm`: the assembler, the machine
 # files a bare -m name finds (share/ptasm/machines, beside bin/), and the
 # licenses. (Without --component, the fetched dependencies' own install
 # rules add their headers and libraries, which ptasm doesn't need.)
 include(GNUInstallDirs)
-install(TARGETS ptasm RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ptasm)
+install(TARGETS ptasm ptbsp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ptasm)
 install(DIRECTORY machines/ DESTINATION ${CMAKE_INSTALL_DATADIR}/ptasm/machines COMPONENT ptasm
-        FILES_MATCHING PATTERN "*.json")
+        FILES_MATCHING PATTERN "*.json" PATTERN "*.start.asm" PATTERN "*.trap.asm")
 install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ptasm COMPONENT ptasm)
 install(FILES docs/ptasm.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1 COMPONENT ptasm)
 if(BUILD_TESTING)
+    # SPEC-BSP-1, SPEC-BSP-2
+    add_test(NAME ptbsp-cli
+             COMMAND ${CMAKE_COMMAND} -DPTBSP=$<TARGET_FILE:ptbsp> -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ptbsp-cli
+                     -DMACHINES=${CMAKE_CURRENT_SOURCE_DIR}/machines
+                     -DGOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/golden
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/cli.cmake)
+    set_tests_properties(ptbsp-cli PROPERTIES LABELS ptbsp)
+    # SPEC-BSP-3, SPEC-BSP-4, SPEC-BSP-5, SPEC-BSP-6: a program linked with
+    # ptbsp's script; RISC-V with both linkers, OR1K with GNU ld (ld.lld has
+    # no OR1K).
+    function(ptbsp_link_check name board cpu origin length text linker)
+        add_test(NAME ${name}
+                 COMMAND ${CMAKE_COMMAND} -DPTASM=$<TARGET_FILE:ptasm> -DPTBSP=$<TARGET_FILE:ptbsp>
+                         -DREADELF=${PTASM_READELF} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${name}
+                         -DBOARD=${board} -DCPU=${cpu}
+                         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/programs/${cpu}.asm
+                         -DORIGIN=${origin} -DLENGTH=${length} -DTEXT=${text} -DLINKER=${linker} ${ARGN}
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/link.cmake)
+        set_tests_properties(${name} PROPERTIES LABELS ptbsp)
+    endfunction()
+    if(PTASM_READELF AND PTASM_LLD)
+        ptbsp_link_check(ptbsp-link-rv32i-lld riscv-virt RV32I 0x80000000 0x8000000 0x80000000 ${PTASM_LLD}
+                         "-DGLOBAL_POINTER=__global_pointer$")
+    endif()
+    if(PTASM_READELF AND PTASM_RISCV_LD)
+        ptbsp_link_check(ptbsp-link-rv32i-gnu riscv-virt RV32I 0x80000000 0x8000000 0x80000000 ${PTASM_RISCV_LD}
+                         "-DGLOBAL_POINTER=__global_pointer$" -DLINKER_FLAGS=-melf32lriscv)
+    endif()
+    # SPEC-BSP-7, SPEC-BSP-8: start-up code run on QEMU from reset: a main
+    # checking .data was copied and .bss cleared (linked so .data must be
+    # copied), and one returning 3, QEMU's exit status.
+    function(ptbsp_run_check name board cpu main status qemu machine linker flags compile)
+        add_test(NAME ${name}
+                 COMMAND ${CMAKE_COMMAND} -DPTASM=$<TARGET_FILE:ptasm> -DPTBSP=$<TARGET_FILE:ptbsp>
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${name} -DBOARD=${board} -DCPU=${cpu}
+                         -DMAIN=${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/programs/${main}
+                         -DSTATUS=${status} -DQEMU=${qemu} "-DMACHINE=${machine}" -DLINKER=${linker}
+                         "-DLINKER_FLAGS=${flags}" "-DCOMPILE=${compile}"
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/run.cmake)
+        set_tests_properties(${name} PROPERTIES LABELS "ptbsp;qemu" TIMEOUT 60)
+    endfunction()
+    if(PTASM_OR1K_LD AND PTASM_QEMU_SYSTEM_OR1K)
+        ptbsp_run_check(ptbsp-run-or1k or1k-virt OR1K OR1K-main.asm 0 ${PTASM_QEMU_SYSTEM_OR1K} "-M;virt"
+                        ${PTASM_OR1K_LD} --defsym=__data_source=source "")
+        ptbsp_run_check(ptbsp-run-or1k-exit3 or1k-virt OR1K OR1K-exit3.asm 3 ${PTASM_QEMU_SYSTEM_OR1K} "-M;virt"
+                        ${PTASM_OR1K_LD} "" "")
+        # SPEC-BSP-8: a status with bits above the exit code's width exits 255.
+        foreach(status 256 4608)
+            ptbsp_run_check(ptbsp-run-or1k-exit${status} or1k-virt OR1K OR1K-exit${status}.asm 255
+                            ${PTASM_QEMU_SYSTEM_OR1K} "-M;virt" ${PTASM_OR1K_LD} "" "")
+        endforeach()
+        # SPEC-BSP-9, SPEC-BSP-10: a tick interrupt reaches its handler (plan 0.3:E6.T3).
+        ptbsp_run_check(ptbsp-run-or1k-timer or1k-virt OR1K OR1K-timer.asm 0 ${PTASM_QEMU_SYSTEM_OR1K} "-M;virt"
+                        ${PTASM_OR1K_LD} "" "")
+        # SPEC-BSP-9: an unhandled illegal instruction exits 128 + 7; SPEC-BSP-10: a syscall
+        # handler's change to the frame comes back.
+        ptbsp_run_check(ptbsp-run-or1k-illegal or1k-virt OR1K OR1K-illegal.asm 135 ${PTASM_QEMU_SYSTEM_OR1K} "-M;virt"
+                        ${PTASM_OR1K_LD} "" "")
+        ptbsp_run_check(ptbsp-run-or1k-syscall or1k-virt OR1K OR1K-syscall.asm 0 ${PTASM_QEMU_SYSTEM_OR1K} "-M;virt"
+                        ${PTASM_OR1K_LD} "" "")
+    endif()
+    # The same with a main in C, built freestanding: a compiler's code started
+    # by ptbsp's start-up code.
+    if(PTASM_OR1K_GCC AND PTASM_OR1K_LD AND PTASM_QEMU_SYSTEM_OR1K)
+        ptbsp_run_check(ptbsp-run-or1k-c or1k-virt OR1K main.c 0 ${PTASM_QEMU_SYSTEM_OR1K} "-M;virt"
+                        ${PTASM_OR1K_LD} --defsym=__data_source=source "${PTASM_OR1K_GCC};-ffreestanding;-O2")
+        # SPEC-BSP-9, SPEC-BSP-10: a handler in C takes the frame.
+        ptbsp_run_check(ptbsp-run-or1k-c-syscall or1k-virt OR1K syscall.c 0 ${PTASM_QEMU_SYSTEM_OR1K} "-M;virt"
+                        ${PTASM_OR1K_LD} "" "${PTASM_OR1K_GCC};-ffreestanding;-O2")
+    endif()
+    if(PTASM_RISCV_LD AND PTASM_QEMU_SYSTEM_RISCV32)
+        ptbsp_run_check(ptbsp-run-rv32i riscv-virt RV32I RV32I-main.asm 0 ${PTASM_QEMU_SYSTEM_RISCV32}
+                        "-M;virt;-bios;none" ${PTASM_RISCV_LD} "-melf32lriscv;--defsym=__data_source=source" "")
+        ptbsp_run_check(ptbsp-run-rv32i-exit3 riscv-virt RV32I RV32I-exit3.asm 3 ${PTASM_QEMU_SYSTEM_RISCV32}
+                        "-M;virt;-bios;none" ${PTASM_RISCV_LD} -melf32lriscv "")
+        # SPEC-BSP-8: a status with bits above the exit code's width exits 255.
+        foreach(status 256 4608)
+            ptbsp_run_check(ptbsp-run-rv32i-exit${status} riscv-virt RV32I RV32I-exit${status}.asm 255
+                            ${PTASM_QEMU_SYSTEM_RISCV32} "-M;virt;-bios;none" ${PTASM_RISCV_LD} -melf32lriscv "")
+        endforeach()
+        # SPEC-BSP-9, SPEC-BSP-10: a machine timer interrupt reaches its handler (plan 0.3:E6.T3).
+        ptbsp_run_check(ptbsp-run-rv32i-timer riscv-virt RV32I RV32I-timer.asm 0 ${PTASM_QEMU_SYSTEM_RISCV32}
+                        "-M;virt;-bios;none" ${PTASM_RISCV_LD} -melf32lriscv "")
+        # SPEC-BSP-9: an unhandled illegal instruction exits 128 + 2; SPEC-BSP-10: a syscall
+        # handler's changes to the frame, its PC too, come back.
+        ptbsp_run_check(ptbsp-run-rv32i-illegal riscv-virt RV32I RV32I-illegal.asm 130 ${PTASM_QEMU_SYSTEM_RISCV32}
+                        "-M;virt;-bios;none" ${PTASM_RISCV_LD} -melf32lriscv "")
+        ptbsp_run_check(ptbsp-run-rv32i-syscall riscv-virt RV32I RV32I-syscall.asm 0 ${PTASM_QEMU_SYSTEM_RISCV32}
+                        "-M;virt;-bios;none" ${PTASM_RISCV_LD} -melf32lriscv "")
+    endif()
+    if(PTASM_LLD AND PTASM_QEMU_SYSTEM_RISCV32)
+        ptbsp_run_check(ptbsp-run-rv32i-lld riscv-virt RV32I RV32I-main.asm 0 ${PTASM_QEMU_SYSTEM_RISCV32}
+                        "-M;virt;-bios;none" ${PTASM_LLD} --defsym=__data_source=source "")
+    endif()
+    if(PTASM_CLANG_TARGETS MATCHES "riscv32" AND PTASM_LLD AND PTASM_QEMU_SYSTEM_RISCV32)
+        ptbsp_run_check(ptbsp-run-rv32i-c riscv-virt RV32I main.c 0 ${PTASM_QEMU_SYSTEM_RISCV32}
+                        "-M;virt;-bios;none" ${PTASM_LLD} --defsym=__data_source=source
+                        "${PTASM_CLANG};--target=riscv32-unknown-elf;-march=rv32i;-mabi=ilp32;-ffreestanding;-O2")
+        ptbsp_run_check(ptbsp-run-rv32i-c-syscall riscv-virt RV32I syscall.c 0 ${PTASM_QEMU_SYSTEM_RISCV32}
+                        "-M;virt;-bios;none" ${PTASM_LLD} ""
+                        "${PTASM_CLANG};--target=riscv32-unknown-elf;-march=rv32i;-mabi=ilp32;-ffreestanding;-O2")
+    endif()
+    if(PTASM_READELF AND PTASM_OR1K_LD)
+        ptbsp_link_check(ptbsp-link-or1k or1k-virt OR1K 0x0 0x8000000 0xF00 ${PTASM_OR1K_LD}
+                         -DRESET=0x100)
+    endif()
     # SPEC-CLI-2
     add_test(NAME install-finds-machines
              COMMAND ${CMAKE_COMMAND}
@@ -1167,6 +1287,11 @@ if(BUILD_TESTING)
                      -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/examples/SAP-1.asm
                      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/install-check
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/install_check.cmake)
+    # The citation names the version being built (plan 0.3:E9.T1).
+    add_test(NAME citation-version
+             COMMAND ${CMAKE_COMMAND} -DFILE=${CMAKE_CURRENT_SOURCE_DIR}/CITATION.cff
+                     -DVERSION=${PTASM_VERSION}
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/citation.cmake)
 endif()
 
 # --- run-my-source: fast-iteration build mode. Builds only the `ptasm`
@@ -1176,7 +1301,7 @@ endif()
 # targets (SAP-1, AMD64, TESTCPU-0, ...). Edit those two files freely; also
 # wired into ctest (see tests/test_examples.cpp) as a golden-file check.
 add_custom_target(run-my-source
-    COMMAND ptasm "${CMAKE_CURRENT_SOURCE_DIR}/examples/my-source.asm" -m "${CMAKE_CURRENT_SOURCE_DIR}/machines/my-cpu.json"
+    COMMAND ptasm "${CMAKE_CURRENT_SOURCE_DIR}/examples/my-source.asm" -m "${CMAKE_CURRENT_SOURCE_DIR}/machines/my-cpu.json" -f bin
     DEPENDS ptasm
     COMMENT "Assembling examples/my-source.asm against machines/my-cpu.json only -- skips the test suite and parser regen"
     VERBATIM

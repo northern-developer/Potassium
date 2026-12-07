@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ptasm board file: a processor, its memory map and its devices",
+  "description": "<board>.board.json (plan 0.3:E1.T3), beside its processor's machine and system files and devices.json. Structure only: ptasm --check-board checks every name.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["processor", "memory", "devices"],
+  "$defs": {
+    "number": { "oneOf": [ { "type": "integer", "minimum": 0 }, { "type": "string", "pattern": "^(0[xX][0-9A-Fa-f]+|[0-9]+[KMG]?)$" } ] },
+    "irq": {
+      "type": "object", "additionalProperties": false, "required": ["to"],
+      "properties": {
+        "to": { "type": "string", "description": "A device of the board, or \"cpu.<input>\", an input of the system file's interrupts." },
+        "line": { "type": "integer", "minimum": 0, "description": "The receiver's line, when it has lines." }
+      }
+    }
+  },
+  "properties": {
+    "$schema": { "type": "string" },
+    "format": { "const": 1 },
+    "processor": { "type": "string", "description": "Its cpu file, as -m names it, beside this file." },
+    "model": { "type": "string", "description": "A model of the cpu file." },
+    "cpus": { "const": 1 },
+    "clockHz": { "$ref": "#/$defs/number" },
+    "memory": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false, "required": ["base", "size", "kind"],
+        "properties": {
+          "base": { "$ref": "#/$defs/number" },
+          "size": { "$ref": "#/$defs/number", "description": "Its bytes, as the board is run: \"128M\"." },
+          "kind": { "enum": ["ram", "rom", "flash"] }
+        }
+      }
+    },
+    "devices": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false, "required": ["type", "base"],
+        "properties": {
+          "type": { "type": "string", "description": "A type of devices.json." },
+          "base": { "$ref": "#/$defs/number" },
+          "size": { "$ref": "#/$defs/number", "description": "The type's, unless given." },
+          "scale": { "type": "integer", "minimum": 1, "description": "The type's, unless given." },
+          "irq": { "oneOf": [ { "$ref": "#/$defs/irq" }, { "type": "object", "additionalProperties": { "$ref": "#/$defs/irq" }, "description": "Each of the type's outputs by name." } ] },
+          "props": { "type": "object", "additionalProperties": { "$ref": "#/$defs/number" } },
+          "byteOrder": { "enum": ["little", "big"], "description": "The processor's, unless given." }
+        }
+      }
+    },
+    "console": { "type": "string", "description": "The device text goes out on." },
+    "stop": { "type": "string", "description": "The device a run ends with: its pass and fail values." },
+    "load": { "type": "string", "description": "The ram region a program is linked and loaded into." }
+  }
+}

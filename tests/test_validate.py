@@ -3,7 +3,7 @@
 from a made-up ctest result, and the checks of a program. The IDs here
 are built from parts, so this file cites none itself.
 
-Usage: test_validate.py PTASM [LLVM_MC]"""
+Usage: test_validate.py PTASM [LLVM_MC [BUILD PTBSP]]"""
 
 import pathlib
 import shutil
@@ -70,11 +70,43 @@ with tempfile.TemporaryDirectory() as folder:
     expect("no disassembler for SAP-1", "| round trip | not available |" in report, report)
     expect("no reference for SAP-1", "| reference | not available |" in report, report)
 
-llvm_mc = sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].endswith("NOTFOUND") else shutil.which("llvm-mc")
+llvm_mc = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] and not sys.argv[2].endswith("NOTFOUND") else shutil.which("llvm-mc")
 if llvm_mc:
     with tempfile.TemporaryDirectory() as folder:
         code, report = validate(folder, "--program", f"{ROOT}/tests/compiler/directives.s,AMD64")
         expect("AMD64 against llvm-mc", code == 0 and "| reference | pass | llvm-mc: match" in report, report)
+
+# A board (plan 0.3:E6.T4): ptbsp's files written twice and compared, linked
+# with the kit's own program and laid out as the board says, and run on
+# QEMU's model of the board, with tools from the build's cache.
+build = sys.argv[3] if len(sys.argv) > 4 else None
+ptbsp = sys.argv[4] if len(sys.argv) > 4 else None
+if build and ptbsp:
+    with tempfile.TemporaryDirectory() as folder:
+        results = pathlib.Path(folder) / "ctest.xml"
+        results.write_text(JUNIT, encoding="utf-8")
+        code, report = validate(folder, "--build", build, "--results", str(results), "--ptbsp", ptbsp,
+                                "--board", "riscv-virt", "--board", "or1k-virt")
+        for board in ("riscv-virt", "or1k-virt"):
+            expect(f"{board}: determinism", f"| `{board}` | determinism | pass |" in report, report[-3000:])
+            expect(f"{board}: layout", f"| `{board}` | layout | pass |" in report
+                   or f"| `{board}` | layout | not available |" in report, report[-3000:])
+            expect(f"{board}: UC5 pre-filled", "| UC5: ptbsp's files in the item |" in report, "")
+            expect(f"{board}: run", f"| `{board}` | run | pass |" in report
+                   or f"| `{board}` | run | not available |" in report, report[-3000:])
+    with tempfile.TemporaryDirectory() as folder:
+        # A board QEMU doesn't model: its own name, so no run, but determinism still.
+        board = pathlib.Path(folder) / "board"
+        board.mkdir()
+        for name in ("RV32I.json", "RV32I.system.json", "RV32I.start.asm", "RV32I.trap.asm", "devices.json"):
+            shutil.copy(ROOT / "machines" / name, board / name)
+        shutil.copy(ROOT / "machines" / "riscv-virt.board.json", board / "mine.board.json")
+        code, report = validate(folder, "--ptbsp", ptbsp, "--board", str(board / "mine.board.json"))
+        expect("a user's board: determinism", "| `mine` | determinism | pass |" in report, report[-2000:])
+        expect("a user's board: no run", "| `mine` | run | not available |" in report, report[-2000:])
+    with tempfile.TemporaryDirectory() as folder:
+        code, report = validate(folder, "--ptbsp", ptbsp, "--board", "no-such-board")
+        expect("a missing board fails", code == 1 and "| `no-such-board` | ptbsp | FAIL |" in report, report[-2000:])
 
 # Which known defects a version still has: KD-12 (0.2.3 - 0.2.4, fixed in 0.2.5).
 spec = __import__("importlib.util").util.spec_from_file_location("validate", ROOT / "scripts" / "validate.py")
@@ -82,8 +114,10 @@ validate_module = __import__("importlib.util").util.module_from_spec(spec)
 spec.loader.exec_module(validate_module)
 older = [row[0] for row in validate_module.unresolved_defects((0, 2, 4))]
 expect("0.2.4 still has KD-12", "KD-" + "12" in older, older)
-expect("0.2.5 has none of them", validate_module.unresolved_defects((0, 2, 5)) == [],
-       validate_module.unresolved_defects((0, 2, 5)))
+newest = [row[0] for row in validate_module.unresolved_defects((0, 2, 5))]
+expect("0.2.5 has only KD-13", newest == ["KD-" + "13"], newest)
+expect("0.3.1 has none of them", validate_module.unresolved_defects((0, 3, 1)) == [],
+       validate_module.unresolved_defects((0, 3, 1)))
 
 for failure in failures:
     print(failure)

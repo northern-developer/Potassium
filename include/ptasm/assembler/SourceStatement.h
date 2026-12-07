@@ -79,6 +79,11 @@ struct SymbolSize { // .SIZE name, expr: evaluated after layout
     std::vector<Term> terms;
 };
 struct Local { // .LOCAL name
+    size_t line{};
+    std::string name;
+};
+struct Weak { // .weak name: global, bound STB_WEAK
+    size_t line{};
     std::string name;
 };
 struct Common { // .COMM name, size[, align]: in .bss when .LOCAL, else a common symbol
@@ -100,6 +105,10 @@ struct ElfFlag { // a machine file's e_flags directive, OR1K's .nodelay (plan 0.
 struct Pic { // .option pic / .option nopic: what isPic() tests from here on (plan 0.2:E2.A5)
     size_t line{};
     bool on = false;
+};
+struct OptionStack { // .option push / .option pop: Pic's state saved or restored (plan 0.3:E7.A2)
+    size_t line{};
+    bool push = false;
 };
 struct Attribute { // .attribute tag, value: a build attribute (plan 0.2:E2.T2)
     size_t line{};
@@ -136,6 +145,6 @@ struct Trace {
 using SourceStatement = std::variant<Statement, directive::Label, directive::Org, directive::Equ, directive::Set, directive::Global,
                                      directive::Extern, directive::Section, directive::Align, directive::Space,
                                      directive::Trace, directive::SymbolType, directive::SymbolSize,
-                                     directive::Local, directive::Common, directive::File, directive::Ident,
+                                     directive::Local, directive::Weak, directive::Common, directive::File, directive::Ident,
                                      directive::Cfi, directive::Attribute, directive::ElfFlag,
-                                     directive::Pic>;
+                                     directive::Pic, directive::OptionStack>;

@@ -35,7 +35,9 @@ The register list names them as GNU as does (plan 0.2:E2.T2): `x0`-`x31`,
 and the ABI names as aliases -- `zero` `ra` `sp` `gp` `tp` `t0`-`t2`
 `s0`/`fp` `s1` `a0`-`a7` `s2`-`s11` `t3`-`t6` -- so none of them can be a
 label. `R<n>` is register n as on every CPU. GNU as's syntax is read in
-Intel syntax: `sw ra, 12(sp)`, `lw a0, %lo(x)(a1)`, `(a1)` as `0(a1)`.
+Intel syntax: `sw ra, 12(sp)`, `lw a0, %lo(x)(a1)`, `(a1)` as `0(a1)`. A
+`.s` file is read so without `-s` (`syntaxes.intel.extensions`, plan
+0.3:E7.A4).
 
 GNU as's RISC-V directives (`syntaxes.gas`): `.word` is 4 bytes, `.align
 n` 2 to the power n. `.attribute` writes `.riscv.attributes` as GNU as
@@ -139,8 +141,36 @@ sources need (clang writes `mret` for an interrupt handler):
 | `WFI` | `0x10500073`: wait for an interrupt |
 | `FENCE.I` | `0x0000100F`: make earlier stores visible to instruction fetch |
 
-Their semantics are a helper each (`helper(mret)`, ...) until the system
-layer can say what they do to the machine (0.3:E1.T2). GNU as needs
+`MRET`'s and `SRET`'s semantics are the privileged spec's, on
+`mstatus`'s fields (`sstatus` being a view of them); `priv`, the current
+mode, is a hidden register. `MRET`, run only in machine mode
+(`"privileged": "machine"`): `if(setcc(mstatus.MPP, 3, ne),
+set(mstatus.MPRV, 0)); set(PC, mepc); set(priv, mstatus.MPP);
+set(mstatus.MIE, mstatus.MPIE); set(mstatus.MPIE, 1); set(mstatus.MPP,
+0)`. `SRET`, from supervisor mode up, and illegal in supervisor mode when
+`mstatus.TSR` is set: `set(PC, sepc); set(priv, mstatus.SPP)`, then the
+same for `SIE`, `SPIE` and `SPP`, and `MPRV` cleared. Both are `"flow":
+"eret"` (0.3:E1.T2). `WFI` stays a helper: its user-mode rule depends on
+an implementation's time limit.
+
+`RV32I.system.json` (0.3:E1.T1) follows the privileged spec where it
+decides, and QEMU and Ibex where it leaves a choice: reset in machine
+mode, `misa` 0x40000100 (RV32I) and read-only, every other register 0;
+`ecall`'s cause 8, 9 or 11 by the mode; `mepc` the instruction itself;
+`mtval` the instruction's bits for an illegal instruction, the PC for
+`ebreak` (Ibex writes 0), 0 for `ecall`. A misaligned load or store
+doesn't trap (QEMU's default CPU has `zicclsm`; Ibex splits the access);
+the spec leaves it to the implementation. A CSR's access is its
+address's (bits 9:8 the lowest mode, 11:10 = 3 read-only); an address
+with no CSR is an illegal instruction. Its interrupt inputs
+(0.3:E1.T3) are the machine and supervisor software, timer and external
+interrupts, causes 3, 7, 11 and 1, 5, 9, with `mcause.Interrupt` set,
+taken in the spec's order (MEI, MSI, MTI, SEI, SSI, STI), each enabled
+in `mie` and pending in `mip`; `mtvec`'s vectored mode isn't described
+yet. `riscv-virt.board.json` (SPEC §6.13) describes QEMU's riscv `virt`
+machine in part, with the `bare-metal` model: RAM at `0x80000000`, the
+test device at `0x100000`, the CLINT (timer and software interrupts),
+the PLIC, and a 16550 at `0x10000000` on PLIC line 10. GNU as needs
 `-march=..._zifencei` for `fence.i`; llvm-mc `-mattr=+zifencei`; both
 take the privileged ones with no flag.
 
@@ -161,8 +191,11 @@ removed from the spec (`ustatus`, `uie`, `utvec`, `uscratch`, `uepc`,
 `ucause`, `utval`, `uip`, `sedeleg`, `sideleg`), and llvm-mc alone its
 deprecated aliases (`mbadaddr`, `sbadaddr`, `sptbr`); ptasm takes
 neither. A CSR's name is the CSR only in a CSR operand and may be a
-label (`time:`), as in both. The semantics are helpers (`csrrw` ...),
-declared with side effects.
+label (`time:`), as in both. The semantics reach a CSR as `reg(csr,
+csr)` in the space `csr` of 12-bit addresses, and `number(rs1)` and
+`number(rd)` say when there is no write or no read (plan 0.3:E1.T1):
+`csrrs` and `csrrc` write only when `rs1` isn't x0 (their `i` forms
+when `zimm` isn't 0), `csrrw` reads only when `rd` isn't x0.
 
 **Semantics** (SPEC §6.9): every instruction has them, mostly as mode
 set templates filled by `semArgs`; `LUI` has one per form. `ECALL` and

@@ -132,6 +132,9 @@ registered only when the tools it needs are found:
 | Check | What it proves | Needs |
 |---|---|---|
 | `cli-errors-block-output` | Exit codes, no output on error, `-w`, missing files | -- |
+| `ptbsp-cli` (label `ptbsp`) | `ptbsp`'s command line: a board by name and by path, a board with a problem (reported, nothing written), `--version`, `--help` (`tests/ptbsp/cli.cmake`) | -- |
+| `ptbsp-link-rv32i-lld`, `ptbsp-link-rv32i-gnu`, `ptbsp-link-or1k` (label `ptbsp`) | A program assembled by ptasm, linked with `ptbsp`'s script (RISC-V by ld.lld and GNU ld, OR1K by GNU ld): no warning; each section and symbol where SPEC-ptbsp.md puts it; two segments, code and data; `.bss` takes no room (`tests/ptbsp/link.cmake`) | ld.lld, `riscv64-unknown-elf-ld`, `or1k-elf-ld`, `readelf` |
+| `ptbsp-run-or1k`, `ptbsp-run-or1k-exit3`, `ptbsp-run-rv32i`, `ptbsp-run-rv32i-exit3`, `ptbsp-run-rv32i-lld`, `ptbsp-run-or1k-c`, `ptbsp-run-rv32i-c` (labels `ptbsp`, `qemu`) | `ptbsp`'s start-up code and linker script, with a `main` in ptasm assembly, run on QEMU's system emulator from reset (the program loaded with no CPU named): `main` checks `.data` was copied (linked with `--defsym __data_source=source`, so it must be) and `.bss` cleared, refills `.bss` and runs `_start` again; exit status 0; and a `main` returning 3, exit status 3 (`tests/ptbsp/run.cmake`); RV32I linked by GNU ld and ld.lld; the `-c` ones with a `main` in C (`tests/ptbsp/programs/main.c`), built freestanding | `or1k-elf-ld`, `riscv64-unknown-elf-ld`, ld.lld, `qemu-system-or1k`, `qemu-system-riscv32`; for C, `or1k-elf-gcc` and clang with RISC-V |
 | `cli-options` | The options only the binary shows: a quiet successful run, `-p` and `--org`, `-v`, `-I` with `--semantics` and `--origins`, `--dump-machine`, `-g` with a format other than `elf` (`tests/cmake/cli_options.cmake`) | -- |
 | `ident-rv32i`, `ident-testcpu-0` | ptasm's identity (SPEC §8) in ELF's `.comment`, the S0 header and the listing's first line, built independently from the version, commit, machine and `--dump-machine`'s SHA-256; none in Intel HEX; none anywhere with `--no-ident` | -- |
 | `machine-file-includes` | A machine file that includes another assembles the same; `-MD` names both files | -- |
@@ -163,13 +166,14 @@ registered only when the tools it needs are found:
 | `debug-lldb-backtrace-qemu` (label `debug`) | A backtrace through a call chain by ptasm's `.eh_frame`, in LLDB under QEMU (under Renode, LLDB doesn't unwind past frame 0 even for GNU as's object) | as below, `qemu-system-riscv32` |
 | `debug-lldb-qemu`, `debug-lldb-renode` (label `debug`) | A `-g` RV32I program (`tests/debug/count.asm`), linked at RAM, debugged in LLDB through the emulator's GDB server: a breakpoint by source line, registers, a step to the next line (`tests/debug/debug_session.py`, `session.lldb`) | LLDB, GNU `ld` for RISC-V, Python; `qemu-system-riscv32` or Renode |
 | `semantics-rv32i`, `semantics-or1k`, `semantics-testcpu-0`, and `-fail` of each (label `semantics`) | The programs in `tests/semantics/<cpu>/` run from the CPU's micro-ops and meet their `; expect:` lines; those in `<cpu>-fail/` must each fail (`tests/semantics/ptsem.py`) | Python |
-| `semantics-qemu-rv32i`, `semantics-qemu-or1k` (labels `semantics`, `qemu`) | The same programs at the board's RAM address (`--org`), run by the tester and by QEMU's system emulator from the same bytes: every register, the flags and every byte stored must agree (`tests/semantics/qemu_check.py`, through QEMU's GDB server) | `qemu-system-riscv32`, `qemu-system-or1k`, Python |
+| `semantics-qemu-rv32i`, `semantics-qemu-or1k` (labels `semantics`, `qemu`) | The same programs at the base of the board file's `load` region (`machines/riscv-virt.board.json`, `or1k-virt`; `--org`; one that places itself with `.ORG` says where in a `; org:` comment), run by the tester and by QEMU's system emulator from the same bytes: every register, the flags and every byte stored must agree (`tests/semantics/qemu_check.py`, through QEMU's GDB server) | `qemu-system-riscv32`, `qemu-system-or1k`, Python |
 | `abi-rv32i`, `abi-or1k` (label `abi`) | The machine file's `abi` block against the CPU's GCC: C types, argument, return and callee-saved registers, struct return, exception-handling registers, stack alignment, the breakpoint (`tests/abi/check-abi.py`); it lists what it can't probe | GCC and `objdump` for the CPU, Python |
 | `perf-scaling-rv32i` (labels `release`, `perf`) | 4N blocks of RV32I code cost about 4 times N blocks (callgrind's instruction count, the machine file's loading taken off): the assembler stays linear (`tests/perf/scaling.py`) | Valgrind, Python; the `release` preset |
 | `debug-info-verifies` | Every example with an `elf` block, assembled with `-g`, passes `llvm-dwarfdump --verify` | `llvm-dwarfdump` |
-| `cpu-json-schema` | Every `machines/*.json` against `machines/cpu_schema.json` (`tests/check-cpu-json.py`) | Python, `jsonschema` |
+| `cpu-json-schema` | Every `machines/*.json` against `machines/cpu_schema.json`, and each `<CPU>.system.json` against `machines/system_schema.json` (`tests/check-cpu-json.py`) | Python, `jsonschema` |
 | `ticket-tracker-in-sync` | Every `plan/<V.R>/README.md` table matches its plan files (`scripts/update-tracker.py --check`) | Python |
 | `sbom-in-sync` | `docs/qualification/sbom.cdx.json` is what `scripts/gen-sbom.py` writes | Python |
+| `citation-version` | `CITATION.cff` names the version being built | -- |
 | `spec-trace`, `trace-self-test` | Every SPEC requirement ID tested or marked inspection, and `TRACE.md` current (below, "Requirement IDs"); then `trace.py`'s own tests | Python |
 | `validate-kit` | The validation kit (`scripts/validate.py`, below) on a made-up `ctest` result and on programs of its own | Python |
 | `change-record`, `records-self-test` | Every closed plan item names its type, requirements, tests and release, each requirement and test existing, and `docs/qualification/CHANGES.md` current (`scripts/records.py --check`; only where the plan's Ticket files are); then `records.py`'s own tests | Python |
@@ -199,7 +203,8 @@ then the results below and the known defects this version still has:
 
 ```sh
 python3 scripts/validate.py --ptasm build/default/ptasm --build build/test \
-    --program firmware/main.s,RV32I --program firmware/start.s,RV32I --out validation.md
+    --program firmware/main.s,RV32I --program firmware/start.s,RV32I \
+    --board firmware/myboard.board.json --out validation.md
 ```
 
 - **Versions**: ptasm's, and every tool the build found (from its
@@ -212,8 +217,20 @@ python3 scripts/validate.py --ptasm build/default/ptasm --build build/test \
   each assembled twice and compared (determinism); then compared,
   whole object, with the CPU's reference assembler (AMD64: llvm-mc;
   RV32I and OR1K: GNU as), or, without one, decoded by an independent
-  disassembler (I386, MSP430; plain instruction sources only). A check
-  with no tool here is "not available", never passed.
+  disassembler (I386, MSP430; plain instruction sources only).
+- **Your boards** (`--board BOARD[,LINKER]`, repeatable; `--ptbsp`, default
+  the `ptbsp` beside `--ptasm`): `ptbsp`'s files for the board, a bare
+  name or a path as `ptbsp` takes it (`docs/SPEC-ptbsp.md`): written twice
+  and compared (determinism); assembled with the kit's own program for
+  the processor and linked by your linker (default: the build's, GNU ld,
+  or ld.lld for RV32I), every loaded section checked to be inside the
+  board's load region and code at the reset address and each fixed
+  vector (layout); and, for a board QEMU models (`riscv-virt`,
+  `or1k-virt`), run from reset through a timer interrupt to exit 0
+  (run). Your own board has no run here: test the item on the target
+  (`docs/SAFETY_MANUAL.md`, AoU-16).
+
+A check with no tool here is "not available", never passed.
 
 It exits 1 if anything failed.
 
@@ -221,8 +238,10 @@ It exits 1 if anything failed.
 
 Each statement in `docs/SPEC.md` that a test can pass or fail opens with
 an ID, `[SPEC-<AREA>-<n>]` (`[SPEC-DIR-12]`): the area is SPEC's section
-(`CLI`, `SRC`, `EXPR`, `DIR`, `SEC`, `MF`, `SEM`, `ENC`, `OUT`, `ELF`,
-`LST`, `DIAG`, `LIM`), the number the next unused in it. An ID is never
+(`CLI`, `SRC`, `EXPR`, `DIR`, `SEC`, `MF`, `SEM`, `SYS`, `BRD`, `ENC`,
+`OUT`, `ELF`, `LST`, `DIAG`, `LIM`), the number the next unused in it.
+The other tools' specifications, `docs/SPEC-<tool>.md` (`ptbsp`'s area
+`BSP`), share the same ID space. An ID is never
 reused or renumbered: one taken out of SPEC is listed under "Retired
 requirement IDs" with what replaced it. A statement checked by reading
 rather than a test is `[SPEC-<AREA>-<n>; inspection]`.
@@ -266,6 +285,8 @@ exact call the test makes:
 - For a writer golden (`-f bin`/`hex`/`srec`/`elf`, `-l`), add
   `--no-ident` and redirect that output as is: the test's writer names
   no ptasm, so a new version or commit doesn't change the golden file.
+- For `ptbsp`'s linker scripts, `ptbsp BOARD -o DIR`, then copy
+  `DIR/link.ld` to `tests/ptbsp/golden/BOARD.ld`; it names no version.
 
 Then run `scripts/verify.sh --allow-golden-changes` -- the `asan` preset
 as well as `test`: several real bugs here showed up only under `asan`.
@@ -332,6 +353,8 @@ nothing changes. `PTASM_PROTOTYPE_DIR` points it elsewhere.
   stands: CLI, source language, directives, sections, the cpu.json
   format, encoding, output formats and diagnostics. Update it with any
   behavior change.
+- **`docs/SPEC-ptbsp.md`** -- the same for `ptbsp`, the board-support
+  tool: its command line and each file it writes.
 - **`docs/VERIFICATION.md`** -- how ptasm is verified: the levels of
   testing, the tiers each change and release must pass, the tools, the
   quality-assurance rules, and each release's verification report.

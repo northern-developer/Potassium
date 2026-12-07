@@ -412,13 +412,37 @@ void readDwarf(const nlohmann::json& value, Register& entry, const std::string& 
     entry.dwarf = dwarf;
 }
 
+void readHidden(const nlohmann::json& value, Register& entry, const std::string& context, Problems& problems) {
+    if (!value.contains("hidden")) {
+        return;
+    }
+    if (value.at("hidden").is_boolean()) {
+        entry.hidden = value.at("hidden").get<bool>();
+    } else {
+        problems.push_back(context + R"(: "hidden" must be true or false)");
+    }
+}
+
+// What reaches a register: a number, a space's address, being the PC, or
+// nothing but the semantics (hidden).
+void checkReach(const Register& entry, const std::string& context, Problems& problems) {
+    if (entry.hidden && (entry.number || !entry.space.empty() || !entry.role.empty())) {
+        problems.push_back(context + R"(: a "hidden" register has no "number", "space" or "role": only the )"
+                                     R"(semantics and the system file reach it)");
+    } else if (!entry.number && entry.space.empty() && entry.role != "pc" && !entry.hidden) {
+        problems.push_back(context + R"(: needs a "number", or a "space" and "index", or "role": "pc", or )"
+                                     R"("hidden": true)");
+    }
+}
+
 // The long form's keys, each read into `entry`.
 void readRegisterObject(const nlohmann::json& value, Register& entry, const std::string& context,
                         Problems& problems) {
     reportUnknownKeys(value,
                       {"number", "bits", "role", "const", "space", "index", "parent", "lsb", "writes", "alias", "flags",
-                       "requires", "dwarf"},
+                       "requires", "dwarf", "hidden"},
                       context, problems);
+    readHidden(value, entry, context, problems);
     if (value.contains("requires")) {
         if (value.at("requires").is_string()) {
             entry.required = value.at("requires").get<std::string>();
@@ -499,9 +523,7 @@ void checkRegister(const Register& entry, const Description& description, const 
     if (!entry.space.empty() && entry.number) {
         problems.push_back(context + R"(: a register in a "space" has an "index" there, not a "number")");
     }
-    if (!entry.number && entry.space.empty() && entry.role != "pc") {
-        problems.push_back(context + R"(: needs a "number", or a "space" and "index", or "role": "pc")");
-    }
+    checkReach(entry, context, problems);
     if (entry.parent.empty() != (entry.writes == Writes::none)) {
         problems.push_back(context + R"(: "parent" and "writes" go together)");
     }
@@ -592,6 +614,58 @@ void linkRegisters(std::vector<Register>& registers, Problems& problems) {
 }
 
 // "registers": each name, its number (short form) or an object.
+// "spaces": {"spr": {"bits": 16}}: each register space, declared before
+// a register, a form or the semantics names it (plan 0.3:E1.T1).
+void readSpaces(const nlohmann::json& json, Machine& machine, Problems& problems) {
+    if (!json.contains("spaces")) {
+        return;
+    }
+    ProblemsAt const scope(problems, "/spaces");
+    if (!json.at("spaces").is_object()) {
+        problems.emplace_back(R"("spaces" must be an object: each register space by its name, as "spr": {"bits": 16})");
+        return;
+    }
+    for (const auto& [name, value] : json.at("spaces").items()) {
+        std::string const context = "space \"" + name + "\"";
+        if (!isRegisterName(name)) {
+            problems.push_back(context + ": a space's name is a letter, then letters, digits and '_'");
+            continue;
+        }
+        if (!value.is_object()) {
+            problems.push_back(context + R"(: must be an object, as {"bits": 16})");
+            continue;
+        }
+        reportUnknownKeys(value, {"bits"}, context, problems);
+        Space space;
+        if (value.contains("bits") && value.at("bits").is_number_integer()) {
+            space.bits = value.at("bits").get<int>();
+        }
+        if (space.bits < 1 || space.bits > kMaxAddressBits) {
+            problems.push_back(context + R"(: "bits" must be between 1 and 64)");
+            continue;
+        }
+        machine.spaces[name] = space;
+    }
+}
+
+// Each register in a space names a declared one, at an index that fits it.
+void checkSpaces(const Machine& machine, Problems& problems) {
+    for (const Register& entry : machine.registers) {
+        if (entry.space.empty()) {
+            continue;
+        }
+        ProblemsAt const scope(problems, (nlohmann::json::json_pointer() / "registers" / entry.name).to_string());
+        std::string const context = "register '" + entry.name + "'";
+        auto const found = machine.spaces.find(entry.space);
+        if (found == machine.spaces.end()) {
+            problems.push_back(context + ": its space \"" + entry.space + R"(" isn't declared in "spaces")");
+        } else if (found->second.bits < kMaxAddressBits && entry.index >= (int64_t{1} << found->second.bits)) {
+            problems.push_back(context + ": index " + std::to_string(entry.index) + " doesn't fit the " +
+                               std::to_string(found->second.bits) + " bits of space \"" + entry.space + "\"");
+        }
+    }
+}
+
 void readRegisters(const nlohmann::json& json, Machine& machine, Problems& problems) {
     if (!json.contains("registers")) {
         return;
@@ -787,6 +861,30 @@ void readGas(const nlohmann::json& block, SyntaxTables& tables, Problems& proble
     }
 }
 
+// "extensions": ["s", "asm"]: the files read in this syntax without -s.
+void readExtensions(const nlohmann::json& block, const std::string& syntax, SyntaxTables& tables, Problems& problems) {
+    if (!block.contains("extensions")) {
+        return;
+    }
+    const nlohmann::json& list = block.at("extensions");
+    bool const valid = list.is_array() && std::ranges::all_of(list, [](const nlohmann::json& entry) {
+        return entry.is_string() && !entry.get<std::string>().empty() &&
+               entry.get<std::string>().find_first_of("./\\") == std::string::npos;
+    });
+    if (!valid) {
+        problems.push_back("syntaxes." + syntax +
+                           R"(: "extensions" must be a list of file extensions without the dot, as "s")");
+        return;
+    }
+    for (const nlohmann::json& entry : list) {
+        std::string const extension = entry.get<std::string>();
+        auto const [found, added] = tables.extensions.emplace(extension, syntax);
+        if (!added && found->second != syntax) {
+            problems.push_back(R"(syntaxes: the extension ")" + extension + R"(" is listed under both "att" and "intel")");
+        }
+    }
+}
+
 // "syntaxes": {"att": {"suffixes": ..., "aliases": ...}, "intel": {"widths": ...}, "gas": {...}}.
 void readSyntaxes(const nlohmann::json& json, Machine& machine, Problems& problems) {
     if (!json.contains("syntaxes")) {
@@ -803,13 +901,15 @@ void readSyntaxes(const nlohmann::json& json, Machine& machine, Problems& proble
         readGas(syntaxes.at("gas"), machine.syntaxes, problems);
     }
     if (syntaxes.contains("att") && syntaxes.at("att").is_object()) {
-        reportUnknownKeys(syntaxes.at("att"), {"suffixes", "aliases"}, "syntaxes.att", problems);
+        reportUnknownKeys(syntaxes.at("att"), {"suffixes", "aliases", "extensions"}, "syntaxes.att", problems);
         readWidths(syntaxes.at("att"), "suffixes", machine.syntaxes.attSuffixes, "syntaxes.att", problems);
         readAliases(syntaxes.at("att"), machine.syntaxes, problems);
+        readExtensions(syntaxes.at("att"), "att", machine.syntaxes, problems);
     }
     if (syntaxes.contains("intel") && syntaxes.at("intel").is_object()) {
-        reportUnknownKeys(syntaxes.at("intel"), {"widths"}, "syntaxes.intel", problems);
+        reportUnknownKeys(syntaxes.at("intel"), {"widths", "extensions"}, "syntaxes.intel", problems);
         readWidths(syntaxes.at("intel"), "widths", machine.syntaxes.intelWidths, "syntaxes.intel", problems);
+        readExtensions(syntaxes.at("intel"), "intel", machine.syntaxes, problems);
     }
 }
 
@@ -821,7 +921,7 @@ void readHeader(const nlohmann::json& json, Machine& machine, int& maxOperands, 
                                                      "elf",      "registers",   "fields",      "formats",
                                                      "modes",    "operandSets", "modeSets",    "instructions",
                                                      "semSets",  "helpers",     "abi",
-                                                     "operandSemantics", "syntaxes", "nops"};
+                                                     "operandSemantics", "syntaxes", "nops", "spaces"};
     for (const auto& [key, value] : json.items()) {
         if (!kKnownKeys.contains(key)) {
             ProblemsAt const scope(problems, (nlohmann::json::json_pointer() / key).to_string());
@@ -861,7 +961,9 @@ struct CpuLoader {
             ProblemsAt const scope(problems, "/elf");
             readElf(json, loaded.machine, problems);
         }
+        readSpaces(json, loaded.machine, problems);
         readRegisters(json, loaded.machine, problems);
+        checkSpaces(loaded.machine, problems);
         readHelpers(json, loaded.machine, problems);
         readSyntaxes(json, loaded.machine, problems);
         readNops(json, loaded.machine, problems);
@@ -871,6 +973,7 @@ struct CpuLoader {
             link = json.at("abi").at("link").get<std::string>();
         }
         ptasm::SemanticsScope const names{.registers = &loaded.machine.registers,
+                                          .spaces = &loaded.machine.spaces,
                                           .helpers = &loaded.machine.helpers,
                                           .regCount = loaded.machine.description.regCount,
                                           .link = link,

@@ -31,7 +31,8 @@ register, and `r3`-`r8` the arguments, with the result in `r11`.
 `"before"`: a jump or branch offset counts from the instruction itself,
 in words (`valueLsb: 2`).
 
-GNU as's syntax is read in Intel syntax (plan 0.2:E2.T2): `l.sw 12(r1),
+GNU as's syntax is read in Intel syntax (plan 0.2:E2.T2), a `.s` file
+too without `-s` (`syntaxes.intel.extensions`, plan 0.3:E7.A4): `l.sw 12(r1),
 r9`, `l.lwz r3, lo(x)(r3)`; `.word` is 4 bytes (`syntaxes.gas`), `.align
 n` n bytes, as OR1K's GNU as reads them.
 
@@ -46,8 +47,43 @@ register list adds the special registers they name: `SR` (special
 register 17, with its flags `F` 9, `CY` 10 and `OV` 11), `EPCR` (32)
 and `ESR` (64), for `l.rfe`. The carry after `l.sub` is the borrow, as
 the spec says. `l.mfspr` and `l.mtspr`, whose register is computed at
-run time, are the helpers `mfspr` and `mtspr`. `l.trap` is the `abi`
+run time, reach it as `reg(spr, or(rA, K))` (plan 0.3:E1.T1), in the
+space `spr` of 16-bit addresses. `l.trap` is the `abi`
 block's breakpoint.
+
+`OR1K.system.json` (SPEC §6.12) holds what an emulator needs beyond
+that: the exceptions, numbers 2 to 14 at vectors `number << 8`; `SR`'s
+fields, with `SR.SM` the mode (user 0, supervisor 1) and `illegal`
+raised above it; the SPRs only the system file names (`VR`, `UPR`,
+`CPUCFGR`, `NPC`, `PPC`, `EEAR`); entry saving `EPCR`, `ESR` and
+`EEAR`, with `SR.DSX` set in a delay slot; reset at `0x100` with `SR`
+`0x8001`. An unlisted SPR reads 0 and ignores a write. Its interrupt
+inputs (0.3:E1.T3): `tick`, the tick timer (`TTMR`, `TTCR`), enabled by
+`SR.TEE` (the manual: "The TTMR[IE] bit is not meant as a mask bit,
+SR[TEE] is provided for that purpose"), pending in `TTMR.IP`; and
+`external`, the PIC's 32 lines, enabled by `SR.IEE` and `PICMR`, pending
+in `PICSR`. Their SPR numbers and `TTMR`'s fields are the same in the
+manual, QEMU and mor1kx. The manual lets user mode read `TTCR` when
+`SR.SUMRA` is set; the file gives it, like `VR`, supervisor access.
+
+`or1k-virt.board.json` (SPEC §6.13) describes QEMU's or1k `virt` machine
+in part: RAM at 0, a 16550 at `0x90000000` on the PIC's line 2, and the
+test device at `0x96000000`, whose `pass` and `fail` writes end a run.
+
+Where the sources differ (the user, 2026-12-04), the file follows the
+architecture manual (1.4), checked against QEMU and the mor1kx RTL:
+
+| Point | Manual | QEMU | mor1kx | The file |
+|---|---|---|---|---|
+| Entry clears `SR.OVE` | no (§6.3 lists DME, IME, SM, IEE, TEE) | no | yes | no |
+| A misaligned load or store | alignment exception | never traps | traps | `alignment` |
+| An SPR access in user mode | "supervisor mode only", no exception named | `illegal`, EPCR the next instruction | none: reads work, an `SR` write is ignored | `illegal`, EPCR this one |
+| `EEAR` on `illegal` | the instruction (Table 6-3; §6.3's list omits it) | the instruction | the last load/store address | the instruction |
+| `l.rfe` in user mode | "Exceptions: None" | `illegal` | runs | runs: not `privileged` (0.3:E1.T2) |
+
+An SPR access in user mode is in effect implementation-defined.
+`l.rfe` is `"flow": "eret"`, a return from an exception (SPEC-SEM-32). The
+programs the semantics tests run in QEMU avoid each case that differs.
 
 ELF: `ELFCLASS32`, `ELFDATA2MSB`, `e_machine` 92 (`EM_OPENRISC`),
 `e_flags` 0, or `EF_OR1K_NODELAY` (1) when the source writes GNU as's
@@ -171,8 +207,11 @@ aren't there: GCC writes them only for `-mcmodel=large`.
 - `ctest`'s `semantics-or1k`: the programs in `tests/semantics/or1k/`
   run from OR1K's micro-ops, delay slots and flags included, and meet
   their `; expect:` lines; `semantics-or1k-fail`'s must fail.
-  `l.sys`, `l.rfe` and the SPR moves aren't run: they need a trap
-  handler and the helpers.
+  The tester takes exceptions from `OR1K.system.json` (SPEC-SEM-30):
+  `exceptions.asm` runs `l.sys`, one in a delay slot, `l.rfe`, user
+  mode, a privileged SPR read and a word that is no instruction, its
+  handlers at their vectors. `semantics-qemu-or1k` runs the same
+  programs in QEMU, which must agree.
 - `ctest`'s `abi-or1k`: the `abi` block against `or1k-elf-gcc`.
 
 `isa-or1k` needs `or1k-elf-as` and `or1k-elf-objcopy`. The link test

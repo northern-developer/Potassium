@@ -10,6 +10,8 @@
 # (0.2:E9.T2), with the pseudo-instructions (0.2:E5.A9), and a failure
 # names the seed and the offset map.
 
+cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
+
 file(MAKE_DIRECTORY "${WORK}")
 
 set(context "")

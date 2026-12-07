@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use ptasm in your work, please cite it as below."
+type: software
+title: "ptasm"
+abstract: >-
+  A prototype, table-driven assembler for custom CPUs: a CPU is described in a
+  JSON machine file, and ptasm assembles Intel- or AT&T-syntax source for it
+  into a flat binary, Intel HEX, Motorola S-records or an ELF object.
+authors:
+  - given-names: "Mark H.E."
+    family-names: "White"
+    name-suffix: "II"
+version: "0.3.1"
+date-released: "2026-12-07"
+license: MIT
+repository-code: "https://github.com/northern-developer/Potassium"
+keywords:
+  - assembler
+  - instruction set architecture
+  - ELF
+  - embedded
+  - toolchain

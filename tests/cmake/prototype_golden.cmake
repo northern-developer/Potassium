@@ -12,6 +12,8 @@
 #
 # -D PTASM, PROTOTYPE, GOLDEN, WORK; UPDATE=ON to rewrite.
 
+cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
+
 get_filename_component(golden_name "${GOLDEN}" NAME)
 if(golden_name MATCHES "^(.+)\\.(bin|hex|srec|listing)\\.expected$")
     set(example "${CMAKE_MATCH_1}")
@@ -37,12 +39,12 @@ file(MAKE_DIRECTORY "${WORK}")
 set(result_file "${WORK}/${golden_name}")
 file(REMOVE "${result_file}")
 if(kind STREQUAL "trace")
-    execute_process(COMMAND "${PTASM}" "${source}" -m "${machine}" -v -o "${WORK}/${example}.trace.bin"
+    execute_process(COMMAND "${PTASM}" "${source}" -m "${machine}" -f bin -v -o "${WORK}/${example}.trace.bin"
                     OUTPUT_VARIABLE trace ERROR_QUIET)
     string(REGEX REPLACE "(^|\n)Input: [^\n]*\n" "\\1" trace "${trace}")
     file(WRITE "${result_file}" "${trace}")
 elseif(kind STREQUAL "listing")
-    execute_process(COMMAND "${PTASM}" "${source}" -m "${machine}" --no-ident -o "${WORK}/${example}.listing.bin"
+    execute_process(COMMAND "${PTASM}" "${source}" -m "${machine}" -f bin --no-ident -o "${WORK}/${example}.listing.bin"
                             -l "${result_file}"
                     RESULT_VARIABLE result ERROR_VARIABLE errors)
 else()

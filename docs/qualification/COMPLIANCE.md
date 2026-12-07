@@ -35,11 +35,11 @@ Mapped by sub-clause; the requirement paragraphs under each (11.4.4.1 to
 | 11.4.2 | Validity of predetermined Tool Confidence Level or qualification | `docs/SAFETY_MANUAL.md` (the assumptions of use a classification rests on); `docs/qualification/TCL-ANALYSIS.md` | The integrator decides whether a classification or qualification still holds for its version and use. |
 | 11.4.3 | Software tool compliance with its evaluation criteria or its qualification | `docs/SAFETY_MANUAL.md` (AoU-1: a published version, recorded); `docs/KNOWN_DEFECTS.md` by version | The integrator's record that the tool in use is the one evaluated. |
 | 11.4.4 | Planning of usage of a software tool | `docs/SAFETY_MANUAL.md` (intended use, assumptions of use); `docs/qualification/TOOLS.md`; `docs/CONFIGURATION.md` | The usage plan is the integrator's. |
-| 11.4.5 | Evaluation of a software tool by analysis | `docs/qualification/TCL-ANALYSIS.md`: use cases, malfunctions, TI and TD per use case | A starting point: the integrator completes and owns the TCL. |
+| 11.4.5 | Evaluation of a software tool by analysis | `docs/qualification/TCL-ANALYSIS.md`: use cases, malfunctions, TI and TD per use case, `ptbsp`'s (UC5) among them | A starting point: the integrator completes and owns the TCL. |
 | 11.4.6 | Qualification of a software tool | `docs/qualification/TCL-ANALYSIS.md`, "Toward qualification" | The integrator chooses the methods by ASIL. |
 | 11.4.7 | Increased confidence from use | `docs/KNOWN_DEFECTS.md` and `docs/qualification/CHANGES.md` (the history such an argument needs) | Not claimed: ptasm is young. |
 | 11.4.8 | Evaluation of the tool development process | `docs/VERIFICATION.md`, `docs/PROCESS.md`, `docs/CONFIGURATION.md`, `docs/qualification/CHANGES.md`, this map | The evaluation is the integrator's; the level-2 gaps below. |
-| 11.4.9 | Validation of the software tool | `docs/SPEC.md` and `docs/qualification/TRACE.md` (each requirement and its tests); `docs/VERIFICATION.md`; each release's verification report; `scripts/validate.py` in the integrator's setup; `docs/KNOWN_DEFECTS.md` | Running the kit on the integrator's own objects and setup. |
+| 11.4.9 | Validation of the software tool | `docs/SPEC.md` and `docs/qualification/TRACE.md` (each requirement and its tests); `docs/VERIFICATION.md`; each release's verification report; `scripts/validate.py` in the integrator's setup; `docs/KNOWN_DEFECTS.md` | Running the kit on the integrator's own objects, boards and setup. |
 | 11.5.1 | -- (a work product) | Inputs: `docs/qualification/TCL-ANALYSIS.md`, `docs/SAFETY_MANUAL.md` | The work product is the integrator's. |
 | 11.5.2 | -- (a work product) | The validation kit's report, in the shape of Eclipse S-CORE's Tool Verification Report, pre-filled; the verification report; `docs/KNOWN_DEFECTS.md` | The integrator completes it. |
 
@@ -50,7 +50,7 @@ source groups them. Check each against the standard.
 
 | ID | Title | ptasm provides | Left |
 |---|---|---|---|
-| 7.4.4.1-7.4.4.6 | -- (selecting tools by class, T1 to T3) | `docs/qualification/TCL-ANALYSIS.md` (in ISO 26262's terms); `docs/SAFETY_MANUAL.md` | ptasm's output becomes the item's code, so the integrator classes it, likely T3; the class's evidence below. |
+| 7.4.4.1-7.4.4.6 | -- (selecting tools by class, T1 to T3) | `docs/qualification/TCL-ANALYSIS.md` (in ISO 26262's terms); `docs/SAFETY_MANUAL.md` | ptasm's output, and `ptbsp`'s files, become the item's code, so the integrator classes both, likely T3; the class's evidence below. |
 | 7.4.4.7 | -- (validation of the tool) | As ISO 26262-8 11.4.9 | As 11.4.9. |
 | 7.4.4.8-7.4.4.14 | -- | -- | Not mapped: no public source says what they ask. |
 | 7.4.4.15-7.4.4.19 | -- (configuration management of tools) | `docs/CONFIGURATION.md` (versions, signed tags, dependencies); `docs/qualification/TOOLS.md`; `docs/qualification/sbom.cdx.json`; ptasm's identity in its output (SPEC §8) | Recording the version used for each item build (AoU-1). |

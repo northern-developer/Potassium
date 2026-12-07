@@ -31,6 +31,12 @@ projects build LLVM, and QEMU and Renode, from them, and a further
 project uses the built tools to compile and test a Rust `no_std`
 embedded system for a custom CPU.
 
+**The toolchain**: LLVM is what the tools are
+built for and tested against: through `ptllvm`'s backend, clang, Rust
+and LLVM's other front ends compile for a machine file's CPU. GCC and
+GNU binutils are an independent oracle, a second implementation the
+tools are checked against.
+
 Programs for any of these CPUs should be debuggable under QEMU and
 Renode: through their GDB servers, with LLDB as the intended debugger
 (it reuses the LLVM backend) and a GDB port on the wish list. No design
@@ -48,10 +54,10 @@ What is released when; each release's README has the detail.
 | 0.1.1-0.1.3 | The assembler: Intel and AT&T syntax, ELF, listings, debug lines | published |
 | 0.2.1-0.2.4 | The machine file in layers, semantics, compiler input (GCC and clang's output) | published; 0.2.4 on 2026-12-01 |
 | **0.2.5** | **The documentation release**, the end of 0.2: everything tool qualification needs (0.2:E13), the API documentation (E13.A8), RV32I's privileged instructions (E3.A14), the work products by Automotive SPICE 4.0 (E14) | published 2026-12-03 |
-| 0.3.1 | A survey and design review, then the machine file's system and board layers, and board support (`ptbsp`'s start-up code, linker scripts, vectors) | planned |
+| 0.3.1 | The layers: 0.3's design pass, the command line's settings, the machine file's system and board layers, and board support (`ptbsp`'s start-up code, linker scripts, vectors) | published 2026-12-07 |
 | 0.3.2 | The generated QEMU model | planned |
-| 0.3.3 | Renode; RISC-V's Ibex as the first CPU checked three ways; ARMv6-M | planned |
-| 0.3.4 | The Ghidra processor module | planned |
+| 0.3.3 | Renode; RISC-V's Ibex as the first CPU checked three ways | planned |
+| 0.3.4 | The Ghidra processor module; ARMv6-M | planned |
 | 0.4 | The LLVM backend (`ptllvm`) | planned |
 | 0.5 | The runtimes: a C library's port layer, a Rust runtime crate (`ptbsp`) | planned |
 | 0.6 | The documentation and how-tos, before 1.0 | planned |
@@ -117,9 +123,16 @@ Epic, Ticket, Addendum.
   flattened, then the delta.
 - **The documents kept true**:
   `docs/DESIGN.md` and `docs/ARCHITECTURE.md` are read against the
-  code before every release is published, and again, as a whole, as a
-  default task of each V.R's first release (V.R.1), since a new V.R
-  changes the design most (0.2.5's E14.T1 found both had drifted).
+  code before every release is published (0.2.5's E14.T1 found both
+  had drifted).
+- **The design pass**: each V.R's first
+  release (V.R.1) opens with a documented design pass, the V.R's E1
+  (0.3's is E8): a survey of the plan against the documents and the
+  code, a design review with the user, and its decisions recorded,
+  setting each V.R.m's themes and sizes. Design is mini research:
+  planned only as deep as is prudent, each Ticket's detail settled when
+  its release opens. The sizes are estimated in days from the last
+  V.R's pace, and the actual recorded at each publish.
 - **Status**: no status in file names. Each file's
   `**Status:**` line takes one of Unassigned, Assigned, In progress,
   Completed (with the release that shipped it: "Completed (0.1.1)") or

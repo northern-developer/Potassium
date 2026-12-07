@@ -85,6 +85,7 @@ def page(spec):
     synopsis = re.search(r"```\n(.*?)```", one, re.S)
     table = re.search(r"^\| Option \|.*?(?=\n\n)", one, re.S | re.M)
     after = one[table.end():].strip() if table else ""
+    after, _, settings = after.partition("### 1.1 Settings")
     if not synopsis or not table or not after:
         fail("section 1 needs its synopsis block, its option table and a paragraph after it")
     out = [
@@ -119,15 +120,24 @@ def page(spec):
         out.append(line_start(inline(" ".join(paragraph.split()))))
         out.append(".PP")
     out.pop()
+    if settings.strip():
+        out.append(".SH SETTINGS")
+        for paragraph in settings.strip().split("\n\n"):
+            out.append(line_start(inline(" ".join(paragraph.split()))))
+            out.append(".PP")
+        out.pop()
     out += [
         ".SH ENVIRONMENT",
         ".TP",
         "\\fBPTASM_MACHINES\\fR",
-        "A folder searched first for a bare \\fB\\-m\\fR name.",
+        "A folder searched first for a bare \\fB\\-m\\fR name, and for the settings file.",
         ".SH FILES",
         ".TP",
         "\\fIshare/ptasm/machines/\\fR",
         "The installed machine files, beside the binary's \\fIbin/\\fR.",
+        ".TP",
+        "\\fIptasm-settings.json\\fR",
+        "The settings file, in the first machines folder that has one (SETTINGS).",
         ".SH SEE ALSO",
         "\\fIdocs/SPEC.md\\fR (the specification: the source language, the cpu.json format and each output),",
         "\\fIdocs/USERS_GUIDE.md\\fR, in the source distribution.",

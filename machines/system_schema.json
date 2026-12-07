@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ptasm system file: what an emulator needs beyond the instruction set",
+  "description": "<CPU>.system.json, beside its cpu file (plan 0.3:E1.T1). Structure only: ptasm -m <CPU> --check-system checks every name against the cpu file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cpu"],
+  "$defs": {
+    "number": { "oneOf": [ { "type": "integer", "minimum": 0 }, { "type": "string", "pattern": "^(0[xX][0-9A-Fa-f]+|[0-9]+)$" } ] },
+    "mode": { "type": "string", "description": "A mode named in \"privilege\".\"modes\"." },
+    "trap": {
+      "type": "object", "additionalProperties": false, "required": ["trap"],
+      "properties": { "trap": { "type": "string", "description": "An exception of \"exceptions\"." } }
+    },
+    "memory": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "misaligned": {
+          "oneOf": [
+            { "const": "allow" }, { "$ref": "#/$defs/trap" },
+            { "type": "object", "additionalProperties": false, "minProperties": 1,
+              "properties": { "load": { "oneOf": [ { "const": "allow" }, { "$ref": "#/$defs/trap" } ] },
+                              "store": { "oneOf": [ { "const": "allow" }, { "$ref": "#/$defs/trap" } ] } } }
+          ]
+        }
+      }
+    },
+    "field": {
+      "type": "object", "additionalProperties": false, "required": ["bits"],
+      "properties": {
+        "bits": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 63 }, "minItems": 2, "maxItems": 2, "description": "[hi, lo]" },
+        "values": { "type": "object", "additionalProperties": { "$ref": "#/$defs/number" } },
+        "readOnly": { "type": "boolean", "description": "A write leaves it unchanged." },
+        "fixed": { "$ref": "#/$defs/number", "description": "It always reads this value." }
+      }
+    }
+  },
+  "properties": {
+    "$schema": { "type": "string" },
+    "format": { "const": 1 },
+    "cpu": { "type": "string", "description": "The cpu file it describes, as -m names it." },
+    "exceptions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false,
+        "required": ["vector", "priority", "pc", "address", "raisedBy"],
+        "description": "\"number\" is required, unless only interrupts raise it and each gives its own.",
+        "properties": {
+          "number": { "oneOf": [ { "$ref": "#/$defs/number" }, { "type": "object", "minProperties": 1, "additionalProperties": { "$ref": "#/$defs/number" }, "description": "Its number in each mode, by the modes of \"privilege\"." } ] },
+          "vector": { "oneOf": [ { "$ref": "#/$defs/number" }, { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)?$", "description": "The register or field holding it, read in place: \"mtvec.BASE\"." } ] },
+          "priority": { "type": "integer", "minimum": 1, "description": "1 is taken first." },
+          "pc": { "enum": ["this", "next"], "description": "The PC it saves." },
+          "address": { "enum": ["data", "fetch", "instruction", "zero", "none"], "description": "What it saves as the address: a data or fetch address, the instruction's bits, zero, or nothing." },
+          "raisedBy": { "type": "array", "minItems": 1, "items": { "enum": ["trap", "decode", "privilege", "access", "memory", "interrupt"] } }
+        }
+      }
+    },
+    "interrupts": {
+      "type": "object",
+      "description": "The CPU's interrupt inputs, the names a board wires devices to.",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false, "required": ["raises", "pending"],
+        "properties": {
+          "raises": { "type": "string", "description": "An exception of \"exceptions\" raised by \"interrupt\"." },
+          "number": { "$ref": "#/$defs/number", "description": "The number saved for it, in place of its exception's." },
+          "priority": { "type": "integer", "minimum": 1, "description": "Among interrupts taken together, 1 first." },
+          "enable": { "type": "array", "items": { "type": "string" }, "description": "Registers or fields, each set for it to be taken." },
+          "pending": { "type": "string", "description": "The register or field showing it pending." },
+          "lines": { "type": "integer", "minimum": 1, "description": "Its lines: \"pending\" and each whole register of \"enable\" have a bit for each." }
+        }
+      }
+    },
+    "registers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "space": { "type": "string", "description": "A register only the system file knows: a space the cpu file declares." },
+          "index": { "$ref": "#/$defs/number" },
+          "bits": { "type": "integer", "minimum": 1, "maximum": 64 },
+          "fields": { "type": "object", "additionalProperties": { "$ref": "#/$defs/field" } },
+          "effects": { "type": "array", "items": { "enum": ["modeChange", "interruptRecheck", "jump", "zeroClears", "levelStatus", "timerControl", "powerDown", "tlbChange", "cacheBlock", "warl"] } },
+          "access": {
+            "type": "object", "additionalProperties": false,
+            "properties": { "read": { "$ref": "#/$defs/mode" }, "write": { "$ref": "#/$defs/mode" } }
+          },
+          "readOnly": { "type": "boolean" },
+          "reset": { "$ref": "#/$defs/number" }
+        }
+      }
+    },
+    "privilege": {
+      "type": "object", "additionalProperties": false, "required": ["mode", "modes", "violation"],
+      "properties": {
+        "mode": { "type": "string", "description": "A register, or a register's field: \"SR.SM\"." },
+        "modes": { "type": "object", "minProperties": 1, "additionalProperties": { "$ref": "#/$defs/number" } },
+        "violation": { "type": "string" }
+      }
+    },
+    "spaces": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "unlisted": { "oneOf": [ { "const": "ignore" }, { "$ref": "#/$defs/trap" } ] },
+          "accessFromAddress": { "enum": ["riscv"] }
+        }
+      }
+    },
+    "entry": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "save": { "type": "object", "additionalProperties": { "type": "string" } },
+        "set": { "type": "object", "additionalProperties": { "$ref": "#/$defs/number" } },
+        "delaySlot": {
+          "type": "object", "additionalProperties": false,
+          "properties": { "flag": { "type": "string" }, "pc": { "const": "jump" } }
+        }
+      }
+    },
+    "memory": { "$ref": "#/$defs/memory" },
+    "models": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "additionalProperties": false,
+        "properties": {
+          "reset": { "type": "object", "additionalProperties": { "$ref": "#/$defs/number" } },
+          "memory": { "$ref": "#/$defs/memory" }
+        }
+      }
+    }
+  }
+}

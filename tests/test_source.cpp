@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <sstream>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -64,7 +65,8 @@ TEST_CASE(".EQU does not allow redefinition -- errors instead of silently keepin
     // Always an error, even with -w, so it can't be in the -w example TESTCPU-0-negative.asm.
     assembleText("VAR .EQU 5\nVAR .EQU 10\n", base + "/machines/TESTCPU-0.json", diagnosticsText, {.warnOnly = true});
 
-    CHECK(diagnosticsText == "test.asm:2: error: 'VAR' is already defined; .EQU does not allow redefinition\n");
+    CHECK(diagnosticsText == "test.asm:2: error: 'VAR' is already defined; .EQU does not allow redefinition\n"
+                             "test.asm:1: note: 'VAR' is first defined here\n");
 }
 
 // SPEC-MF-3
@@ -490,6 +492,31 @@ TEST_CASE("GAS's string escapes, dotted labels, .p2align's fill and .size after 
     CHECK(bom.symbols.sizes().at(bom.symbols.key(".LBB0_2")) == 8);
 }
 
+// SPEC-SRC-9
+TEST_CASE("Names may hold '$' after their first character, in both syntaxes, as GNU as's do (plan 0.3:E6.T2)") {
+    const std::string rv32i = std::string(PTASM_SOURCE_DIR) + "/machines/RV32I.json";
+    std::string diagnosticsText;
+    Bom const intel = assembleText(".GLOBAL a$b\n.TEXT\nLUI R10, %hi(a$b)\nLUI R3, %hi(__global_pointer$)\n"
+                                   ".DATA\na$b: .LONG 0\n",
+                                   rv32i, diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText.empty());
+    CHECK(intel.symbols.values().contains(intel.symbols.key("a$b")));
+    CHECK(intel.symbols.isImplicitExtern(intel.symbols.key("__global_pointer$")));
+    std::ostringstream image;
+    ElfWriter().write(intel, image);
+    CHECK(image.str().find(std::string("a$b") + '\0') != std::string::npos);
+    CHECK(image.str().find(std::string("__global_pointer$") + '\0') != std::string::npos);
+
+    // In AT&T, '$' still opens an immediate: $a$b is the address of a$b.
+    Bom const att = assembleText("a$b: ret\nmovq $a$b, %rax\n", amd64(), diagnosticsText, {.syntax = Syntax::att});
+    CHECK(diagnosticsText.empty());
+    CHECK(att.symbols.values().contains(att.symbols.key("a$b")));
+
+    // A name can't start with '$' (GNU as's RISC-V names can): the error says so.
+    std::ignore = assembleText(".DATA\n$x: .LONG 0\n", rv32i, diagnosticsText);
+    CHECK(says(diagnosticsText, "a name can't start with '$'"));
+}
+
 // SPEC-SRC-8, SPEC-EXPR-15, SPEC-DIR-6, SPEC-DIR-11, SPEC-DIR-12, SPEC-DIR-13, SPEC-DIR-18, SPEC-DIR-32, SPEC-MF-34, SPEC-MF-80, SPEC-ELF-28
 TEST_CASE("GNU as's RISC-V syntax, as GCC writes it (plan 0.2:E2.T2): GNU as's bytes") {
     const std::string base = PTASM_SOURCE_DIR;
@@ -704,8 +731,18 @@ TEST_CASE(".include (plan 0.2:E2.A7): a file's lines in place, found as GNU as a
     CHECK(messages.empty());
     // An error in an included file names that file and its own line; the source's lines keep theirs.
     assembleWith(".text\n.include \"bad.s\"\nbogus2\n", {"/nonexistent", directory}, messages);
-    CHECK(messages.find(directory + "/bad.s:3: error: unknown directive '.bogus'") != std::string::npos);
+    CHECK(messages.find(directory + "/bad.s:3: error: unknown directive '.bogus'\n" + directory +
+                        "/bad.s: note: included from main.s:2\n") != std::string::npos);
     CHECK(messages.find("main.s:3: error:") != std::string::npos);
+    // A note for each .include on the way (plan 0.3:E7.A3).
+    std::filesystem::path const nested = std::filesystem::temp_directory_path() / "ptasm-include-notes";
+    std::filesystem::create_directories(nested);
+    std::ofstream(nested / "middle.s") << "nop\n.include \"bad.s\"\n";
+    assembleWith(".text\n.include \"middle.s\"\n", {nested.string(), directory}, messages);
+    CHECK(messages.find(directory + "/bad.s:3: error: unknown directive '.bogus'\n" + directory +
+                        "/bad.s: note: included from " + (nested / "middle.s").string() + ":2\n" +
+                        (nested / "middle.s").string() + ": note: included from main.s:2\n") != std::string::npos);
+    std::filesystem::remove_all(nested);
     // Not found: from the current directory, then each --include-dir only.
     assembleWith(".text\n.include \"outer.s\"\n", {}, messages);
     CHECK(messages == "main.s:2: error: can't find 'outer.s' to include (looked from the current directory, then in "

@@ -11,6 +11,8 @@
 # left out until ptasm writes it (plan 0.2:E4.T3). CLANG_FLAGS (a
 # |-list) are added to clang's: -fPIC (plan 0.2:E2.A5).
 
+cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
+
 string(REPLACE "|" ";" CLANG_FLAGS "${CLANG_FLAGS}")
 file(MAKE_DIRECTORY "${WORK}")
 if(CSOURCE)

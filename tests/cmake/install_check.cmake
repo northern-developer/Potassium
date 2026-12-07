@@ -3,6 +3,8 @@
 # that $PTASM_MACHINES comes first.
 # -D BUILD_DIR, SOURCE, WORK.
 
+cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
+
 file(REMOVE_RECURSE "${WORK}")
 set(prefix "${WORK}/prefix")
 execute_process(COMMAND "${CMAKE_COMMAND}" --install "${BUILD_DIR}" --component ptasm --prefix "${prefix}"

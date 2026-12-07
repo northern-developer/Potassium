@@ -86,6 +86,7 @@ void append(const std::string& source, size_t file, Expansion& expansion) {
             continue;
         }
         expansion.map->files.push_back(*found);
+        expansion.map->includedAt.push_back(here);
         expansion.open.push_back(canonical(*found));
         append(included, expansion.map->files.size() - 1, expansion);
         expansion.open.pop_back();
@@ -104,6 +105,7 @@ std::string expandIncludes(const std::string& text, const std::string& name,
         return text;
     }
     map.files.push_back(name);
+    map.includedAt.push_back(0);
     Expansion expansion{.directories = &directories, .map = &map, .diagnostics = &diagnostics,
                         .open = {canonical(name)}, .text = {}};
     append(text, 0, expansion);

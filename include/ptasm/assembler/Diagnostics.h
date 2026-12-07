@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -19,6 +20,7 @@ enum class Category : std::uint8_t {
     system, ///< not tied to either input file (an output file that can't be opened)
     advice, ///< always a warning: output is still written
     configAdvice, ///< a cpu.json's warning (an untidily spelled pattern); never an error
+    settings, ///< a default the settings file gave the run; always a warning
 };
 
 struct SourceMap;
@@ -26,6 +28,22 @@ struct SourceMap;
 /// --diagnostics-format: GCC-style text; JSON, one object per line; or
 /// one SARIF 2.1.0 log, written when the run ends.
 enum class DiagnosticsFormat : std::uint8_t { text, json, sarif };
+
+/// A message's level (plan 0.3:E7.A3), each with its Syslog protocol
+/// severity (RFC 5424): fatal 2, error 3, warning 4; a note, 5 (Notice),
+/// explains the message it follows.
+enum class Level : std::uint8_t { fatal = 2, error = 3, warning = 4, note = 5 };
+
+/// GCC's word for a level: "fatal error", "error", "warning", "note".
+const char* levelWord(Level level);
+
+/// A note: information explaining the message it follows (GCC's `note:`).
+/// It changes no count and no exit status.
+struct Note {
+    std::string message; ///< the text
+    std::optional<size_t> line; ///< the source line it is about, as assembled; none for the message's own place
+    std::string file; ///< the included file it is about; empty for none
+};
 
 /// One message: its category, where it is, and its text.
 struct Diagnostic {
@@ -38,6 +56,9 @@ struct Diagnostic {
     /// -m file's name, or of the source's (`.include`, set when printing).
     /// Empty for the -m file or the source itself.
     std::string file;
+
+    /// Notes that explain it, printed after it, in order.
+    std::vector<Note> notes;
 };
 
 /// Collects every warning and error and prints them GCC style
@@ -51,8 +72,9 @@ struct Diagnostic {
 /// of them, and SARIF's one log is written by the destructor.
 class Diagnostics {
 public:
-    /// Messages are printed to `out` (normally stderr).
-    explicit Diagnostics(std::ostream& out) : out(&out) {}
+    /// Messages are printed to `out` (normally stderr), naming `tool` where
+    /// they name the program (ptasm, ptbsp).
+    explicit Diagnostics(std::ostream& out, std::string tool = "ptasm") : out(&out), tool(std::move(tool)) {}
     Diagnostics(const Diagnostics&) = delete;
     Diagnostics(Diagnostics&&) = delete;
     Diagnostics& operator=(const Diagnostics&) = delete;
@@ -74,9 +96,14 @@ public:
     }
     /// -w/--warn: encoding and cpu.json problems become warnings.
     void setWarnOnly(bool value) { warnOnly = value; }
+    /// --fatal-warnings: every warning is an error.
+    void setFatalWarnings(bool value) { fatalWarnings = value; }
 
     /// The one way a message comes in; counted at once, printed by flush().
     void report(Diagnostic diagnostic);
+    /// A note explaining the message reported last (plan 0.3:E7.A3); at
+    /// that message's own place unless `line` (as assembled) is given.
+    void note(const std::string& message, std::optional<size_t> line = std::nullopt);
 
     /// Shorthands for report(). line/column are 1-based; 0 omits them.
     void syntaxError(size_t line, size_t column, const std::string& message) {
@@ -106,6 +133,10 @@ public:
     void configFatal(const std::string& message, const std::string& file = "") {
         report({.category = Category::fatal, .message = message, .file = file});
     }
+    /// A default from the settings file, `file`, that the run used.
+    void settingsWarning(const std::string& message, const std::string& file) {
+        report({.category = Category::settings, .message = message, .file = file});
+    }
     /// A problem with neither input (an output file that can't be opened).
     void systemError(const std::string& message) { report({.category = Category::system, .message = message}); }
 
@@ -126,22 +157,30 @@ public:
 private:
     /// The policy: which categories are errors.
     [[nodiscard]] bool isError(Category category) const;
+    /// A category's level: fatal, error, or warning (an error under --fatal-warnings).
+    [[nodiscard]] Level levelOf(Category category) const;
     [[nodiscard]] std::string location(const Diagnostic& diagnostic) const;
     /// The file a message is about, for JSON and SARIF; "" for none.
     [[nodiscard]] std::string fileOf(const Diagnostic& diagnostic) const;
-    void writeJson(const Diagnostic& diagnostic, bool asError) const;
+    void writeText(const Diagnostic& diagnostic, Level level) const;
+    void writeJson(const Diagnostic& diagnostic, Level level) const;
+    /// A source line's message, and its notes, at the included file and
+    /// line it came from, with a note for each .include on the way.
+    void placeInIncludedFile(Diagnostic& diagnostic) const;
     void writeSarif() const;
 
     std::ostream* out;
+    std::string tool;
     std::string sourceName = "<source>";
     std::shared_ptr<const SourceMap> sourceMap;
     std::string configName = "<cpu.json>";
     std::string configPath;
     DiagnosticsFormat format = DiagnosticsFormat::text;
     bool warnOnly = false;
+    bool fatalWarnings = false;
     int errors = 0;
     int warnings = 0;
     int downgraded = 0;
-    std::vector<std::pair<Diagnostic, bool>> held; ///< each with whether it's an error
-    std::vector<std::pair<Diagnostic, bool>> sarifResults; ///< flushed, for the one SARIF log
+    std::vector<std::pair<Diagnostic, Level>> held; ///< each with its level
+    std::vector<std::pair<Diagnostic, Level>> sarifResults; ///< flushed, for the one SARIF log
 };

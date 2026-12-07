@@ -409,7 +409,7 @@ std::optional<AsmParser::RegisterRef> AsmParser::registerNamed(const std::string
             // A register in a space is a name like any other here: the
             // assembler reads it as the register where a form takes its
             // space (plan 0.2:E1.A5).
-            if (entry.space.empty() && toUpper(entry.name) == name) {
+            if (entry.space.empty() && !entry.hidden && toUpper(entry.name) == name) {
                 return RegisterRef{.number = entry.number,
                                    .entry = static_cast<uint16_t>(index),
                                    .pc = entry.role == "pc"};

@@ -479,7 +479,8 @@ void Encoder::reportMissingForm(const Statement& line) const {
                                        "'dword ptr', says it)"
                                      : "";
     diagnostics->encodingError(line.lineNumber, ins.mnemonic + " has no '" + ptasm::formText(ins.form) + "' form" +
-                                                    hint + "; " + ins.mnemonic + " accepts: " + accepted);
+                                                    hint);
+    diagnostics->note(ins.mnemonic + " accepts: " + accepted);
 }
 
 bool Encoder::computeSize(Statement& line){

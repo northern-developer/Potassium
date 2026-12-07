@@ -16,6 +16,9 @@ struct SourceMap {
     };
     std::vector<std::string> files;
     std::vector<Origin> lines;
+    // Per file, the line (as assembled) of the .include that read it; 0 for
+    // the source itself.
+    std::vector<size_t> includedAt;
 };
 
 // Line `line` of the source as assembled; itself when nothing is included.

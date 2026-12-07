@@ -24,6 +24,10 @@ std::string lower(std::string text) {
     return text;
 }
 
+bool isBindingDirective(const std::string& name) {
+    return name == ".local" || name == ".weak";
+}
+
 } // namespace
 
 std::vector<AsmParser::DirectiveArg> AsmParser::directiveArgs(ptasmParser::DirectiveArgsContext* ctx) {
@@ -83,8 +87,8 @@ bool AsmParser::runGasDirective(const std::string& name, const std::vector<Direc
         gasType(args, line);
     } else if (name == ".size") {
         gasSize(args, line);
-    } else if (name == ".local") {
-        gasLocal(args, line);
+    } else if (isBindingDirective(name)) {
+        gasBinding(name, args, line);
     } else if (name == ".comm") {
         gasCommon(args, line);
     } else if (name == ".file" || name == ".ident") {
@@ -207,13 +211,19 @@ void AsmParser::gasSize(const std::vector<DirectiveArg>& args, size_t line) {
     }
 }
 
-void AsmParser::gasLocal(const std::vector<DirectiveArg>& args, size_t line) {
+// .local name, ... and .weak name, ...
+void AsmParser::gasBinding(const std::string& directiveName, const std::vector<DirectiveArg>& args, size_t line) {
+    bool const weak = directiveName == ".weak";
     if (args.empty()) {
-        diagnostics->error(line, ".local takes one or more names");
+        diagnostics->error(line, directiveName + " takes one or more names");
     }
     for (const DirectiveArg& arg : args) {
-        if (std::optional<std::string> const name = argName(arg, line, "made local")) {
-            statements.emplace_back(directive::Local{.name = *name});
+        if (std::optional<std::string> const name = argName(arg, line, weak ? "made weak" : "made local")) {
+            if (weak) {
+                statements.emplace_back(directive::Weak{.line = line, .name = *name});
+            } else {
+                statements.emplace_back(directive::Local{.line = line, .name = *name});
+            }
         }
     }
 }
@@ -418,9 +428,10 @@ void AsmParser::gasAttribute(const std::vector<DirectiveArg>& args, size_t line)
 }
 
 // .option pic and .option nopic set what a pseudo-instruction's isPic()
-// tests from that line on (plan 0.2:E2.A5); .option norelax is what ptasm
-// does anyway (it asks for no linker relaxation). The others GNU as takes
-// aren't read.
+// tests from that line on (plan 0.2:E2.A5); .option push and .option pop
+// save and restore that state (plan 0.3:E7.A2); .option norelax is what
+// ptasm does anyway (it asks for no linker relaxation). The others GNU as
+// takes aren't read.
 void AsmParser::gasOption(const std::vector<DirectiveArg>& args, size_t line) {
     std::string const option =
         args.size() == 1 && args[0].kind == DirectiveArg::Kind::value && args[0].terms.size() == 1
@@ -428,8 +439,10 @@ void AsmParser::gasOption(const std::vector<DirectiveArg>& args, size_t line) {
             : "";
     if (option == "pic" || option == "nopic") {
         statements.emplace_back(directive::Pic{.line = line, .on = option == "pic"});
+    } else if (option == "push" || option == "pop") {
+        statements.emplace_back(directive::OptionStack{.line = line, .push = option == "push"});
     } else if (option != "norelax") {
-        diagnostics->error(line, ".option is read as .option pic, .option nopic or .option norelax only");
+        diagnostics->error(line, ".option is read as .option pic, nopic, norelax, push or pop only");
     }
 }
 

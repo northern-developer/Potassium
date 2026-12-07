@@ -24,6 +24,7 @@ using Origins = std::map<std::string, std::string>;
 constexpr const char* kInclude = "include";
 constexpr const char* kReplace = "replace";
 constexpr const char* kSchema = "$schema";
+constexpr const char* kFormat = "format";
 constexpr size_t kShownValueLength = 40;
 
 // Why `path` couldn't be opened for reading, for an error message.
@@ -188,6 +189,7 @@ private:
     void record(Merged& result, const Pointer& place, const Json& value, const std::string& shownPath,
                 const std::string& action);
     std::optional<Json> parse(const Source& source);
+    bool formatIsReadable(const Json& json, const std::string& shownPath);
     void addIncludes(const Json& list, const Source& source, Merged& result);
     void addIncluded(Json& base, const Json& next, const Pointer& place, const Origins& nextOrigin, Merged& result,
                      const std::string& shownPath);
@@ -244,6 +246,31 @@ std::optional<Json> Merger::parse(const Source& source) {
         fatal = true;
         return std::nullopt;
     }
+}
+
+// A file's "format", checked before anything else in it: a later format's
+// keys would only be reported one by one as unknown.
+bool Merger::formatIsReadable(const Json& json, const std::string& shownPath) {
+    if (!json.contains(kFormat)) {
+        return true;
+    }
+    const Json& format = json.at(kFormat);
+    if (!format.is_number_integer() || format.get<long long>() < 1) {
+        diagnostics->configFatal(R"("format" must be a whole number from 1: the machine file format the file is )"
+                                 "written in, not " + shown(format),
+                                 fileOf(shownPath));
+        fatal = true;
+        return false;
+    }
+    if (format.get<long long>() > kMachineFileFormat) {
+        diagnostics->configFatal("written in machine file format " + format.dump() + "; ptasm " PTASM_VERSION
+                                 " reads format " + std::to_string(kMachineFileFormat) +
+                                     " and earlier, so it needs a later ptasm",
+                                 fileOf(shownPath));
+        fatal = true;
+        return false;
+    }
+    return true;
 }
 
 // "include": each file in order, its path relative to this one's folder.
@@ -402,6 +429,10 @@ std::optional<Merged> Merger::merge(const Source& source) {
         problem("the top level must be an object", shownPath);
         return std::nullopt;
     }
+    if (!formatIsReadable(*parsed, shownPath)) {
+        return std::nullopt;
+    }
+    parsed->erase(kFormat); // each file's own, like "$schema"; the merged file has none
     files.push_back(shownPath);
     active.push_back(canonical);
     activeShown.push_back(shownPath);

@@ -77,6 +77,9 @@ namespace {
 Json formJson(const ptasm::InstructionSet& isa, const std::string& mnemonic, const std::string& form,
               const ptasm::Encoding& encoding) {
     Json json = {{"mnemonic", mnemonic}, {"form", form}, {"delaySlot", encoding.delaySlot}};
+    if (encoding.privileged) {
+        json["privileged"] = encoding.privileged->empty() ? Json(true) : Json(*encoding.privileged);
+    }
     json["semantics"] = encoding.semantics ? Json(*encoding.semantics) : Json(nullptr);
     json["facts"] = factsJson(encoding);
     if (!encoding.bytes.empty()) {
@@ -128,6 +131,9 @@ Json registerJson(const Register& entry, int regBits) {
         json["space"] = entry.space;
         json["index"] = entry.index;
     }
+    if (entry.hidden) {
+        json["hidden"] = true;
+    }
     if (!entry.parent.empty()) {
         json["parent"] = entry.parent;
         json["lsb"] = entry.lsb;
@@ -175,6 +181,11 @@ nlohmann::json formsJson(const LoadedCpu& loaded) {
         registers.push_back(registerJson(entry, description.regBits));
     }
     json["registers"] = registers;
+    Json spaces = Json::object();
+    for (const auto& [name, space] : loaded.machine.spaces) {
+        spaces[name] = {{"bits", space.bits}};
+    }
+    json["spaces"] = spaces;
     json["abi"] = loaded.machine.abi;
     Json forms = Json::array();
     const ptasm::InstructionSet& isa = loaded.cpu.isa();

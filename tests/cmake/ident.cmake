@@ -7,6 +7,8 @@
 # Expects PTASM, SOURCE, CONFIG, VERSION, COMMIT, MODEL (empty for a file
 # without models), FORMATS (a list of elf, srec, hex, listing) and WORK.
 
+cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
+
 file(MAKE_DIRECTORY "${WORK}")
 execute_process(COMMAND "${PTASM}" --dump-machine -m "${CONFIG}" OUTPUT_VARIABLE dump RESULT_VARIABLE result)
 if(NOT result EQUAL 0)

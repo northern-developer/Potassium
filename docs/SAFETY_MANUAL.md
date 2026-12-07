@@ -42,6 +42,12 @@ reviewed as a whole before 1.0), and any release may change output, each
 release's "Output changes" in `CHANGELOG.md` listing how. A production
 flow pins one version (AoU-1) and re-evaluates on every change (AoU-3).
 
+**ptbsp.** Its second tool, `ptbsp`, writes a board's linker script,
+start-up code, trap entry and constants from a board file
+(`docs/SPEC-ptbsp.md`); they are built into the item, and the
+assumptions under "ptbsp's output" apply to them
+(`docs/qualification/TCL-ANALYSIS.md`, UC5).
+
 Its errors that matter to safety are wrong output that nothing reports:
 an instruction encoded wrongly, a wrong relocation, symbol or section.
 ptasm's design aims at none being silent: a value, address or encoding
@@ -119,10 +125,17 @@ design and its tests cover.
 - **AoU-9: Every error stops the build.** ptasm exits 1 and writes
   nothing when it finds a fatal problem or an error (SPEC-DIAG-13); the build system must stop on that
   exit status and must not use an output left by an earlier run.
-  Review every warning; an `advice` warning means the output is right
-  but may not be what was meant.
+  Pass `--fatal-warnings`, so that a warning stops the build too (SPEC
+  §9.1); where a warning is reviewed and accepted instead, record why.
+  An `advice` warning means the output is right but may not be what was
+  meant.
 - **AoU-10: The options that change the output, explicit and
   deliberate.**
+  - `-m` and `-f`: always given. A run with `-m` reads no settings
+    file, so no default applies and the recorded command line (AoU-14)
+    is the whole of the run's options; a run without `-m` takes defaults
+    from `ptasm-settings.json` (SPEC §1.1), which the command line
+    doesn't show.
   - `-s`: always given; the default follows the source's extension
     (`.s` is AT&T), and GCC's RISC-V and OR1K output must be read as
     Intel.
@@ -165,6 +178,24 @@ design and its tests cover.
   the files it read (AoU-4), so that a run can be reproduced and audited
   exactly; with `-g`, its working directory too, which the debug
   information names.
+
+### ptbsp's output
+
+- **AoU-15: ptbsp's output kept as written.** `link.ld`, `start.asm` and
+  `board.inc` are regenerated only by `ptbsp`, from a recorded board file
+  and its processor's machine and system files, with `ptbsp --version`
+  recorded beside them, all under configuration management with the
+  item. A file edited by hand is the user's own code from then on, and
+  outside this manual and `ptbsp`'s tests.
+- **AoU-16: Tested on the target from reset.** The item's own tests run
+  on the target, or its RTL or emulator model, from reset: through the
+  start-up code to `main`, and taking each exception and interrupt the
+  item uses, with its handler's effect checked; as `ptbsp`'s own tests
+  do on QEMU for the shipped boards. Only these detect a board file
+  that agrees with the processor but not with the hardware. The
+  validation kit's `--board` checks the files themselves in your setup
+  (`docs/GETTING_STARTED.md`, "Validating ptasm in your setup"); they
+  don't replace these tests.
 
 ## Retired assumptions
 

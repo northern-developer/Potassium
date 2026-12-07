@@ -12,14 +12,14 @@ the same states. RV32I needs the instruction sets Ibex has, each with semantics.
 
 ### A1: The `m` model
 
-**Status:** Assigned (2026-12-02)
+**Status:** Assigned (2026-12-02) -- for 0.3.3, with the three-way check (0.3's design pass, E8.T1)
 
 Multiply and divide, with RISC-V's results for division by zero and overflow in the
 semantics; checked against GNU as, llvm-mc and QEMU.
 
 ### A2: The `c` model
 
-**Status:** Assigned (2026-12-02)
+**Status:** Assigned (2026-12-02) -- for 0.3.3, with the three-way check (0.3's design pass, E8.T1)
 
 The 16-bit compressed instructions: their formats (ptasm's format layout already handles
 a 16-bit instruction), each one's semantics its base instruction's. Saying "the same as
@@ -28,7 +28,7 @@ the model, as SPEC §6.1 already allows.
 
 ### A3: The `ibex` model
 
-**Status:** Assigned (2026-12-02)
+**Status:** Assigned (2026-12-02) -- for 0.3.3, with the three-way check (0.3's design pass, E8.T1)
 
 `base: [zicsr, m, c]`, with Ibex's own programs and expected states as `; expect:` tests.
 

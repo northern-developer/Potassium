@@ -1,5 +1,9 @@
 # ptasm
 
+[![CI](https://github.com/northern-developer/Potassium/actions/workflows/ci.yml/badge.svg)](https://github.com/northern-developer/Potassium/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/northern-developer/Potassium)](https://github.com/northern-developer/Potassium/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 **ptasm** ("potassium") is a prototype, table-driven assembler for
 custom CPUs. You describe a CPU in a JSON file -- its registers,
 instruction formats and encodings -- and ptasm assembles Intel- or

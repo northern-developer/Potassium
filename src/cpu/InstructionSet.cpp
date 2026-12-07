@@ -566,6 +566,7 @@ struct SemLevel {
     std::optional<std::string> sem;
     std::map<std::string, std::string> args;
     std::optional<int> delaySlot;
+    std::optional<std::string> privileged;
     // An instruction's written facts ("target", "commutes", "sideEffects"),
     // plainly and in its "replace" (plan 0.2:E5.T1).
     Json facts = Json::object();
@@ -580,14 +581,13 @@ struct Family {
     std::vector<Pattern> patterns;
 };
 
-// The register spaces' names ("spr", "csr"): each a word in a form (plan 0.2:E1.A5).
+// The declared register spaces' names ("spr", "csr"): each a word in a
+// form (plan 0.2:E1.A5, declared since 0.3:E1.T1).
 std::set<std::string> spacesOf(const SemanticsScope* names) {
     std::set<std::string> spaces;
-    if (names != nullptr && names->registers != nullptr) {
-        for (const Register& entry : *names->registers) {
-            if (!entry.space.empty()) {
-                spaces.insert(entry.space);
-            }
+    if (names != nullptr && names->spaces != nullptr) {
+        for (const auto& [name, space] : *names->spaces) {
+            spaces.insert(name);
         }
     }
     return spaces;
@@ -661,6 +661,7 @@ private:
                          size_t index);
     bool findPartFields(const Pseudo& pseudo, Pseudo::Alternative& alternative) const;
     void addPartFields(const Pseudo::Step& step, size_t position, Pseudo::Alternative& alternative) const;
+    std::optional<std::string> readPrivileged(const Json& json, const std::string& context);
     SemLevel readSemLevel(const Json& json, const std::string& context, JsonPointer where);
     void readFacts(const Json& json, Json& into, const std::string& context);
     void applyFacts(Encoding& encoding, const struct ChosenSem& chosen,
@@ -941,7 +942,7 @@ void Loader::readOperandRules(const Json& json, Family& family, const std::strin
 Family Loader::readFamily(const std::string& name, const Json& json) {
     std::string const context = "modeSet '" + name + "'";
     Family family;
-    std::set<std::string> allowed = {"formats", "set", "patterns", "sem", "semArgs", "delaySlot"};
+    std::set<std::string> allowed = {"formats", "set", "patterns", "sem", "semArgs", "delaySlot", "privileged"};
     for (char position = '1'; position <= '9'; ++position) {
         allowed.insert(std::string("op") + position);
     }
@@ -1392,8 +1393,8 @@ void Loader::readFormBecomes(const std::string& mnemonic, const std::string& for
 void Loader::readEncodedInstruction(const std::string& mnemonic, const Json& value, const std::string& where) {
     std::string const context = "instruction '" + mnemonic + "'";
     checkKeys(value,
-              {"modeSet", "set", "only", "remove", "forms", "sem", "semArgs", "delaySlot", "target", "commutes",
-               "sideEffects", "replace", "becomes", "operands"},
+              {"modeSet", "set", "only", "remove", "forms", "sem", "semArgs", "delaySlot", "privileged", "target", "commutes",
+               "sideEffects", "flow", "replace", "becomes", "operands"},
               context, problems);
     if (value.contains("becomes") || value.contains("operands")) {
         if (value.contains("modeSet") || value.contains("forms") || value.contains("sem")) {
@@ -2280,8 +2281,14 @@ struct FactKey {
     const char* wanted;
 };
 
-const std::array<FactKey, 3>& factKeys() {
-    static const std::array<FactKey, 3> kKeys = {
+bool isFlow(const Json& value) {
+    static const std::set<std::string> kFlows = {"call", "branch", "return", "jump", "trap", "eret"};
+    return value.is_string() && kFlows.contains(value.get<std::string>());
+}
+
+const std::array<FactKey, 4>& factKeys() {
+    static const std::array<FactKey, 4> kKeys = {
+        FactKey{.name = "flow", .valid = isFlow, .wanted = R"("call", "branch", "return", "jump", "trap" or "eret")"},
         FactKey{.name = "target",
                 .valid = [](const Json& value) { return value == "data" || value == "call" || value == "jump"; },
                 .wanted = R"("data", "call" or "jump")"},
@@ -2313,6 +2320,23 @@ void Loader::readFacts(const Json& json, Json& into, const std::string& context)
     }
 }
 
+// "privileged": a mode's name, or "" for true, the highest.
+std::optional<std::string> Loader::readPrivileged(const Json& json, const std::string& context) {
+    if (!json.contains("privileged")) {
+        return std::nullopt;
+    }
+    const Json& privileged = json.at("privileged");
+    if (privileged == true) {
+        return "";
+    }
+    if (privileged.is_string() && !privileged.get<std::string>().empty()) {
+        return privileged.get<std::string>();
+    }
+    report(problems,
+           {context, R"(: "privileged" must be the lowest mode that may run it, or true for the highest)"});
+    return std::nullopt;
+}
+
 SemLevel Loader::readSemLevel(const Json& json, const std::string& context, JsonPointer where) {
     SemLevel level{.where = std::move(where.text)};
     if (json.contains("sem")) {
@@ -2335,6 +2359,7 @@ SemLevel Loader::readSemLevel(const Json& json, const std::string& context, Json
             report(problems, {context, R"(: "delaySlot" must be how many instructions run before the jump, 0 to 8)"});
         }
     }
+    level.privileged = readPrivileged(json, context);
     if (json.contains("semArgs")) {
         if (!json.at("semArgs").is_object()) {
             report(problems, {context, R"(: "semArgs" must be an object: each {name} by its text)"});
@@ -2357,6 +2382,7 @@ namespace {
 // an argument at or below that level must fill a placeholder.
 struct ChosenSem {
     int delaySlot{};
+    std::optional<std::string> privileged;
     Json facts = Json::object();
     Json replaced = Json::object();
     const std::string* sem = nullptr;
@@ -2406,6 +2432,9 @@ ChosenSem chooseSem(std::initializer_list<const SemLevel*> levels) {
     for (const SemLevel* level : levels) {
         if (level != nullptr) {
             chosen.delaySlot = level->delaySlot.value_or(chosen.delaySlot);
+            if (level->privileged) {
+                chosen.privileged = level->privileged;
+            }
             chosen.facts.update(level->facts);
             chosen.replaced.update(level->replaced);
             if (level->sem) {
@@ -2440,6 +2469,7 @@ void Loader::applySemantics(Encoding& encoding, const std::string& mnemonic,
                             const std::vector<std::string>& modesOfForm, const std::string& context) {
     ChosenSem const chosen = chooseSem(levels);
     encoding.delaySlot = chosen.delaySlot;
+    encoding.privileged = chosen.privileged;
     std::optional<Target> const written = targetOf(chosen.replaced.contains("target") ? chosen.replaced
                                                                                        : chosen.facts);
     for (const auto& [field, part] : encoding.operandFields) {
@@ -2530,6 +2560,14 @@ void Loader::applyFacts(Encoding& encoding, const ChosenSem& chosen,
         }
         target = derived;
     }
+    // "eret", a return from an exception, refines the "jump" worked out.
+    bool const eret = !chosen.replaced.contains("flow") && chosen.facts.contains("flow") &&
+                      chosen.facts.at("flow") == "eret" && encoding.facts.flow == "jump";
+    if (eret) {
+        encoding.facts.flow = "eret";
+    }
+    applyFact(chosen, "flow", Json(encoding.facts.flow), once,
+              [&](const Json& value) { encoding.facts.flow = value.get<std::string>(); });
     applyFact(chosen, "sideEffects", Json(encoding.facts.sideEffects), once, [&](const Json& value) {
         encoding.facts.sideEffects = value.get<bool>();
     });

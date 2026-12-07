@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ptasm settings file: a default for each option a run without -m leaves out",
+  "description": "ptasm-settings.json, in a machines folder (plan 0.3:E7.T1). Each default is written as the option takes it on the command line: a string, true for a yes/no option, or a list of strings.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "The schema an editor checks this file against: settings_schema.json, by path or URL."
+    },
+    "format": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1,
+      "description": "The settings file format this file is written in."
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "machine": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "syntax": {
+          "type": "string"
+        },
+        "org": {
+          "type": "string"
+        },
+        "pad": {
+          "const": true
+        },
+        "pic": {
+          "const": true
+        },
+        "g": {
+          "const": true
+        },
+        "no-ident": {
+          "const": true
+        },
+        "warn": {
+          "const": true
+        },
+        "fatal-warnings": {
+          "const": true
+        },
+        "diagnostics-format": {
+          "type": "string"
+        },
+        "verbose": {
+          "const": true
+        },
+        "MD": {
+          "const": true
+        },
+        "defsym": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "include-dir": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        }
+      }
+    }
+  }
+}

@@ -10,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "ptasm/assembler/Bom.h"
@@ -57,6 +58,7 @@ nlohmann::json withSem(const std::string& mnemonic, const std::string& sem) {
 }
 
 constexpr int kRegBits = 32;
+constexpr int kStatusBits = 8; // a test space's address width
 constexpr int kOutsideBit = 40;
 
 std::vector<std::string> problemsOf(const nlohmann::json& cpu) {
@@ -193,6 +195,7 @@ TEST_CASE("A branch writes PC under if, and a write to PC beside it isn't a doub
 TEST_CASE("Flags on the register list, and helpers, are names semantics may use") {
     nlohmann::json cpu = withSem("ECALL", "helper(sys); set(C, 0); trap(syscall, 1)");
     cpu["description"]["regBits"] = kRegBits;
+    cpu["spaces"]["status"] = {{"bits", kStatusBits}};
     cpu["registers"]["SR"] = {{"space", "status"}, {"index", 0}, {"role", "flags"}, {"flags", {{"C", 0}, {"Z", 1}}}};
     cpu["helpers"]["sys"] = {{"uses", {"R10"}}, {"defs", {"R10"}}, {"sideEffects", true}};
     CHECK(problemsOf(cpu).empty());
@@ -228,6 +231,7 @@ TEST_CASE("RV32I's own semantics load, on every form") {
 // SPEC-MF-42
 TEST_CASE("A register named like a register space is an error: a form couldn't tell them apart (plan 0.2:E1.A5)") {
     nlohmann::json cpu = rv32iFile();
+    cpu["spaces"]["status"] = {{"bits", kStatusBits}};
     cpu["registers"]["CSR"] = {{"space", "status"}, {"index", 1}};
     CHECK(anyHas(problemsOf(cpu), "register 'CSR' has the name of a register space"));
 }
@@ -312,7 +316,7 @@ TEST_CASE("--dump-forms' keys: the top level, a form, its fields and facts, a ps
         }
         return names;
     };
-    CHECK(keys(forms) == std::set<std::string>{"abi", "cpuName", "description", "forms", "pseudos", "registers"});
+    CHECK(keys(forms) == std::set<std::string>{"abi", "cpuName", "description", "forms", "pseudos", "registers", "spaces"});
     CHECK(keys(forms.at("description")) ==
           std::set<std::string>{"addressBits", "byteOrder", "regBits", "regCount", "relOffset"});
     auto const beq = std::ranges::find_if(forms.at("forms"), [](const nlohmann::json& form) {
@@ -352,7 +356,7 @@ TEST_CASE("--dump-forms' keys: the top level, a form, its fields and facts, a ps
     CHECK(first.at("steps").at(0).at("forms").at("reg, reg, local").at("fields").at("rs1") == "op2.reg1");
 }
 
-// SPEC-OUT-9
+// SPEC-OUT-8, SPEC-OUT-9
 TEST_CASE("--dump-forms' registers: width, DWARF number, parts, roles, spaces, flags") {
     auto const named = [](const nlohmann::json& forms, const std::string& name) {
         for (const nlohmann::json& entry : forms.at("registers")) {
@@ -389,6 +393,8 @@ TEST_CASE("--dump-forms' registers: width, DWARF number, parts, roles, spaces, f
     CHECK(status.at("space") == "spr");
     CHECK(status.at("index") == 17);
     CHECK(status.at("flags").at("CY") == 10);
+    CHECK(or1k.at("spaces") == nlohmann::json{{"spr", {{"bits", 16}}}});
+    CHECK(amd64.at("spaces") == nlohmann::json::object());
 }
 
 // SPEC-MF-55, SPEC-SEM-8
@@ -498,7 +504,7 @@ TEST_CASE("becomes: a pseudo-instruction assembles as its real instructions") {
     CHECK(assembled(cpu, "J ahead\nNOP\nahead:\n") == assembled(cpu, "JAL R0, ahead\nNOP\nahead:\n"));
     // AT&T source: the line's operands, the expansion's own order.
     CHECK(assembled(cpu, "MV %R6, %R5\n", true) == assembled(cpu, "MV R5, R6\n"));
-    CHECK(has(assembled(cpu, "MV R5, 3\n"), "MV has no 'reg, imm' form; MV accepts: reg, reg"));
+    CHECK(has(assembled(cpu, "MV R5, 3\n"), "MV has no 'reg, imm' form\ntest.asm:1: note: MV accepts: reg, reg"));
 }
 
 // SPEC-SEM-24, SPEC-LST-2
@@ -587,4 +593,105 @@ TEST_CASE("becomes: a bound displacement keeps its sign") {
     CHECK(assembled(cpu, "PEEK R10, R11, 8\n") == minus8);
     CHECK(assembled(cpu, "PEEK R10, R11, -8\n") == assembled(cpu, "LW R10, [R11 + 8]\nADDI R10, R0, 1\n"));
     CHECK(assembled(cpu, "K .EQU 4\nPEEK R10, R11, K + 4\n") == minus8);
+}
+
+// SPEC-SEM-28
+TEST_CASE("reg(space, address) (plan 0.3:E1.T1): a register by its address, a value and a destination") {
+    std::string const swap = "set(rd, reg(csr, i_imm)); set(reg(csr, i_imm), rs1)";
+    CHECK(problemsOf(withSem("SLTI", swap)).empty());
+    LoadedCpu const loaded = loadQuietly(withSem("SLTI", swap));
+    const ptasm::Encoding* slti = loaded.cpu.isa().find("SLTI", "reg, reg, imm");
+    REQUIRE(slti != nullptr);
+    CHECK(slti->semantics == swap);
+    CHECK(slti->facts.sideEffects); // a write to a register in a space
+    CHECK(slti->facts.roles.at("i_imm") == "value");
+    // Only a read: no side effect.
+    LoadedCpu const reads = loadQuietly(withSem("SLTI", "set(rd, reg(csr, 0x300))"));
+    CHECK_FALSE(reads.cpu.isa().find("SLTI", "reg, reg, imm")->facts.sideEffects);
+    // Its space is declared; a constant address fits it.
+    CHECK(anyHas(problemsOf(withSem("SLTI", "set(rd, reg(spr, i_imm))")),
+                 R"(reg(...)'s first argument is a declared register space, as reg(csr, ...): "spr" isn't one)"));
+    CHECK(anyHas(problemsOf(withSem("SLTI", "set(rd, reg(add(rs1, 1), i_imm))")),
+                 "reg(...)'s first argument is a declared register space"));
+    CHECK(anyHas(problemsOf(withSem("SLTI", "set(rd, reg(csr, 4096))")),
+                 R"(address 4096 doesn't fit the 12 bits of space "csr")"));
+    CHECK(problemsOf(withSem("SLTI", "set(rd, reg(csr, 4095))")).empty());
+    // Written twice is an error only for the same constant address.
+    CHECK(anyHas(problemsOf(withSem("SLTI", "set(reg(csr, 1), rs1); set(reg(csr, 1), rs1)")), "is written twice"));
+    CHECK(problemsOf(withSem("SLTI", "set(reg(csr, 1), rs1); set(reg(csr, 2), rs1)")).empty());
+    // A write to one is a side effect, so if(...) may guard it.
+    CHECK(problemsOf(withSem("SLTI", "if(setcc(rs1, 0, ne), set(reg(csr, i_imm), rs1))")).empty());
+}
+
+// SPEC-SEM-29
+TEST_CASE("number(field) (plan 0.3:E1.T1): the register number a register field encodes, not its value") {
+    std::string const sem = "set(rd, add(rs1, number(rs1)))";
+    CHECK(problemsOf(withSem("SLTI", sem)).empty());
+    CHECK(anyHas(problemsOf(withSem("SLTI", "set(rd, number(i_imm))")),
+                 "number(...) takes a register field of the form, as number(rs1): 'i_imm' isn't one"));
+    CHECK(anyHas(problemsOf(withSem("SLTI", "set(rd, number(add(rs1, 1)))")),
+                 "number(...) takes a register field of the form"));
+    // Naming the field's number doesn't read its register.
+    LoadedCpu const loaded = loadQuietly(withSem("SLTI", "set(rd, number(rs1))"));
+    CHECK_FALSE(loaded.cpu.isa().find("SLTI", "reg, reg, imm")->facts.roles.contains("rs1"));
+    // RV32I's CSR instructions use it: CSRRS writes only when rs1 isn't x0, CSRRW reads only when rd isn't.
+    LoadedCpu const rv32i = loadQuietly(rv32iFile());
+    const ptasm::Encoding* csrrs = rv32i.cpu.isa().find("CSRRS", "reg, csr, reg");
+    REQUIRE(csrrs != nullptr);
+    CHECK(csrrs->semantics ==
+          "set(rd, reg(csr, csr)); if(setcc(number(rs1), 0, ne), set(reg(csr, csr), or(reg(csr, csr), rs1)))");
+    CHECK(csrrs->facts.sideEffects);
+    CHECK(rv32i.cpu.isa().find("CSRRW", "reg, csr, reg")->semantics ==
+          "set(rd, select(setcc(number(rd), 0, ne), reg(csr, csr), rd)); set(reg(csr, csr), rs1)");
+}
+
+// SPEC-SEM-31
+TEST_CASE("A hidden register and a register's field (plan 0.3:E1.T1): semantics only, and \"privileged\"") {
+    nlohmann::json cpu = rv32i();
+    cpu["registers"]["mode"] = {{"hidden", true}, {"bits", 2}};
+    cpu["instructions"]["SLTI"]["sem"] = "set(rd, mode); set(mstatus.MPP, rs1)";
+    cpu["instructions"]["SLTI"]["privileged"] = "machine";
+    CHECK(problemsOf(cpu).empty());
+    LoadedCpu const loaded = loadQuietly(cpu);
+    const ptasm::Encoding* slti = loaded.cpu.isa().find("SLTI", "reg, reg, imm");
+    REQUIRE(slti != nullptr);
+    CHECK(slti->privileged == "machine");
+    CHECK(slti->facts.sideEffects); // a write to mstatus, in a space
+    // A field of an unknown register isn't state.
+    cpu["instructions"]["SLTI"]["sem"] = "set(nothing.MPP, rs1)";
+    CHECK_FALSE(problemsOf(cpu).empty());
+    // A hidden register has no assembler name and no address.
+    std::string diagnostics;
+    nlohmann::json named = rv32i();
+    named["registers"]["mode"] = {{"hidden", true}, {"bits", 2}};
+    std::ignore = assembleText("ADD mode, R1, R2\n", named, diagnostics);
+    CHECK_FALSE(diagnostics.empty());
+    constexpr int kSomeNumber = 5;
+    named["registers"]["mode"]["number"] = kSomeNumber;
+    CHECK(anyHas(problemsOf(named), "a \"hidden\" register has no \"number\", \"space\" or \"role\""));
+    cpu["instructions"]["SLTI"]["sem"] = "set(rd, rs1)";
+    cpu["instructions"]["SLTI"]["privileged"] = "";
+    CHECK(anyHas(problemsOf(cpu), "\"privileged\" must be the lowest mode that may run it"));
+}
+
+// SPEC-SEM-9, SPEC-SEM-32
+TEST_CASE("flow \"eret\" (plan 0.3:E1.T2): a return from an exception refines a worked-out jump") {
+    LoadedCpu const rv32i = loadQuietly(rv32iFile());
+    CHECK(rv32i.cpu.isa().find("MRET", "")->facts.flow == "eret");
+    CHECK(rv32i.cpu.isa().find("SRET", "")->facts.flow == "eret");
+    CHECK(rv32i.cpu.isa().find("SRET", "")->privileged == "supervisor");
+    CHECK(rv32i.cpu.isa().find("JALR", "reg, reg, imm")->facts.flow == "call");
+    // Only a jump may be an eret; any other written flow must agree.
+    nlohmann::json plain = withSem("SLTI", "set(rd, rs1)");
+    plain["instructions"]["SLTI"]["flow"] = "eret";
+    CHECK(anyHas(problemsOf(plain), R"("flow" is "eret", but the semantics make it "")"));
+    nlohmann::json jumps = withSem("SLTI", "set(PC, rs1)");
+    jumps["instructions"]["SLTI"]["flow"] = "eret";
+    CHECK(problemsOf(jumps).empty());
+    jumps["instructions"]["SLTI"]["flow"] = "call";
+    CHECK(anyHas(problemsOf(jumps), R"("flow" is "call", but the semantics make it "jump")"));
+    jumps["instructions"]["SLTI"]["flow"] = "leap";
+    CHECK(anyHas(problemsOf(jumps), R"("flow" must be)"));
+    // if(...) may guard a write to a special register's field.
+    CHECK(problemsOf(withSem("SLTI", "if(setcc(rs1, 0, ne), set(mstatus.MPRV, 0))")).empty());
 }

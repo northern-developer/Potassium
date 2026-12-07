@@ -154,7 +154,7 @@ private:
     void gasDword(const std::vector<DirectiveArg>& args, size_t line);
     void gasType(const std::vector<DirectiveArg>& args, size_t line);
     void gasSize(const std::vector<DirectiveArg>& args, size_t line);
-    void gasLocal(const std::vector<DirectiveArg>& args, size_t line);
+    void gasBinding(const std::string& directiveName, const std::vector<DirectiveArg>& args, size_t line);
     void gasCommon(const std::vector<DirectiveArg>& args, size_t line);
     void gasFileOrIdent(const std::string& name, const std::vector<DirectiveArg>& args, size_t line);
     void gasSyntax(const std::string& name, const std::vector<DirectiveArg>& args, size_t line);

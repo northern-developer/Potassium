@@ -13,7 +13,7 @@ runs".
 | Level | What is checked | How |
 |---|---|---|
 | **Units** (SWE.4) | Each element of the architecture (`docs/ARCHITECTURE.md` §10) on its own: the command line, the machine-file loader and grammar, the semantics, the source parser, the encoder, each writer, the diagnostics | doctest suites, `tests/test_*.cpp`, one per area, through one harness; a writer is tested from a hand-built BOM |
-| **Integration** (SWE.5) | The elements together, as the `ptasm` binary, and its output with other tools | the scripted checks in `tests/cmake/`: the real CLI's exit codes and outputs; every form and compiler output against GNU as or llvm-mc, object for object; disassembler round trips; objects linked with GNU ld or lld and run, natively or under QEMU; programs debugged with LLDB under QEMU and Renode; the semantics run by a tester and under QEMU; each `abi` block against GCC |
+| **Integration** (SWE.5) | The elements together, as the `ptasm` binary, and its output with other tools | the scripted checks in `tests/cmake/`: the real CLI's exit codes and outputs; every form and compiler output against GNU as or llvm-mc, object for object; disassembler round trips; objects linked with GNU ld or lld and run, natively or under QEMU; programs debugged with LLDB under QEMU and Renode; the semantics run by a tester and under QEMU; each `abi` block against GCC; `ptbsp`'s files for each shipped board: its linker script recorded and linked by GNU ld and lld, its start-up code and trap entry assembled by ptasm and run under QEMU from reset (start-up, `main` in assembly and C, interrupts, traps, exit codes), each check seen failing before the change it checks |
 | **The requirements** (SWE.6) | ptasm against its specification | every statement of `docs/SPEC.md` carries an ID its tests cite, or is marked as checked by inspection; each tool requirement (`docs/REQUIREMENTS.md`) is refined by SPEC's areas. `spec-trace` fails the build if any is untested or the trace (`docs/qualification/TRACE.md`) is out of date. In a user's own setup, the validation kit (`scripts/validate.py`) reports each requirement passed, failed or not run there. |
 
 Which tests are registered depends on the tools a build finds (a test
@@ -27,6 +27,14 @@ any SPEC requirement whose tests didn't run on the release's machine.
 | **Loop** | while changing code | the affected tests (`ctest --preset test -R <name>`) |
 | **Commit** | every change | `scripts/verify.sh`: every test under the `test` preset and under `asan` (AddressSanitizer and UndefinedBehaviorSanitizer); no golden file changed unless the change means to; and, when C++ changed, `--tidy`: clang-tidy's warnings may only go down |
 | **Release** | every release | `scripts/verify.sh --release`: the commit tier; clang-tidy on everything, no more warnings than the baseline (`scripts/clang-tidy-baseline.txt`, empty); an `-O2` build's tests, with every example under Valgrind, determinism and ELF lint, and the randomized and round-trip tests with a fresh seed; coverage; clang's static analyzer on `src/`, no findings; fuzzing, no findings. Then the verification report. |
+
+The public repository also runs a **public check** on every push to a
+branch, every pull request and every release tag
+(`.github/workflows/ci.yml`): the `test` preset built with Ubuntu's GCC
+and CMake, and its tests. Tests whose tools that machine lacks (the
+cross toolchains, QEMU, Renode, Valgrind) aren't registered there; it
+shows that ptasm builds and passes what can run anywhere, and doesn't
+replace the release tier.
 
 A release is published only from a tree that passed the release tier
 (the release procedure, with signed tags: `docs/GETTING_STARTED.md`,

@@ -88,3 +88,16 @@ checked against the hand-written backend (A1) and LLVM's own.
 `writeDelay` on a register-list entry: a register whose new value an instruction sees
 only some cycles after the write (SPARC's `%y`), for the backend's hazard recognizer.
 With the first machine file that needs it.
+
+### A9: Start-up code generated from the semantics
+
+**Status:** Assigned (2026-12-05) -- the user, 0.3:E6.T2's Q2
+
+`ptbsp`'s start-up code built from the machine file instead of a hand-written
+template (`machines/<CPU>.start.asm`, 0.3:E6.T2): each step it needs (an address
+built, a word loaded and stored, an immediate added, a compare and branch, a call, a
+jump) chosen by its semantics, with the ABI's registers and the delay slots filled.
+That is instruction selection, which the generated backend (A2, A7) works out; this
+uses it. The hand-written templates are its oracle: the generated code must pass the
+same QEMU runs (`ptbsp-run-*`). Facts the files lack today (OR1K's `r0` cleared at
+reset, RISC-V's `gp` set with relaxation off) go in the system file first.

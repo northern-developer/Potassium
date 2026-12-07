@@ -80,6 +80,12 @@ private:
 	std::vector<ListingNote> listingNotes;
 	SymbolTable symbols;
 	std::set<std::string> commandLineNames; // --defsym's, by SymbolTable::key
+	// The line (as assembled) where each label and constant is first
+	// defined, by SymbolTable::key: a second definition's note points there.
+	std::map<std::string, size_t> definedAt;
+	void recordDefinition(const std::string& name, size_t line);
+	// "first defined here", after the error about `name`'s second definition.
+	void noteFirstDefinition(const std::string& name);
 	Syntax syntax;
 	bool verbose = false;
 	std::string sourceName;
@@ -87,6 +93,7 @@ private:
 	std::shared_ptr<SourceMap> sourceMap;
 	size_t expansionLabels = 0; // labels placed for "becomes" steps (plan 0.2:E3.T1)
 	bool pic = false; // what isPic() tests: --pic, then each .option pic/nopic (plan 0.2:E2.A5)
+	std::vector<bool> pushedPic; // .option push's saved states, the last on top
 	const Cpu* cpu;
 	Bom* bom; // owned by the caller; holds the Machine, filled by getBom
 	Encoder encoder;
@@ -129,6 +136,7 @@ private:
 	void run(const directive::SymbolType& type);
 	void run(const directive::SymbolSize& size);
 	void run(const directive::Local& local);
+	void run(const directive::Weak& weak);
 	void run(const directive::Common& common);
 	void run(const directive::File& file);
 	void run(const directive::Ident& ident);
@@ -136,6 +144,7 @@ private:
 	void run(const directive::Attribute& attribute);
 	void run(const directive::ElfFlag& flag);
 	void run(const directive::Pic& option);
+	void run(const directive::OptionStack& option);
 	// .size's, evaluated once the layout is known.
 	std::vector<directive::SymbolSize> pendingSizes;
 	void markUndefinedExternal();

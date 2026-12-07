@@ -15,6 +15,8 @@
 # medany code). With OBJECTS too, the objects are also compared (plan
 # 0.2:E3.A12).
 
+cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
+
 foreach(list GCC_FLAGS AS_FLAGS COMPARE_FLAGS LD_FLAGS)
     string(REPLACE "|" ";" ${list} "${${list}}")
 endforeach()

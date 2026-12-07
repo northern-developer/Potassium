@@ -150,7 +150,38 @@ when it moves into an Epic.
   its relocation. It would give I386 and MSP430, which have no
   reference assembler, an independent check of real programs, and the
   CPUs with one a second check besides the reference comparison.
+- **A kernel demo, in its own repository** (2026-12-01): a small MISRA C:2012
+  kernel on RV32I, built by clang, ptasm and `ld.lld`, run under QEMU's `sifive_e`
+  (FE310), with its own plan in the same V.R.m.E.T.A style. Its prerequisite, RV32I's
+  privileged instructions, is 0.2:E3.A14 (done). In order, sizes in working days:
+  - D1, the repository and build (1): ptasm's reference and round-trip checks run on
+    the kernel's own objects;
+  - D2, the kernel (4-6): 2-3 tasks, a CLINT timer tick, PMP regions per task, a
+    watchdog (the FE310's AON watchdog if QEMU models it, else a software one);
+  - D3, tests under QEMU (2): tasks run, a PMP violation traps, the watchdog fires on a
+    hung task, checked from the UART by a script;
+  - D4, the evidence set (2): requirements with IDs, a traced test report, a MISRA
+    compliance summary with its deviations (cppcheck's MISRA addon);
+  - D5, the same tests under Renode (2), on its HiFive1 platform, if it models PMP and
+    the watchdog;
+  - D6, patch and verify (3-4): a planted bug fixed in the binary with OFRAK, its
+    PatchMaker calling ptasm as its assembler, then D3's and D5's tests pass;
+  - D7, a Rust `no_std` variant (3-5), under the same tests;
+  - D8, CAN-FD over IP, later, on a platform with a CAN controller;
+  - D9, under ptsim (1), once 0.3 exports RV32I.json as QEMU and Renode resources: a
+    ptsim acceptance test too.
+
+  MISRA C first, Rust second, sharing the tests (recommended). Open decisions: the
+  repository's name and location; installing OFRAK (Renode is installed now, 0.2:E11);
+  buying the MISRA rule texts (optional); confirming C first. Each ptasm gap the demo
+  finds becomes a ptasm Addendum.
 
 ## Dropped
 
 - **MASM as a third Intel convention** -- out of scope.
+
+- **A wide cross-check of every tool's output** (the user, 2026-12-06, 0.3:E6.T4): later,
+  a full overlapping set of tests across GCC, LLVM, QEMU, Renode's C models and Renode's
+  HDL/RTL models, using vendors' prebuilt tools as well as our own builds; cross-checked
+  as widely as possible, over several CPUs where that is needed to bridge every oracle,
+  aiming at two or more oracles per test.

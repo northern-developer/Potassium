@@ -18,13 +18,13 @@ The machine file, not the assembler, gives the instructions, their encodings and
 Source file to assemble. Required (except \fB-I\fR).
 .TP
 \fB\-m\fR, \fB\-\-machine\fR, \fB\-\-arch\fR
-cpu.json: a bare name is looked up as \fB<name>.json\fR (\fB.json\fR appended if missing) in \fB$PTASM_MACHINES\fR, then the installed \fBshare/ptasm/machines\fR beside the binary's \fBbin/\fR, then the source tree's \fBmachines/\fR; the first folder that has it wins. Anything containing \fB/\fR, or absolute, is used as a path. Default: \fBmy-cpu\fR.
+cpu.json: a bare name is looked up as \fB<name>.json\fR (\fB.json\fR appended if missing) in \fB$PTASM_MACHINES\fR, then the installed \fBshare/ptasm/machines\fR beside the binary's \fBbin/\fR, then the source tree's \fBmachines/\fR; the first folder that has it wins. Anything containing \fB/\fR, or absolute, is used as a path. \fBptasm-settings\fR names the settings file, never a machine. Required, unless the settings file gives a default (SPEC \(sc1.1).
 .TP
 \fB\-\-model\fR \fINAME\fR
-Apply the machine file's model \fBNAME\fR in place of its \fBdefaultModel\fR (SPEC \(sc6.1); the file's \fBcpuName\fR applies its globals alone. An instruction from a model not applied is then unknown, as with GCC's and LLVM's \fB-mcpu\fR. A name that is neither a model nor the \fBcpuName\fR is an error. Default: the file's \fBdefaultModel\fR.
+Apply the machine file's model \fBNAME\fR in place of its \fBdefaultModel\fR (SPEC \(sc6.1); the file's \fBcpuName\fR applies its globals alone. An instruction from a model not applied is then unknown, as with GCC's and LLVM's \fB-mcpu\fR. A name that is neither a model nor the \fBcpuName\fR is an error; \fB--model default\fR is the \fBdefaultModel\fR itself. Default: the file's \fBdefaultModel\fR.
 .TP
 \fB\-f\fR, \fB\-\-format\fR
-\fBbin\fR, \fBhex\fR, \fBsrec\fR or \fBelf\fR (SPEC \(sc8). Default: \fBbin\fR.
+\fBbin\fR, \fBhex\fR, \fBsrec\fR or \fBelf\fR (SPEC \(sc8). Required to assemble, unless the settings file gives a default (SPEC \(sc1.1).
 .TP
 \fB\-o\fR, \fB\-\-output\fR
 Output file; \fB-\fR for stdout. Default: the source path with its extension replaced: \fB.bin\fR, \fB.hex\fR, \fB.srec\fR, or \fB.o\fR for \fBelf\fR.
@@ -33,19 +33,19 @@ Output file; \fB-\fR for stdout. Default: the source path with its extension rep
 Also write a listing (SPEC \(sc8.5) to \fBpath\fR, or to stdout if no path is given or it is \fB-\fR. Default: off.
 .TP
 \fB\-\-org\fR \fIN\fR
-Start address (decimal or \fB0x\fR hex). Overrides every \fB.ORG\fR in the source. Default: 0.
+Start address (decimal or \fB0x\fR hex). Overrides every \fB.ORG\fR in the source; \fB--no-org\fR undoes a default (SPEC \(sc1.1). Default: 0.
 .TP
 \fB\-s\fR, \fB\-\-syntax\fR
-\fBintel\fR or \fBatt\fR (SPEC \(sc2.1). Default: \fBatt\fR if the source ends in \fB.s\fR, else \fBintel\fR.
+\fBintel\fR, \fBatt\fR, or \fBauto\fR, from the extension (SPEC \(sc2.1). Default: the settings file's \fBsyntax\fR; else the machine file's syntax for the source's extension (\fBsyntaxes\fR, SPEC \(sc6; plan 0.3:E7.A4); else \fBatt\fR if the source ends in \fB.s\fR, \fBintel\fR otherwise.
 .TP
 \fB\-w\fR, \fB\-\-warn\fR
-Downgrade cpu.json problems and "no encoding rule" errors to warnings (SPEC \(sc9.2); what they are about is left out of the output, and the run exits 2. Default: off.
+Downgrade cpu.json problems and "no encoding rule" errors to warnings (SPEC \(sc9.2); what they are about is left out of the output, and the run exits 2. \fB--no-warn\fR undoes a default (SPEC \(sc1.1). Default: off.
 .TP
 \fB\-\-diagnostics\-format\fR \fItext|json|sarif\fR
 How warnings and errors are written (SPEC \(sc9.3): GCC-style text, JSON (one object per line) or one SARIF 2.1.0 log. Default: \fBtext\fR.
 .TP
 \fB\-v\fR, \fB\-\-verbose\fR
-Print the CPU header, internal trace output, a summary of the effective settings and \fBDone.\fR. Never changes what counts as an error. Default: off.
+Print the CPU header, internal trace output, a summary of the effective settings and \fBDone.\fR. Never changes what counts as an error. \fB--no-verbose\fR undoes a default (SPEC \(sc1.1). Default: off.
 .TP
 \fB\-I\fR, \fB\-\-isa\fR
 Print the cpu.json's CPU header and every supported mnemonic/operand combination, then each pseudo-instruction form, marked, with its alternatives' sizes (\fBLI reg, imm  -> becomes: 4, 4 or 8 bytes\fR), then exit.
@@ -59,6 +59,12 @@ With \fB-I\fR: each form with the machine file (and model) that defined its inst
 \fB\-\-dump\-machine\fR
 Print \fB-m\fR's machine file as ptasm loaded and checked it: includes merged, its model applied, as JSON. Then exit; no source needed.
 .TP
+\fB\-\-check\-system\fR
+Check \fB-m\fR's system file, \fB<CPU>.system.json\fR beside the machine file, against it (SPEC \(sc6.12, plan 0.3:E1.T1). Then exit; no source needed.
+.TP
+\fB\-\-check\-board\fR \fIBOARD\fR
+Check a board file against its processor's machine and system files and the device catalogue, all beside it (SPEC \(sc6.13, plan 0.3:E1.T3). A bare name is \fB<name>.board.json\fR, looked up as \fB-m\fR's are; anything with a \fB/\fR, or ending \fB.json\fR, is a path. The board names its processor, so \fB-m\fR is an error with it. Then exit; no source needed.
+.TP
 \fB\-\-dump\-forms\fR
 Print every instruction form as ptasm expanded it, as JSON: its size, each field's placement and build, its fixed values, which operand part fills each field, its semantics and delay slot; with the description, the register list and the \fBabi\fR block. What the semantics tester decodes from. Then exit; no source needed.
 .TP
@@ -66,31 +72,43 @@ Print every instruction form as ptasm expanded it, as JSON: its size, each field
 Print the machine file \fBFILE\fR (a bare name as for \fB-m\fR, or a path) tidied, then exit; no source needed. Every operand pattern is in its standard spelling (SPEC \(sc6.5's untidy-spelling warning), at the top level, in \fBreplace\fR and in each model; keys keep their order, and each value is on one line when it fits 100 columns, else one member per line. Only \fBFILE\fR itself: its includes are neither read nor merged. The file is never changed: redirect stdout to keep the result.
 .TP
 \fB\-p\fR, \fB\-\-pad\fR
-\fB-f bin\fR only: zero-fill from address 0 up to the lowest section address. Default: off.
+\fB-f bin\fR only: zero-fill from address 0 up to the lowest section address. \fB--no-pad\fR undoes a default (SPEC \(sc1.1). Default: off.
 .TP
 \fB\-g\fR
-\fB-f elf\fR only (with another format it is an error): add DWARF 5 source-line information (SPEC \(sc8.4), so a debugger can map addresses to source lines. Default: off.
+\fB-f elf\fR only (with another format it is an error): add DWARF 5 source-line information (SPEC \(sc8.4), so a debugger can map addresses to source lines. \fB-g0\fR, GCC's, undoes a default (SPEC \(sc1.1). Default: off.
 .TP
 \fB\-\-defsym\fR \fINAME=value\fR
-Define a constant, as \fBNAME .EQU value\fR would before the first line (SPEC \(sc2.4). \fBvalue\fR is a decimal or \fB0x\fR number, optionally negative; \fBNAME\fR is spelled as in the source and can't be a register (\fBR<n>\fR, \fBPC\fR, \fBRIP\fR, or a name in the CPU's register list). Repeatable; the same name twice is an error.
+Define a constant, as \fBNAME .EQU value\fR would before the first line (SPEC \(sc2.4). \fBvalue\fR is a decimal or \fB0x\fR number, optionally negative; \fBNAME\fR is spelled as in the source and can't be a register (\fBR<n>\fR, \fBPC\fR, \fBRIP\fR, or a name in the CPU's register list). Repeatable; the same name twice is an error. \fB--no-defsym\fR undoes a default (SPEC \(sc1.1).
 .TP
 \fB\-\-no\-ident\fR
-Leave ptasm's identity (SPEC \(sc8) out of every output: ELF's \fB.comment\fR, the S-record header, the listing's first line; \fB-g\fR's producer is then \fBptasm <version>\fR. So the output can be compared with GNU as's or llvm-mc's, which name no assembler, or with a golden file. Default: off: the identity is written.
+Leave ptasm's identity (SPEC \(sc8) out of every output: ELF's \fB.comment\fR, the S-record header, the listing's first line; \fB-g\fR's producer is then \fBptasm <version>\fR. So the output can be compared with GNU as's or llvm-mc's, which name no assembler, or with a golden file. \fB--ident\fR undoes a default (SPEC \(sc1.1). Default: off: the identity is written.
 .TP
 \fB\-\-pic\fR
-Position-independent code from the first line, as \fB.option pic\fR (SPEC \(sc4.3) sets it, until a \fB.option nopic\fR: a pseudo-instruction's \fBisPic()\fR alternative (SPEC \(sc6.11) is taken, RISC-V's \fBla\fR through the GOT. GNU as's \fB-fpic\fR, llvm-mc's \fB-position-independent\fR (plan 0.2:E2.A5). Default: off.
+Position-independent code from the first line, as \fB.option pic\fR (SPEC \(sc4.3) sets it, until a \fB.option nopic\fR: a pseudo-instruction's \fBisPic()\fR alternative (SPEC \(sc6.11) is taken, RISC-V's \fBla\fR through the GOT. GNU as's \fB-fpic\fR, llvm-mc's \fB-position-independent\fR (plan 0.2:E2.A5). \fB--no-pic\fR undoes a default (SPEC \(sc1.1). Default: off.
 .TP
 \fB\-\-include\-dir\fR \fIDIR\fR
-Where \fB.include\fR (SPEC \(sc4.3) looks for a file after the current directory, in the order given; GNU as's \fB-I\fR, which is \fB--isa\fR here. Repeatable.
+Where \fB.include\fR (SPEC \(sc4.3) looks for a file after the current directory, in the order given; GNU as's \fB-I\fR, which is \fB--isa\fR here. Repeatable. \fB--no-include-dir\fR undoes a default (SPEC \(sc1.1).
 .TP
 \fB\-MD\fR
-Also write a make rule naming the files the run read: \fBoutput: source machine-file included-machine-files... included-sources...\fR (the machine file's \fBinclude\fRs, SPEC \(sc6.1; then each file \fB.include\fR read, SPEC \(sc4.3), spaces and \fB#\fR escaped with \fB\e\fR, \fB$\fR as \fB$$\fR. Written only when the output is. Default: off.
+Also write a make rule naming the files the run read: \fBoutput: source machine-file included-machine-files... included-sources...\fR (the machine file's \fBinclude\fRs, SPEC \(sc6.1; then each file \fB.include\fR read, SPEC \(sc4.3), spaces and \fB#\fR escaped with \fB\e\fR, \fB$\fR as \fB$$\fR. Written only when the output is. \fB--no-MD\fR undoes a default (SPEC \(sc1.1). Default: off.
 .TP
 \fB\-MF\fR \fIpath\fR
 With \fB-MD\fR: the rule's file; \fB-\fR for stdout. Without \fB-MD\fR it is an error, and \fB-MD\fR with \fB-o -\fR needs it. Default: the output's path with its extension replaced by \fB.d\fR.
 .TP
 \fB\-\-list\-machines\fR
 Print each folder a bare \fB-m\fR name is looked up in, in order (\fB$PTASM_MACHINES\fR if set, the installed folder, the source tree's), marked "(not found)" if missing, then the machine files in it (those with a \fBcpuName\fR, after their includes are merged, SPEC \(sc6.1), each with its \fBcpuName\fR; a name an earlier folder already has is marked "(shadowed by ...)". Then exit; no source needed.
+.TP
+\fB\-\-fatal\-warnings\fR
+Every warning is an error: nothing is written and the run exits 1 (SPEC \(sc9.1). With \fB-w\fR it is an error. \fB--no-fatal-warnings\fR undoes a default (SPEC \(sc1.1). Default: off.
+.TP
+\fB\-\-no\-settings\fR
+Read no settings file, as when \fB-m\fR is given (SPEC \(sc1.1). Default: off.
+.TP
+\fB\-\-show\-defaults\fR
+Print the settings file a run without \fB-m\fR reads, its hash and each default, then exit (SPEC \(sc1.1).
+.TP
+\fB\-\-OPTION\-default\fR \fIVALUE\fR, \fB\-\-OPTION\-default\-clear\fR
+Set or remove an option's default in the settings file, print the settings, then exit (SPEC \(sc1.1).
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Usage.
@@ -99,14 +117,35 @@ Usage.
 Print \fBptasm\fR and its version (e.g. \fBptasm 0.1.3\fR), then exit.
 .SH EXIT STATUS
 A successful run prints nothing (unless \fB-v\fR) and exits 0. A run with any error writes no output file (neither \fB-o\fR nor \fB-l\fR) and exits 1 (SPEC \(sc9). A run under \fB-w\fR that left out a line or a machine-file entry writes its output and exits 2, so a build can't take it as a success; with nothing left out, \fB-w\fR changes nothing. Outputs sent to stdout (\fB-\fR) come in a fixed order: the object, the listing, the make rule, then \fB-v\fR's summary.
+.PP
+
+.SH SETTINGS
+There is no silent target (plan 0.3:E7.T1): a run without \fB-m\fR and with no default machine is an error, and so is a run that assembles without \fB-f\fR and with no default format. A run with \fB-m\fR therefore gives \fB-f\fR too.
+.PP
+A run without \fB-m\fR takes a default for each option it leaves out from \fBptasm-settings.json\fR, the settings file, in the first folder of \fB-m\fR's lookup that has one (\fB$PTASM_MACHINES\fR, the installed folder, the source tree's), read whole, never merged. A run with \fB-m\fR, or \fB--no-settings\fR, reads no settings file. \fB-I\fR, \fB--dump-machine\fR, \fB--dump-forms\fR and \fB--check-system\fR take only the machine and the model; \fB--check-board\fR, \fB--list-machines\fR, \fB--tidy-machine\fR, \fB--show-defaults\fR, \fB--version\fR and \fB-h\fR read no settings.
+.PP
+The file is JSON: \fB{ "format": 1, "defaults": { "machine": "RV32I", "format": "elf" } }\fR, checked by \fBmachines/settings_schema.json\fR. A default is written as its option takes it: a string, \fBtrue\fR for a yes/no option, a list of strings for \fBdefsym\fR and \fBinclude-dir\fR. The options that may have one: \fBmachine\fR, \fBmodel\fR, \fBformat\fR, \fBsyntax\fR, \fBorg\fR, \fBpad\fR, \fBpic\fR, \fBg\fR, \fBno-ident\fR, \fBwarn\fR, \fBfatal-warnings\fR, \fBdiagnostics-format\fR, \fBverbose\fR, \fBMD\fR, \fBdefsym\fR, \fBinclude-dir\fR.
+.PP
+Each default a run uses is a warning at the settings file: \fBptasm-settings.json: warning: default used, as the command line has no -m: -f elf\fR.
+.PP
+The command line beats the settings: an option given, or its opposite (\fB--no-org\fR, \fB--no-pad\fR, \fB--no-pic\fR, \fB-g0\fR, \fB--ident\fR, \fB--no-warn\fR, \fB--no-fatal-warnings\fR, \fB--no-verbose\fR, \fB--no-MD\fR, \fB--no-defsym\fR, \fB--no-include-dir\fR; \fB--syntax auto\fR, \fB--model default\fR), leaves its default unused, and a list given replaces the default's. An option given twice, or with its opposite, is an error; \fB--defsym\fR and \fB--include-dir\fR are lists, built by repeating them.
+.PP
+\fB--OPTION-default VALUE\fR sets an option's default (a yes/no option takes \fBon\fR; a list is set from the form's repeats) and \fB--OPTION-default-clear\fR removes it, a list's whole. They change the settings file in use, or create one in \fB$PTASM_MACHINES\fR (an error if it isn't set), never the installed folder's; a value the option would refuse is an error. Such a run assembles nothing (a source is an error), prints the new settings as \fB--show-defaults\fR does, and exits; the file is removed when no default is left.
+.PP
+\fB--show-defaults\fR prints the settings file's path, the first 16 hex digits of its SHA-256 and each default, or that no folder has one.
+.PP
+A settings file that can't be used is a fatal problem at that file, naming the key: JSON that doesn't parse, a key written twice, an unknown key or option, a value of the wrong kind or one the option refuses, or a \fBformat\fR later than this ptasm reads (1).
 .SH ENVIRONMENT
 .TP
 \fBPTASM_MACHINES\fR
-A folder searched first for a bare \fB\-m\fR name.
+A folder searched first for a bare \fB\-m\fR name, and for the settings file.
 .SH FILES
 .TP
 \fIshare/ptasm/machines/\fR
 The installed machine files, beside the binary's \fIbin/\fR.
+.TP
+\fIptasm-settings.json\fR
+The settings file, in the first machines folder that has one (SETTINGS).
 .SH SEE ALSO
 \fIdocs/SPEC.md\fR (the specification: the source language, the cpu.json format and each output),
 \fIdocs/USERS_GUIDE.md\fR, in the source distribution.

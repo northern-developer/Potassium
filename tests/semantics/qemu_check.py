@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Cross-checks the semantics tester against QEMU (plan 0.2:E5.T1).
 
-Usage: qemu_check.py PTASM MACHINE.json FOLDER QEMU_SYSTEM CPU
+Usage: qemu_check.py PTASM MACHINE.json FOLDER QEMU_SYSTEM BOARD.json
 
-CPU is rv32i or or1k. Each program in FOLDER is assembled at the board's
-RAM address (ptasm --org), run by the tester to its breakpoint, and run
+BOARD.json is a board file (plan 0.3:E1.T3) of a board QEMU has: its
+"load" region's base is where a program goes. Each program in FOLDER is
+assembled at that address (ptasm --org), run by the tester to its breakpoint, and run
 in QEMU's system emulator from the same bytes: loaded raw, the PC set to
-the start, a GDB breakpoint at the tester's last PC. Then QEMU's
+the start through GDB (QEMU's loader can't start a CPU at address 0, where
+OR1K's RAM is), a GDB breakpoint at the tester's last PC. A program that
+places itself with .ORG, as one with exception handlers at their
+vectors, says where its first byte is in a comment, `; org: 0x100`, and is
+assembled without --org (which would override its .ORGs). Then QEMU's
 registers (read through its GDB server), the flags, and every byte the
 program stored must equal the tester's. A tester that only checks the
 machine file against itself can't find the file's errors; this can.
@@ -15,18 +20,22 @@ Standard-library Python only.
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 
-BOARDS = {
-    # machine, load address, and GDB's register order: the GPRs, then
-    # (OR1K) ppc, npc and sr.
-    "rv32i": {"machine": ["-M", "virt", "-bios", "none"], "org": 0x80000000, "order": "little", "extra": 1},
-    "or1k": {"machine": ["-M", "or1k-sim"], "org": 0x2000, "order": "big", "extra": 3},
+# QEMU's own names, which a board file doesn't hold: the machine each
+# board is, by the board's name, and, by processor, how many registers
+# GDB sends after the GPRs and which of them is the PC (RV32I: pc; OR1K:
+# ppc, npc and sr, npc the PC).
+QEMU_MACHINES = {
+    "riscv-virt": ["-M", "virt", "-bios", "none"],
+    "or1k-virt": ["-M", "virt"],
 }
+GDB_REGISTERS = {"RV32I": {"extra": 1, "pc": 0}, "OR1K": {"extra": 3, "pc": 1}}
 TIMEOUT = 20.0
 
 
@@ -71,18 +80,19 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def qemu_state(qemu, board, binary, stop, regcount, addresses):
+def qemu_state(qemu, board, org, binary, stop, regcount, addresses):
     port = free_port()
-    org = board["org"]
     process = subprocess.Popen(
         [qemu, *board["machine"], "-nographic", "-monitor", "none", "-serial", "none",
          "-device", "loader,file=%s,addr=0x%x,force-raw=on" % (binary, org),
-         "-device", "loader,addr=0x%x,cpu-num=0" % org,
          "-S", "-gdb", "tcp:127.0.0.1:%d" % port],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         gdb = Gdb(port)
         gdb.send("?")
+        pc = org.to_bytes(4, board["order"]).hex()
+        if gdb.send("P%x=%s" % (regcount + board["pc"], pc)) != "OK":
+            raise RuntimeError("QEMU didn't take the PC, 0x%x" % org)
         if gdb.send("Z0,%x,4" % stop) != "OK":
             raise RuntimeError("QEMU didn't take a breakpoint at 0x%x" % stop)
         gdb.sock.settimeout(TIMEOUT)
@@ -99,30 +109,46 @@ def qemu_state(qemu, board, binary, stop, regcount, addresses):
         process.wait()
 
 
-def check(ptasm, machine_path, program, qemu, cpu, work):
-    board = BOARDS[cpu]
+def board_of(machine_path, board_path):
+    """What the run needs of the board file and the machine file."""
+    with open(board_path) as handle:
+        board_file = json.load(handle)
+    with open(machine_path) as handle:
+        machine = json.load(handle)
+    name = os.path.basename(board_path)[:-len(".board.json")]
+    processor = board_file["processor"]
+    return {"machine": QEMU_MACHINES[name], "processor": processor, **GDB_REGISTERS[processor],
+            "org": int(str(board_file["memory"][board_file["load"]]["base"]), 0),
+            "order": machine["description"]["byteOrder"]}
+
+
+def check(ptasm, machine_path, program, qemu, board, work):
+    with open(program) as handle:
+        placed = re.search(r";\s*org:\s*(\S+)", handle.read())
+    org = int(placed.group(1), 0) if placed else board["org"]
+    at = [] if placed else ["--org", str(org)]
     state_path = os.path.join(work, "state.json")
     here = os.path.dirname(os.path.abspath(__file__))
     tester = subprocess.run([sys.executable, "-I", os.path.join(here, "ptsem.py"), ptasm, machine_path, program,
-                             "--org", str(board["org"]), "--state", state_path], capture_output=True, text=True)
+                             *at, "--state", state_path], capture_output=True, text=True)
     if tester.returncode != 0:
         return ["the tester: " + (tester.stdout + tester.stderr).strip()]
     with open(state_path) as handle:
         state = json.load(handle)
     binary = os.path.join(work, "program.bin")
-    built = subprocess.run([ptasm, program, "-m", machine_path, "-f", "bin", "--org", str(board["org"]),
+    built = subprocess.run([ptasm, program, "-m", machine_path, "-f", "bin", *at,
                             "-o", binary], capture_output=True, text=True)
     if built.returncode != 0:
         return ["ptasm: " + built.stderr.strip()]
     regcount = len(state["registers"])
-    values, memory = qemu_state(qemu, board, binary, state["pc"], regcount, [int(a) for a in state["memory"]])
+    values, memory = qemu_state(qemu, board, org, binary, state["pc"], regcount, [int(a) for a in state["memory"]])
     problems = []
     for n in range(1, regcount):
         if values[n] != state["registers"]["R%d" % n]:
             problems.append("R%d: QEMU 0x%x, the tester 0x%x" % (n, values[n], state["registers"]["R%d" % n]))
-    if cpu == "rv32i" and values[regcount] != state["pc"]:
+    if board["processor"] == "RV32I" and values[regcount] != state["pc"]:
         problems.append("PC: QEMU 0x%x, the tester 0x%x" % (values[regcount], state["pc"]))
-    if cpu == "or1k":
+    if board["processor"] == "OR1K":
         sr = values[regcount + 2]
         for flag, bit in (("F", 9), ("CY", 10), ("OV", 11)):
             if (sr >> bit) & 1 != state["flags"].get(flag, 0):
@@ -134,13 +160,14 @@ def check(ptasm, machine_path, program, qemu, cpu, work):
 
 
 def main():
-    ptasm, machine_path, folder, qemu, cpu = sys.argv[1:]
+    ptasm, machine_path, folder, qemu, board_path = sys.argv[1:]
+    board = board_of(machine_path, board_path)
     programs = sorted(name for name in os.listdir(folder) if name.endswith((".s", ".asm")))
     failed = 0
     for name in programs:
         with tempfile.TemporaryDirectory() as work:
             try:
-                problems = check(ptasm, machine_path, os.path.join(folder, name), qemu, cpu, work)
+                problems = check(ptasm, machine_path, os.path.join(folder, name), qemu, board, work)
             except (OSError, RuntimeError, ValueError) as error:
                 problems = ["QEMU: %s" % error]
         if problems:

@@ -112,8 +112,8 @@ def output_changes(root):
 
 def known_requirements(root):
     known = set()
-    for name in ("SPEC.md", "REQUIREMENTS.md", "ARCHITECTURE.md"):
-        path = root / "docs" / name
+    docs = root / "docs"
+    for path in [docs / "SPEC.md", *sorted(docs.glob("SPEC-*.md")), docs / "REQUIREMENTS.md", docs / "ARCHITECTURE.md"]:
         if path.exists():
             known |= set(REQUIREMENT_ID.findall(path.read_text(encoding="utf-8")))
     return known

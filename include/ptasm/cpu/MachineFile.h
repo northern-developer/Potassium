@@ -8,6 +8,11 @@
 
 #include "ptasm/assembler/Diagnostics.h"
 
+/// The machine file format this ptasm reads, and every earlier one: a file's
+/// optional top-level "format" (plan 0.3:E7.A1). A file written in a later
+/// format is refused before its keys are read.
+inline constexpr int kMachineFileFormat = 1;
+
 /// One change to an instruction, for -I --origins: the file that made it,
 /// in its globals or in one of its models.
 struct Change {

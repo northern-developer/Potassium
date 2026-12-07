@@ -1,0 +1,152 @@
+# Runs ptbsp's command line (plan 0.3:E6.T1). Expects PTBSP, WORK, MACHINES
+# (the source tree's machines/) and GOLDEN (tests/ptbsp/golden) to be set
+# with -D.
+
+cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
+
+file(REMOVE_RECURSE "${WORK}")
+file(MAKE_DIRECTORY "${WORK}")
+
+function(ptbsp expect)
+    execute_process(COMMAND "${PTBSP}" ${ARGN} RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+    if(NOT result EQUAL expect)
+        message(FATAL_ERROR "ptbsp ${ARGN}: exit ${result}, expected ${expect}:\n${out}${err}")
+    endif()
+    set(out "${out}" PARENT_SCOPE)
+    set(err "${err}" PARENT_SCOPE)
+endfunction()
+
+function(has text in what)
+    string(FIND "${in}" "${text}" at)
+    if(at EQUAL -1)
+        message(FATAL_ERROR "${what}: no '${text}' in:\n${in}")
+    endif()
+endfunction()
+
+# SPEC-BSP-1: a board by bare name and by path; the folder is made.
+ptbsp(0 riscv-virt -o "${WORK}/riscv")
+if(NOT IS_DIRECTORY "${WORK}/riscv")
+    message(FATAL_ERROR "ptbsp riscv-virt: no output folder")
+endif()
+ptbsp(0 "${MACHINES}/or1k-virt.board.json" -o "${WORK}/or1k")
+
+# SPEC-BSP-3, SPEC-BSP-4, SPEC-BSP-5, SPEC-BSP-6: each board's linker
+# script, as recorded (regenerate with the real ptbsp: `ptbsp BOARD -o DIR`,
+# then DIR/link.ld to tests/ptbsp/golden/BOARD.ld).
+foreach(board riscv-virt or1k-virt)
+    ptbsp(0 ${board} -o "${WORK}/${board}")
+    file(READ "${WORK}/${board}/link.ld" written)
+    file(READ "${GOLDEN}/${board}.ld" expected)
+    if(NOT written STREQUAL expected)
+        message(FATAL_ERROR "ptbsp ${board}: link.ld differs from ${GOLDEN}/${board}.ld:\n${written}")
+    endif()
+endforeach()
+
+# SPEC-BSP-7: start.asm, a header of the board's constants, then the
+# processor's template; a processor without one gets link.ld alone, and a
+# warning at the template's path.
+file(READ "${WORK}/or1k-virt/start.asm" start)
+file(READ "${WORK}/or1k-virt/board.inc" inc)
+# SPEC-BSP-7: start.asm includes board.inc, where the constants are.
+has(".include \"board.inc\"\n" "${start}" "or1k-virt's start.asm")
+has("; The constants of or1k-virt.board.json, written by ptbsp; don't edit it.\n" "${inc}" "or1k-virt's board.inc")
+if(start MATCHES "\\.EQU PTBSP_(STOP|FRAME|UART0)")
+    message(FATAL_ERROR "or1k-virt's start.asm holds the board's constants")
+endif()
+has(".EQU PTBSP_STOP, 0x96000000\n" "${inc}" "or1k-virt's start.asm")
+has(".EQU PTBSP_STOP_PASS, 0x5555\n.EQU PTBSP_STOP_FAIL, 0x3333\n.EQU PTBSP_STOP_SHIFT, 0x10\n.EQU PTBSP_STOP_MASK, 0xFF\n"
+    "${inc}" "or1k-virt's start.asm")
+has("_start:" "${start}" "or1k-virt's start.asm")
+has(".EQU PTBSP_UART0_BASE, 0x90000000\n" "${inc}" "or1k-virt's device constants")
+has(".EQU PTBSP_UART0_LSR, 0x90000005\n" "${inc}" "or1k-virt's device constants")
+has(".EQU PTBSP_TEST_FINISHER, 0x96000000\n" "${inc}" "or1k-virt's device constants")
+# SPEC-BSP-9, SPEC-BSP-10: the trap entry: OR1K's frame from its abi block (every
+# register a function needn't preserve, less r0, plus the link register r9,
+# after the number, the interrupt flag, the PC and the status), a weak
+# handler per exception, their table by number, and a slot per fixed vector.
+has(".EQU PTBSP_FRAME_NUMBER, 0x0\n.EQU PTBSP_FRAME_INTERRUPT, 0x4\n.EQU PTBSP_FRAME_PC, 0x8\n.EQU PTBSP_FRAME_STATUS, 0xC\n.EQU PTBSP_FRAME_R3, 0x10\n"
+    "${inc}" "or1k-virt's frame")
+has(".EQU PTBSP_FRAME_R9, 0x28\n.EQU PTBSP_FRAME_R11, 0x2C\n" "${inc}" "or1k-virt's frame")
+has(".EQU PTBSP_FRAME_R31, 0x58\n.EQU PTBSP_FRAME_SIZE, 0x5C\n.EQU PTBSP_RED_ZONE, 0x80\n" "${inc}" "or1k-virt's frame")
+has(".EQU PTBSP_EXCEPTION_COUNT, 0xF\n.EQU PTBSP_INTERRUPT_COUNT, 0x0\n" "${inc}" "or1k-virt's tables")
+has(".weak tick_handler\n" "${start}" "or1k-virt's handlers")
+has("ptbsp_exceptions:\n    .ADDR 0\n    .ADDR 0\n    .ADDR bus_error_handler\n" "${start}" "or1k-virt's table")
+has(".SECTION .vectors.tick\nPTBSP_EXCEPTION .SET 5\n" "${start}" "or1k-virt's tick slot")
+# The template saves and restores every register the frame has room for.
+string(REGEX MATCHALL "PTBSP_FRAME_R[0-9]+," frame "${inc}")
+foreach(entry IN LISTS frame)
+    string(REGEX REPLACE "PTBSP_FRAME_R([0-9]+)," "\\1" number "${entry}")
+    has("[r1 + PTBSP_FRAME_R${number}], r${number}\n" "${start}" "OR1K.trap.asm saving r${number}")
+    has("r${number}, [r1 + PTBSP_FRAME_R${number}]\n" "${start}" "OR1K.trap.asm restoring r${number}")
+endforeach()
+file(MAKE_DIRECTORY "${WORK}/notrap")
+file(COPY "${MACHINES}/OR1K.json" "${MACHINES}/OR1K.system.json" "${MACHINES}/devices.json"
+          "${MACHINES}/or1k-virt.board.json" "${MACHINES}/OR1K.start.asm" DESTINATION "${WORK}/notrap")
+ptbsp(0 "${WORK}/notrap/or1k-virt.board.json" -o "${WORK}/notrap-out")
+has("OR1K.trap.asm: warning: no trap entry for this processor" "${err}" "a processor without a trap template")
+# board.inc is still written, without the trap entry's constants.
+file(READ "${WORK}/notrap-out/board.inc" notrap)
+has(".EQU PTBSP_STOP, 0x96000000\n" "${notrap}" "a processor without a trap template: board.inc")
+if(notrap MATCHES "PTBSP_FRAME_")
+    message(FATAL_ERROR "a processor without a trap template: board.inc has frame constants")
+endif()
+
+file(READ "${WORK}/riscv-virt/start.asm" start)
+file(READ "${WORK}/riscv-virt/board.inc" inc)
+has(".include \"board.inc\"\n" "${start}" "riscv-virt's start.asm")
+has(".EQU PTBSP_STOP, 0x100000\n" "${inc}" "riscv-virt's start.asm")
+# SPEC-BSP-7: each device's base and registers (an array's first), by name.
+has(".EQU PTBSP_CLINT_BASE, 0x2000000\n" "${inc}" "riscv-virt's device constants")
+has(".EQU PTBSP_CLINT_MTIMECMP, 0x2004000\n" "${inc}" "riscv-virt's device constants")
+has(".EQU PTBSP_CLINT_MTIME, 0x200BFF8\n" "${inc}" "riscv-virt's device constants")
+has(".EQU PTBSP_PLIC_ENABLE_MACHINE, 0xC002000\n" "${inc}" "riscv-virt's device constants")
+has("LA      R3, __global_pointer$" "${start}" "riscv-virt's start.asm")
+# SPEC-BSP-9, SPEC-BSP-10: RV32I's frame (16 registers, 80 bytes), its handler tables
+# (interrupts of its own), and a template that saves and restores every one.
+has(".EQU PTBSP_FRAME_NUMBER, 0x0\n.EQU PTBSP_FRAME_INTERRUPT, 0x4\n.EQU PTBSP_FRAME_PC, 0x8\n.EQU PTBSP_FRAME_STATUS, 0xC\n.EQU PTBSP_FRAME_R1, 0x10\n"
+    "${inc}" "riscv-virt's frame")
+has(".EQU PTBSP_FRAME_R31, 0x4C\n.EQU PTBSP_FRAME_SIZE, 0x50\n.EQU PTBSP_RED_ZONE, 0x0\n" "${inc}" "riscv-virt's frame")
+has(".EQU PTBSP_EXCEPTION_COUNT, 0x10\n.EQU PTBSP_INTERRUPT_COUNT, 0xC\n" "${inc}" "riscv-virt's tables")
+has(".weak machine_timer_handler\n" "${start}" "riscv-virt's handlers")
+has("ptbsp_interrupts:\n    .ADDR 0\n" "${start}" "riscv-virt's interrupt table")
+string(REGEX MATCHALL "PTBSP_FRAME_R[0-9]+," frame "${inc}")
+list(LENGTH frame saved)
+if(NOT saved EQUAL 16)
+    message(FATAL_ERROR "riscv-virt's frame: ${saved} registers, expected 16")
+endif()
+foreach(entry IN LISTS frame)
+    string(REGEX REPLACE "PTBSP_FRAME_R([0-9]+)," "\\1" number "${entry}")
+    has("SW      R${number}, [R2 + PTBSP_FRAME_R${number}]\n" "${start}" "RV32I.trap.asm saving R${number}")
+    has("LW      R${number}, [R2 + PTBSP_FRAME_R${number}]\n" "${start}" "RV32I.trap.asm restoring R${number}")
+endforeach()
+file(MAKE_DIRECTORY "${WORK}/bare")
+file(COPY "${MACHINES}/OR1K.json" "${MACHINES}/OR1K.system.json" "${MACHINES}/devices.json"
+          "${MACHINES}/or1k-virt.board.json" DESTINATION "${WORK}/bare")
+ptbsp(0 "${WORK}/bare/or1k-virt.board.json" -o "${WORK}/bare-out")
+has("OR1K.start.asm: warning: no start-up code for this processor" "${err}" "a processor without a template")
+if(EXISTS "${WORK}/bare-out/start.asm" OR NOT EXISTS "${WORK}/bare-out/link.ld")
+    message(FATAL_ERROR "a processor without a template: expected link.ld alone")
+endif()
+
+# SPEC-BSP-1: a board with a problem is reported at its file, as ptbsp's,
+# and nothing is written.
+file(MAKE_DIRECTORY "${WORK}/board")
+file(COPY "${MACHINES}/OR1K.json" "${MACHINES}/OR1K.system.json" "${MACHINES}/devices.json"
+     DESTINATION "${WORK}/board")
+file(WRITE "${WORK}/board/bad.board.json" "{ \"processor\": \"OR1K\", \"memory\": {}, \"devices\": {}, \"console\": \"uart9\" }")
+ptbsp(1 "${WORK}/board/bad.board.json" -o "${WORK}/bad")
+has("bad.board.json: error: \"console\" must name a device" "${err}" "a bad board")
+has("ptbsp: 1 error; no output written." "${err}" "a bad board")
+if(EXISTS "${WORK}/bad")
+    message(FATAL_ERROR "a bad board: the output folder was made")
+endif()
+ptbsp(1 no-such-board -o "${WORK}/none")
+has("ptbsp: fatal error: board file" "${err}" "a missing board")
+has("no-such-board.board.json" "${err}" "a missing board")
+
+# SPEC-BSP-2: --version, --help, and both arguments required.
+ptbsp(0 --version)
+has("ptbsp " "${out}" "--version")
+ptbsp(0 --help)
+has("--output TEXT REQUIRED" "${out}" "--help")
+ptbsp(106 riscv-virt)

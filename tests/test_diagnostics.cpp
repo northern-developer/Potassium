@@ -1,10 +1,14 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include <cstddef>
 #include <sstream>
 #include <string>
 
 #include "ptasm/assembler/Diagnostics.h"
+
+// The numbers here are lines and columns of made-up messages.
+// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
 
 // SPEC-DIAG-5
 TEST_CASE("Diagnostics: no-line messages first in report order, then by line and column, ties in report order") {
@@ -21,7 +25,7 @@ TEST_CASE("Diagnostics: no-line messages first in report order, then by line and
     diagnostics.encodingError(2, "two, encoding");
     diagnostics.flush();
     CHECK(out.str() == "cpu.json: error: config first\n"
-                       "ptasm: error: system second\n"
+                       "ptasm: fatal error: system second\n"
                        "a.asm:2: warning: two, advice\n"
                        "a.asm:2: error: two, no column\n"
                        "a.asm:2: error: two, encoding\n"
@@ -76,10 +80,10 @@ TEST_CASE("Diagnostics: --diagnostics-format=json, one object per line, no text 
     diagnostics.configError("bad field");
     diagnostics.systemError("no file");
     diagnostics.printFailureSummary();
-    CHECK(out.str() == "{\"file\":\"m/X.json\",\"severity\":\"error\",\"message\":\"bad field\"}\n"
-                       "{\"severity\":\"error\",\"message\":\"no file\"}\n"
-                       "{\"file\":\"a.asm\",\"line\":2,\"severity\":\"warning\",\"message\":\"advice\"}\n"
-                       "{\"file\":\"a.asm\",\"line\":3,\"column\":5,\"severity\":\"error\","
+    CHECK(out.str() == "{\"file\":\"m/X.json\",\"severity\":\"error\",\"syslog\":3,\"message\":\"bad field\"}\n"
+                       "{\"severity\":\"fatal\",\"syslog\":2,\"message\":\"no file\"}\n"
+                       "{\"file\":\"a.asm\",\"line\":2,\"severity\":\"warning\",\"syslog\":4,\"message\":\"advice\"}\n"
+                       "{\"file\":\"a.asm\",\"line\":3,\"column\":5,\"severity\":\"error\",\"syslog\":3,"
                        "\"message\":\"a \\\"quoted\\\" name\"}\n");
 }
 
@@ -121,3 +125,72 @@ TEST_CASE("Diagnostics: a SARIF run with no messages is a log with no results") 
     }
     CHECK(out.str().find("\"results\": []") != std::string::npos);
 }
+
+// SPEC-DIAG-13, SPEC-DIAG-14
+TEST_CASE("Diagnostics: the levels, each with its RFC 5424 number; a note follows its message, uncounted") {
+    std::ostringstream text;
+    {
+        Diagnostics diagnostics(text);
+        diagnostics.setSourceName("a.asm");
+        diagnostics.setConfigName("cpu.json");
+        diagnostics.configFatal("unreadable");
+        diagnostics.error(4, "'x' is already defined");
+        diagnostics.note("'x' is first defined here", 2);
+        diagnostics.encodingError(5, "MOV has no 'imm' form");
+        diagnostics.note("MOV accepts: reg");
+        diagnostics.printFailureSummary();
+        CHECK(diagnostics.errorCount() == 3);
+        CHECK(diagnostics.warningCount() == 0);
+    }
+    CHECK(text.str() == "cpu.json: fatal error: unreadable\n"
+                        "a.asm:4: error: 'x' is already defined\n"
+                        "a.asm:2: note: 'x' is first defined here\n"
+                        "a.asm:5: error: MOV has no 'imm' form\n"
+                        "a.asm:5: note: MOV accepts: reg\n"
+                        "ptasm: 3 errors; no output written.\n");
+
+    std::ostringstream json;
+    {
+        Diagnostics diagnostics(json);
+        diagnostics.setFormat(DiagnosticsFormat::json);
+        diagnostics.setSourceName("a.asm");
+        diagnostics.warning(1, "advice");
+        diagnostics.note("why");
+    }
+    CHECK(json.str() == "{\"file\":\"a.asm\",\"line\":1,\"severity\":\"warning\",\"syslog\":4,\"message\":\"advice\"}\n"
+                        "{\"file\":\"a.asm\",\"line\":1,\"severity\":\"notice\",\"syslog\":5,\"message\":\"why\"}\n");
+
+    std::ostringstream sarif;
+    {
+        Diagnostics diagnostics(sarif);
+        diagnostics.setFormat(DiagnosticsFormat::sarif);
+        diagnostics.systemError("fatal");
+        diagnostics.note("why");
+    }
+    std::string const log = sarif.str();
+    CHECK(log.find("\"level\": \"error\"") != std::string::npos);
+    CHECK(log.find("\"severity\": \"fatal\",\n            \"syslog\": 2") != std::string::npos);
+    CHECK(log.find("\"level\": \"note\"") != std::string::npos);
+    CHECK(log.find("\"severity\": \"notice\",\n            \"syslog\": 5") != std::string::npos);
+}
+
+// SPEC-DIAG-15
+TEST_CASE("Diagnostics: --fatal-warnings makes every warning an error, and nothing else") {
+    std::ostringstream out;
+    {
+        Diagnostics diagnostics(out);
+        diagnostics.setSourceName("a.asm");
+        diagnostics.setFatalWarnings(true);
+        diagnostics.warning(1, "advice");
+        diagnostics.configWarning("untidy");
+        diagnostics.settingsWarning("default used", "ptasm-settings.json");
+        diagnostics.note("a note stays a note");
+        CHECK(diagnostics.errorCount() == 3);
+        CHECK(diagnostics.warningCount() == 0);
+    }
+    CHECK(out.str().find("a.asm:1: error: advice [--fatal-warnings]\n") != std::string::npos);
+    CHECK(out.str().find("ptasm-settings.json: error: default used [--fatal-warnings]\n"
+                         "ptasm-settings.json: note: a note stays a note\n") != std::string::npos);
+}
+
+// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)

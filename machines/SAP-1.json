@@ -1,5 +1,6 @@
 {
   "$schema": "./cpu_schema.json",
+  "format": 1,
   "cpuName": "SAP-1",
   "description": {
     "regCount": 0,

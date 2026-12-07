@@ -2,9 +2,9 @@
 
 What ptasm must do for the people who use it, above the detail of
 `docs/SPEC.md`: Automotive SPICE's software requirements (SWE.1), from
-which SPEC's requirements are refined. Each requirement here names the
-SPEC areas that refine it (`SPEC-<AREA>-<n>`, SPEC's sections), and
-every SPEC area is under at least one. `scripts/trace.py` checks both
+which SPEC's requirements are refined. Each requirement here names what
+refines it: SPEC areas (SPEC's sections, `SPEC-<AREA>-<n>`), or single
+SPEC requirements, and every SPEC requirement is under at least one. `scripts/trace.py` checks both
 and lists them in `docs/qualification/TRACE.md`, so a requirement here
 is verified by the tests of the SPEC requirements below it.
 
@@ -12,7 +12,7 @@ Each requirement opens with its ID, `[REQ-<n>]`, never reused or
 renumbered; one taken out is listed under "Retired requirement IDs".
 **From** says where it comes from: `docs/DESIGN.md`'s purpose and
 principles, and the use cases of the tool classification
-(`docs/qualification/TCL-ANALYSIS.md`, UC1 to UC4).
+(`docs/qualification/TCL-ANALYSIS.md`, UC1 to UC5).
 
 ## The CPU as data
 
@@ -53,8 +53,11 @@ notation ptasm checks when the file loads, and ptasm works out from it
 what other tools need: the registers read and written, the control
 flow, the loads and stores. It gives all of it, as loaded, to the tools
 that generate emulators, compilers and debuggers from the same file.
+Beside it, a system file and a board file give, checked against it,
+what those tools need beyond the instructions: exceptions and privilege,
+and a board's memory map, devices and interrupts.
 
-- **Refined by:** `SEM`, `OUT`, `CLI`
+- **Refined by:** `SEM`, `SYS`, `BRD`, `OUT`, `CLI`
 - **From:** DESIGN §1, §4
 
 ### REQ-5: Pseudo-instructions
@@ -202,6 +205,41 @@ result.
 
 - **Refined by:** `LIM`
 - **From:** DESIGN §8; the known defects
+
+### REQ-20: Board support from the same files
+
+[REQ-20] From a board file and the processor it names, a second tool,
+`ptbsp`, writes what a program needs to start on that board, reading the
+machine, system and board files as ptasm checks them, so a program and
+the board it runs on can't disagree on the memory map or the reset
+sequence; first among its files, the linker script: every section in the
+board's load region, the reset entry and fixed vectors at their
+addresses.
+
+- **Refined by:** `SPEC-BSP-1`, `SPEC-BSP-2`, `SPEC-BSP-3`, `SPEC-BSP-4`, `SPEC-BSP-5`, `SPEC-BSP-6`
+- **From:** DESIGN §1; UC5; plan 0.3:E6
+
+### REQ-21: Start-up code from the board
+
+[REQ-21] `ptbsp` writes the start-up code, in assembly ptasm assembles:
+from reset to `main` (the stack, `.data` copied, `.bss` cleared), and an
+`_exit` that ends the run with `main`'s status on the board's stop
+device, a failure never reading as a pass; and the board's constants,
+for the start-up code and the program alike.
+
+- **Refined by:** `SPEC-BSP-7`, `SPEC-BSP-8`
+- **From:** DESIGN §1; UC5; plan 0.3:E6.T2, E6.T4
+
+### REQ-22: A trap entry from the system file
+
+[REQ-22] `ptbsp` writes the trap entry, from the system file's
+exceptions and the machine file's ABI: every exception and interrupt
+reaches a handler the program names, with the registers the ABI says a
+function may change saved and restored around it, and a default handler
+that ends the run with which trap it was.
+
+- **Refined by:** `SPEC-BSP-9`, `SPEC-BSP-10`
+- **From:** DESIGN §1; UC5; plan 0.3:E6.T3
 
 ## Retired requirement IDs
 

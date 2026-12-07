@@ -10,6 +10,10 @@ board's devices and stop, generated from the machine file. The start-up
 code, linker script and vectors moved to 0.3:E6;
 this Epic builds the C and Rust layers on them.
 
+## Tickets
+
+- T1: The picolibc port layer -- Assigned (2026-12-04) -- the C-library conversation, held with 0.3:E6.T1 (Q65-Q66)
+
 ## What it may write (to settle)
 
 - `memory.x` for Rust, from 0.3:E6's linker script;

@@ -10,6 +10,7 @@
 #include <optional>
 #include <ostream>
 #include <string>
+#include <tuple>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -22,7 +23,11 @@
 #include "ptasm/writers/ObjectWriter.h"
 #include "ptasm/cli/Cli.h"
 #include "ptasm/assembler/Assembler.h"
+#include <nlohmann/json.hpp>
 #include "ptasm/cpu/Cpu.h"
+#include "ptasm/cpu/SystemFile.h"
+#include "ptasm/cpu/BoardFile.h"
+#include "ptasm/cpu/MachineFiles.h"
 #include "ptasm/cpu/InstructionSet.h"
 #include "ptasm/cpu/Machine.h"
 #include "ptasm/cpu/MachineFile.h"
@@ -34,18 +39,6 @@
 #include "ptasm/assembler/Syntax.h"
 
 namespace {
-
-// Why `path` couldn't be opened for reading, for an error message.
-std::string openFailureReason(const std::string& path) {
-    std::error_code error;
-    if (!std::filesystem::exists(path, error)) {
-        return "file not found";
-    }
-    if (std::filesystem::is_directory(path, error)) {
-        return "is a directory, not a file";
-    }
-    return "could not be opened (check its permissions)";
-}
 
 // How -I --origins tells an instruction's history: the file (and model)
 // that defined it, then each file that changed or removed it.
@@ -242,13 +235,52 @@ int runDumpMachine(const Options& options, Diagnostics& diagnostics) {
     return 0;
 }
 
+// The end of a check: 0, or the summary and 1.
+int checked(Diagnostics& diagnostics) {
+    if (diagnostics.errorCount() > 0) {
+        diagnostics.printFailureSummary();
+        return 1;
+    }
+    return 0;
+}
+
+// --check-system: -m's system file, read against its machine file
+// (plan 0.3:E1.T1); its problems are reported as a machine file's are.
+int runCheckSystem(const Options& options, Diagnostics& diagnostics) {
+    std::optional<LoadedCpu> loaded = loadCpuFile(options.cpuPath, diagnostics, options.model);
+    if (diagnostics.errorCount() > 0 || !loaded.has_value()) {
+        diagnostics.printFailureSummary();
+        return 1;
+    }
+    if (!ptasm::loadSystemFile(options.cpuPath, *loaded, diagnostics)) {
+        return 1;
+    }
+    return checked(diagnostics);
+}
+
+// --check-board: a board file (plan 0.3:E1.T3), read against the machine
+// and system files of the processor it names and the device catalogue,
+// all beside it.
+int runCheckBoard(const Options& options, Diagnostics& diagnostics) {
+    std::ignore = ptasm::loadBoardFiles(options.checkBoardPath, diagnostics);
+    return checked(diagnostics);
+}
+
+// The runs that read only machine files, then exit.
+int runMachineOnly(const Options& options, Diagnostics& diagnostics) {
+    if (!options.checkBoardPath.empty()) {
+        return runCheckBoard(options, diagnostics);
+    }
+    return options.checkSystem ? runCheckSystem(options, diagnostics) : runDumpMachine(options, diagnostics);
+}
+
 // --tidy-machine: the file, tidied, to stdout; never over the file.
 int runTidyMachine(const Options& options, Diagnostics& diagnostics) {
     std::error_code error;
     std::ifstream stream(options.tidyMachinePath);
     if (!stream.is_open() || std::filesystem::is_directory(options.tidyMachinePath, error)) {
         diagnostics.systemError("machine file '" + options.tidyMachinePath +
-                                "': " + openFailureReason(options.tidyMachinePath));
+                                "': " + ptasm::openFailureReason(options.tidyMachinePath));
         return 1;
     }
     std::string const text{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
@@ -334,12 +366,12 @@ std::string describeListPath(const std::optional<std::string>& listPath) {
 }
 
 // -v only: the effective settings of a successful run, then "Done.".
-void printVerboseSummary(const Options& options) {
+void printVerboseSummary(const Options& options, Syntax syntax) {
     if (!options.verbose) {
         return;
     }
     std::cout << "Input: source=" << options.sourcePath << " machine=" << options.cpuPath
-              << " syntax=" << syntaxName(options.syntax) << " format=" << options.format->name
+              << " syntax=" << syntaxName(syntax) << " format=" << options.format->name
               << " output=" << options.outputPath << " list=" << describeListPath(options.listPath)
               << " org=" << (options.org.has_value() ? std::to_string(options.org.value()) : "(none)")
               << " pad=" << (options.pad ? "true" : "false") << '\n';
@@ -348,10 +380,10 @@ void printVerboseSummary(const Options& options) {
 
 // Assembles the source into `bom`, all problems reported through
 // `diagnostics`.
-void assemble(std::ifstream& stream, const Cpu& cpu, Bom& bom, const Options& options, Diagnostics& diagnostics,
-              const std::shared_ptr<SourceMap>& sourceMap) {
+void assemble(std::ifstream& stream, const Cpu& cpu, Bom& bom, const Options& options, Syntax syntax,
+              Diagnostics& diagnostics, const std::shared_ptr<SourceMap>& sourceMap) {
     std::string const sourceText{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
-    Assembler assembler(cpu, bom, diagnostics, options.syntax);
+    Assembler assembler(cpu, bom, diagnostics, syntax);
     assembler.setIncludes(options.sourcePath, options.includeDirs, sourceMap);
     assembler.setVerbose(options.verbose);
     assembler.setPic(options.pic);
@@ -380,6 +412,17 @@ int run(const Options& options, Diagnostics& diagnostics) {
     diagnostics.setSourceName(options.sourcePath);
     diagnostics.setConfigName(options.cpuDisplayName, options.cpuPath);
     diagnostics.setWarnOnly(options.warnOnly);
+    diagnostics.setFatalWarnings(options.fatalWarnings);
+    if (!options.settingsProblems.empty()) {
+        for (const std::string& problem : options.settingsProblems) {
+            diagnostics.configFatal(problem, options.settingsPath);
+        }
+        diagnostics.printFailureSummary();
+        return 1;
+    }
+    for (const std::string& used : options.defaultsUsed) {
+        diagnostics.settingsWarning("default used, as the command line has no -m: " + used, options.settingsPath);
+    }
 
     if (options.listMachines) {
         listMachines(std::cout);
@@ -391,14 +434,14 @@ int run(const Options& options, Diagnostics& diagnostics) {
     if (!options.tidyMachinePath.empty()) {
         return runTidyMachine(options, diagnostics);
     }
-    if (options.dumpMachine || options.dumpForms) {
-        return runDumpMachine(options, diagnostics);
+    if (options.dumpMachine || options.dumpForms || options.checkSystem || !options.checkBoardPath.empty()) {
+        return runMachineOnly(options, diagnostics);
     }
 
     std::error_code error;
     std::ifstream stream(options.sourcePath);
     if (!stream.is_open() || std::filesystem::is_directory(options.sourcePath, error)) {
-        diagnostics.systemError("source file '" + options.sourcePath + "': " + openFailureReason(options.sourcePath));
+        diagnostics.systemError("source file '" + options.sourcePath + "': " + ptasm::openFailureReason(options.sourcePath));
         return 1;
     }
 
@@ -424,9 +467,10 @@ int run(const Options& options, Diagnostics& diagnostics) {
     if (options.verbose) {
         printCpu(loaded->cpu, loaded->machine);
     }
+    Syntax const syntax = sourceSyntax(options, loaded->machine.syntaxes);
     // The Bom owns the Machine from here on.
     Bom bom{.machine = std::move(loaded->machine)};
-    assemble(stream, loaded->cpu, bom, options, diagnostics, sourceMap);
+    assemble(stream, loaded->cpu, bom, options, syntax, diagnostics, sourceMap);
     writer->check(bom, diagnostics);
     if (diagnostics.errorCount() > 0) {
         diagnostics.printFailureSummary();
@@ -448,7 +492,7 @@ int run(const Options& options, Diagnostics& diagnostics) {
         return 1;
     }
     diagnostics.flush(); // any warnings, before -v's summary
-    printVerboseSummary(options);
+    printVerboseSummary(options, syntax);
     // -w wrote the output with something left out (SPEC §1): not a success.
     return diagnostics.downgradedCount() > 0 ? 2 : 0;
 }

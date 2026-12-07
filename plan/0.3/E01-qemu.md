@@ -10,9 +10,9 @@ Moved from 0.2:E6 (2026-11-17), its Addenda keeping their numbers.
 
 ## Tickets
 
-- T1: The system layer -- Assigned (2026-12-02) -- approved by the user; its design after 0.3's survey
-- T2: Privileged instructions -- Assigned (2026-12-02) -- approved by the user; with T1
-- T3: The board layer -- Assigned (2026-12-02) -- approved by the user; after T1
+- T1: The system layer -- In progress (2026-12-04) -- step 2's spaces, `reg()` and `number()` built; step 3's system file, its loader and OR1K's file built; the tester takes exceptions from it, checked against QEMU; RISC-V's system file (step 4) built and checked against QEMU: the recorded steps are done; "Done when" waits on the generated QEMU model (A3)
+- T2: Privileged instructions -- Completed (2026-12-04) -- `privileged` built with T1's step 4; `flow: eret` written on OR1K's `l.rfe` and RV32I's `MRET` and `SRET`; SRET has semantics; checked against QEMU
+- T3: The board layer -- Completed (2026-12-04) -- design agreed 2026-12-04 (Q38-Q58); built in 4 steps the same day (estimate 2 days, actual 1); the system file's interrupts, board files and the device catalogue, `--check-board`, `riscv-virt` and `or1k-virt`; the QEMU check runs on them
 
 ## Addenda
 
@@ -39,7 +39,11 @@ give the same results on both.
 **Status:** Assigned
 
 From the machine file's semantics (0.2:E5.T1) and its system and board
-layers (0.2:E5.T2).
+layers (0.2:E5.T2). Split into Tickets when 0.3.2 opens (0.3's design pass, E8.T1).
+`ptsim`'s templates are written fresh, never copied from QEMU or Renode, and carry
+ptasm's licence: each generated file has an `SPDX-License-Identifier: MIT` line (MIT is
+GPL-2.0-compatible, so the files compile into QEMU) and says that the machine file it
+came from keeps its own licence; SPEC (`SIM`, `docs/SPEC-ptsim.md`) states the rule.
 
 ### A4: Debugging through QEMU's GDB server
 

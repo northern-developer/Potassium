@@ -1,0 +1,88 @@
+{
+  "$schema": "./system_schema.json",
+  "format": 1,
+  "cpu": "OR1K",
+  "exceptions": {
+    "bus_error": { "number": 2, "vector": "0x200", "priority": 9, "pc": "this", "address": "data", "raisedBy": ["memory"] },
+    "data_page_fault": { "number": 3, "vector": "0x300", "priority": 8, "pc": "this", "address": "data", "raisedBy": ["memory"] },
+    "insn_page_fault": { "number": 4, "vector": "0x400", "priority": 3, "pc": "this", "address": "fetch", "raisedBy": ["memory"] },
+    "tick": { "number": 5, "vector": "0x500", "priority": 12, "pc": "next", "address": "none", "raisedBy": ["interrupt"] },
+    "alignment": { "number": 6, "vector": "0x600", "priority": 6, "pc": "this", "address": "data", "raisedBy": ["memory"] },
+    "illegal": { "number": 7, "vector": "0x700", "priority": 5, "pc": "this", "address": "fetch", "raisedBy": ["decode", "privilege"] },
+    "interrupt": { "number": 8, "vector": "0x800", "priority": 12, "pc": "next", "address": "none", "raisedBy": ["interrupt"] },
+    "dtlb_miss": { "number": 9, "vector": "0x900", "priority": 7, "pc": "this", "address": "data", "raisedBy": ["memory"] },
+    "itlb_miss": { "number": 10, "vector": "0xA00", "priority": 2, "pc": "this", "address": "fetch", "raisedBy": ["memory"] },
+    "range": { "number": 11, "vector": "0xB00", "priority": 10, "pc": "this", "address": "none", "raisedBy": ["trap"] },
+    "syscall": { "number": 12, "vector": "0xC00", "priority": 7, "pc": "next", "address": "none", "raisedBy": ["trap"] },
+    "fpe": { "number": 13, "vector": "0xD00", "priority": 11, "pc": "next", "address": "none", "raisedBy": ["trap"] },
+    "breakpoint": { "number": 14, "vector": "0xE00", "priority": 7, "pc": "this", "address": "none", "raisedBy": ["trap"] }
+  },
+  "registers": {
+    "PC": { "reset": "0x100" },
+    "VR": {
+      "space": "spr", "index": 0, "readOnly": true, "access": { "read": "supervisor" },
+      "fields": { "VER": { "bits": [31, 24] }, "CFG": { "bits": [23, 16] }, "UVRP": { "bits": [6, 6] }, "REV": { "bits": [5, 0] } }
+    },
+    "UPR": {
+      "space": "spr", "index": 1, "readOnly": true, "access": { "read": "supervisor" },
+      "fields": {
+        "UP": { "bits": [0, 0] }, "DCP": { "bits": [1, 1] }, "ICP": { "bits": [2, 2] }, "DMP": { "bits": [3, 3] },
+        "IMP": { "bits": [4, 4] }, "MP": { "bits": [5, 5] }, "DUP": { "bits": [6, 6] }, "PCUP": { "bits": [7, 7] },
+        "PICP": { "bits": [8, 8] }, "PMP": { "bits": [9, 9] }, "TTP": { "bits": [10, 10] }, "CUP": { "bits": [31, 24] }
+      }
+    },
+    "CPUCFGR": {
+      "space": "spr", "index": 2, "readOnly": true, "access": { "read": "supervisor" },
+      "fields": {
+        "NSGF": { "bits": [3, 0] }, "CGF": { "bits": [4, 4] }, "OB32S": { "bits": [5, 5] }, "OB64S": { "bits": [6, 6] },
+        "OF32S": { "bits": [7, 7] }, "OF64S": { "bits": [8, 8] }, "OV64S": { "bits": [9, 9] }, "ND": { "bits": [10, 10] },
+        "AVRP": { "bits": [11, 11] }, "EVBARP": { "bits": [12, 12] }, "ISRP": { "bits": [13, 13] }, "AECSRP": { "bits": [14, 14] }
+      }
+    },
+    "NPC": { "space": "spr", "index": 16, "access": { "read": "supervisor", "write": "supervisor" }, "effects": ["jump"] },
+    "SR": {
+      "access": { "read": "supervisor", "write": "supervisor" },
+      "reset": "0x8001",
+      "effects": ["modeChange", "interruptRecheck"],
+      "fields": {
+        "SM": { "bits": [0, 0] }, "TEE": { "bits": [1, 1] }, "IEE": { "bits": [2, 2] }, "DCE": { "bits": [3, 3] },
+        "ICE": { "bits": [4, 4] }, "DME": { "bits": [5, 5] }, "IME": { "bits": [6, 6] }, "LEE": { "bits": [7, 7] },
+        "CE": { "bits": [8, 8] }, "F": { "bits": [9, 9] }, "CY": { "bits": [10, 10] }, "OV": { "bits": [11, 11] },
+        "OVE": { "bits": [12, 12] }, "DSX": { "bits": [13, 13] }, "EPH": { "bits": [14, 14] }, "FO": { "bits": [15, 15], "fixed": 1 },
+        "SUMRA": { "bits": [16, 16] }, "CID": { "bits": [31, 28] }
+      }
+    },
+    "PPC": { "space": "spr", "index": 18, "readOnly": true, "access": { "read": "supervisor" } },
+    "EPCR": { "access": { "read": "supervisor", "write": "supervisor" } },
+    "EEAR": { "space": "spr", "index": 48, "access": { "read": "supervisor", "write": "supervisor" } },
+    "ESR": { "access": { "read": "supervisor", "write": "supervisor" } },
+    "PICMR": { "space": "spr", "index": "0x4800", "access": { "read": "supervisor", "write": "supervisor" }, "effects": ["interruptRecheck"] },
+    "PICSR": { "space": "spr", "index": "0x4802", "access": { "read": "supervisor", "write": "supervisor" }, "effects": ["levelStatus"] },
+    "TTMR": {
+      "space": "spr", "index": "0x5000", "access": { "read": "supervisor", "write": "supervisor" }, "effects": ["timerControl"],
+      "fields": {
+        "TP": { "bits": [27, 0] }, "IP": { "bits": [28, 28] }, "IE": { "bits": [29, 29] },
+        "M": { "bits": [31, 30], "values": { "disabled": 0, "restart": 1, "oneShot": 2, "continuous": 3 } }
+      }
+    },
+    "TTCR": { "space": "spr", "index": "0x5001", "access": { "read": "supervisor", "write": "supervisor" }, "effects": ["timerControl"] }
+  },
+  "interrupts": {
+    "tick": { "raises": "tick", "enable": ["SR.TEE"], "pending": "TTMR.IP" },
+    "external": { "raises": "interrupt", "lines": 32, "enable": ["SR.IEE", "PICMR"], "pending": "PICSR" }
+  },
+  "privilege": {
+    "mode": "SR.SM",
+    "modes": { "user": 0, "supervisor": 1 },
+    "violation": "illegal"
+  },
+  "spaces": {
+    "spr": { "unlisted": "ignore" }
+  },
+  "entry": {
+    "save": { "EPCR": "pc", "ESR": "SR", "EEAR": "address" },
+    "set": { "SR.SM": 1, "SR.DME": 0, "SR.IME": 0, "SR.IEE": 0, "SR.TEE": 0 },
+    "delaySlot": { "flag": "SR.DSX", "pc": "jump" }
+  },
+  "memory": { "misaligned": { "trap": "alignment" } }
+}

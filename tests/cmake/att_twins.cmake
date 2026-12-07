@@ -6,6 +6,8 @@
 # DATA/<name>.json.
 # Expects PTASM, EXAMPLES, DATA and WORK to be set with -D.
 
+cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
+
 file(MAKE_DIRECTORY "${WORK}")
 file(GLOB intelSources "${EXAMPLES}/*.asm")
 set(pairs 0)

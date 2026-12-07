@@ -234,7 +234,8 @@ TEST_CASE("TESTCPU-0-negative.asm fails gracefully: unsupported mnemonic and uns
     CHECK(diagnosticsText.find("error: 'ZZZ' isn't an instruction of TESTCPU-0") != std::string::npos);
     // A real mnemonic (AAB) used with a mode it has no rule for (AAB only supports mode 1/reg).
     CHECK(actual.find("# Not Found: AAB [reg]") != std::string::npos);
-    CHECK(diagnosticsText.find("error: AAB has no '[reg]' form; AAB accepts: reg") != std::string::npos);
+    CHECK(diagnosticsText.find("error: AAB has no '[reg]' form\n") != std::string::npos);
+    CHECK(diagnosticsText.find(": note: AAB accepts: reg\n") != std::string::npos);
 }
 
 // SPEC-DIR-1, SPEC-SEC-1, SPEC-OUT-1, SPEC-OUT-2, SPEC-OUT-5
@@ -308,7 +309,7 @@ TEST_CASE("SAP-1-negative.asm with -w: an extra operand and an unknown mnemonic 
     std::string diagnosticsText;
     const std::string source = readFile(base + "/examples/SAP-1-negative.asm");
     const Bom bom = assembleText(source, base + "/machines/SAP-1.json", diagnosticsText, {.warnOnly = true});
-    CHECK(diagnosticsText.find("test.asm:6: warning: OUT has no 'imm' form; OUT accepts: (no operands)\n") !=
+    CHECK(diagnosticsText.find("test.asm:6: warning: OUT has no 'imm' form\ntest.asm:6: note: OUT accepts: (no operands)\n") !=
           std::string::npos);
     CHECK(diagnosticsText.find("test.asm:7: warning: 'BLINK' isn't an instruction of SAP-1") != std::string::npos);
     CHECK(diagnosticsText.find("error") == std::string::npos);
@@ -330,7 +331,7 @@ TEST_CASE("AMD64-negative.asm with -w: two errors become warnings, and the absol
     const std::string source = readFile(base + "/examples/AMD64-negative.asm");
     const Bom bom = assembleText(source, base + "/machines/AMD64.json", diagnosticsText, {.warnOnly = true, .format = "elf"});
     CHECK(diagnosticsText.find("test.asm:39: warning: 'XCHG' isn't an instruction of AMD64") != std::string::npos);
-    CHECK(diagnosticsText.find("test.asm:40: warning: PUSH has no 'imm' form; PUSH accepts: reg64\n") != std::string::npos);
+    CHECK(diagnosticsText.find("test.asm:40: warning: PUSH has no 'imm' form\ntest.asm:40: note: PUSH accepts: reg64\n") != std::string::npos);
     // MOV R6, msg takes the 32-bit sign-extended form, as GAS's mov $msg, %rsi does (R_X86_64_32S).
     CHECK(diagnosticsText.find("test.asm:15: warning: 'msg' is a 32-bit absolute address; a PIE can't load it") !=
           std::string::npos);
@@ -354,7 +355,7 @@ TEST_CASE("MSP430-negative.asm with -w: two errors become warnings; JNE counts w
     std::string diagnosticsText;
     const std::string source = readFile(base + "/examples/MSP430-negative.asm");
     const Bom bom = assembleText(source, base + "/machines/MSP430.json", diagnosticsText, {.warnOnly = true, .format = "elf"});
-    CHECK(diagnosticsText.find("test.asm:14: warning: PUSH has no 'imm' form; PUSH accepts: reg\n") != std::string::npos);
+    CHECK(diagnosticsText.find("test.asm:14: warning: PUSH has no 'imm' form\ntest.asm:14: note: PUSH accepts: reg\n") != std::string::npos);
     CHECK(diagnosticsText.find("test.asm:15: warning: 'RLA' isn't an instruction of MSP430") != std::string::npos);
     const std::vector<std::uint8_t> jneBack3{0xfd, 0x23}; // JNE: 0x2000 | (-3 & 0x3ff), little-endian
     CHECK(std::ranges::any_of(bom.sections.front().lines,

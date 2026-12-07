@@ -8,7 +8,8 @@ meant to do.
 
 Every fix of a defect that reached a release adds an entry here, in the
 same commit as the fix. Problems found and fixed before a release
-published them aren't listed.
+published them aren't listed. The list covers `ptbsp` too, from its
+first release, 0.3.1: none of its defects has been published yet.
 
 ## The kinds
 
@@ -26,6 +27,7 @@ published them aren't listed.
 
 | ID | Kind | Affects | Fixed in | Defect |
 |---|---|---|---|---|
+| KD-13 | Build | 0.1.1 - 0.2.5 | 0.3.1 | Tests failed under CMake 3.x, though ptasm asks only for 3.24 |
 | KD-12 | Wrong output | 0.2.3 - 0.2.4 | 0.2.5 | `.ADDR` of a constant outside the address range, on a CPU with 1-byte address slots |
 | KD-11 | Wrong output | 0.1.1 - 0.2.3 | 0.2.4 | Code before any section directive, then `.text`, made two sections |
 | KD-10 | Wrong output | 0.1.1 - 0.2.3 | 0.2.4 | An empty source wrote a 0-byte ELF file |
@@ -40,6 +42,17 @@ published them aren't listed.
 | KD-1 | Diagnostic | 0.1.1 | 0.1.2 | Source that isn't valid UTF-8: no line or column |
 
 ## The defects
+
+### KD-13: Tests failed under CMake 3.x, though ptasm asks only for 3.24
+
+- **Kind**: build (its tests).
+- **Affects**: 0.1.1 to 0.2.5. **Fixed in**: 0.3.1.
+- **What happened**: the scripts `ctest` runs with `cmake -P` set no
+  policy version, so CMake 3.24 to 3.31 ran them with old behaviours:
+  `if()` read a quoted word as a variable's name, and `IN_LIST` was
+  unknown. `ident-*` and `example-checks-*` failed, with ptasm's output
+  right; CMake 4 passed them.
+- **Workaround**: run the tests with CMake 4.0 or later.
 
 ### KD-12: `.ADDR` of a constant outside the address range, on a CPU with 1-byte address slots
 

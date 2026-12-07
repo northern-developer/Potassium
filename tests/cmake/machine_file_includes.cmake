@@ -4,6 +4,8 @@
 # --no-ident: the identity names each machine, which differ on purpose.
 # Expects PTASM, CONFIG (a complete machine file), SOURCE and WORK.
 
+cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
+
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}/lib")
 file(COPY_FILE "${CONFIG}" "${WORK}/lib/base.json")

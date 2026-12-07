@@ -1,5 +1,6 @@
 {
   "$schema": "./cpu_schema.json",
+  "format": 1,
   "cpuName": "RV32I",
   "maxOperands": 4,
   "description": {
@@ -29,7 +30,8 @@
                 "priv_spec_revision": 12 }
     }
   },
-  "syntaxes": { "gas": { "word": 32, "align": "power", "dword": 64 } },
+  "syntaxes": { "intel": { "extensions": ["s", "asm"] }, "gas": { "word": 32, "align": "power", "dword": 64 } },
+  "spaces": { "csr": { "bits": 12 } },
   "registers": {
     "x0": { "number": 0, "const": 0 },
     "x1": 1,
@@ -1196,14 +1198,6 @@
         "mimpid": { "space": "csr", "index": 3859 }, "mhartid": { "space": "csr", "index": 3860 }, "mconfigptr": { "space": "csr", "index": 3861 },
         "mtopi": { "space": "csr", "index": 4016 }
       },
-      "helpers": {
-      "csrrw": { "uses": ["rs1"], "defs": ["rd"], "sideEffects": true },
-      "csrrs": { "uses": ["rs1"], "defs": ["rd"], "sideEffects": true },
-      "csrrc": { "uses": ["rs1"], "defs": ["rd"], "sideEffects": true },
-      "csrrwi": { "uses": [], "defs": ["rd"], "sideEffects": true },
-      "csrrsi": { "uses": [], "defs": ["rd"], "sideEffects": true },
-      "csrrci": { "uses": [], "defs": ["rd"], "sideEffects": true }
-      },
       "fields": {
         "csr": { "build": "imm", "bits": 12, "lsb": 20 },
         "zimm": { "build": "imm", "bits": 5, "lsb": 15 }
@@ -1215,14 +1209,14 @@
       "instructions": {
       "CSRRW": {
         "forms": {
-          "reg, imm|csr, reg": { "sem": "helper(csrrw, rs1, csr)", "format": "CSR", "set": { "opcode": "0x73", "funct3": 1 },
+          "reg, imm|csr, reg": { "sem": "set(rd, select(setcc(number(rd), 0, ne), reg(csr, csr), rd)); set(reg(csr, csr), rs1)", "format": "CSR", "set": { "opcode": "0x73", "funct3": 1 },
                                  "from": { "rd": "op1.reg1", "csr": "op2.num1", "rs1": "op3.reg1" } },
-          "reg, imm|csr, imm": { "sem": "helper(csrrwi, zimm, csr)", "format": "CSRI", "set": { "opcode": "0x73", "funct3": 5 },
+          "reg, imm|csr, imm": { "sem": "set(rd, select(setcc(number(rd), 0, ne), reg(csr, csr), rd)); set(reg(csr, csr), zimm)", "format": "CSRI", "set": { "opcode": "0x73", "funct3": 5 },
                                  "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
         }
       },
       "CSRRWI": {
-        "sem": "helper(csrrwi, zimm, csr)",
+        "sem": "set(rd, select(setcc(number(rd), 0, ne), reg(csr, csr), rd)); set(reg(csr, csr), zimm)",
         "forms": {
           "reg, imm|csr, imm": { "format": "CSRI", "set": { "opcode": "0x73", "funct3": 5 },
                                  "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
@@ -1230,14 +1224,14 @@
       },
       "CSRRS": {
         "forms": {
-          "reg, imm|csr, reg": { "sem": "helper(csrrs, rs1, csr)", "format": "CSR", "set": { "opcode": "0x73", "funct3": 2 },
+          "reg, imm|csr, reg": { "sem": "set(rd, reg(csr, csr)); if(setcc(number(rs1), 0, ne), set(reg(csr, csr), or(reg(csr, csr), rs1)))", "format": "CSR", "set": { "opcode": "0x73", "funct3": 2 },
                                  "from": { "rd": "op1.reg1", "csr": "op2.num1", "rs1": "op3.reg1" } },
-          "reg, imm|csr, imm": { "sem": "helper(csrrsi, zimm, csr)", "format": "CSRI", "set": { "opcode": "0x73", "funct3": 6 },
+          "reg, imm|csr, imm": { "sem": "set(rd, reg(csr, csr)); if(setcc(zimm, 0, ne), set(reg(csr, csr), or(reg(csr, csr), zimm)))", "format": "CSRI", "set": { "opcode": "0x73", "funct3": 6 },
                                  "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
         }
       },
       "CSRRSI": {
-        "sem": "helper(csrrsi, zimm, csr)",
+        "sem": "set(rd, reg(csr, csr)); if(setcc(zimm, 0, ne), set(reg(csr, csr), or(reg(csr, csr), zimm)))",
         "forms": {
           "reg, imm|csr, imm": { "format": "CSRI", "set": { "opcode": "0x73", "funct3": 6 },
                                  "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
@@ -1245,14 +1239,14 @@
       },
       "CSRRC": {
         "forms": {
-          "reg, imm|csr, reg": { "sem": "helper(csrrc, rs1, csr)", "format": "CSR", "set": { "opcode": "0x73", "funct3": 3 },
+          "reg, imm|csr, reg": { "sem": "set(rd, reg(csr, csr)); if(setcc(number(rs1), 0, ne), set(reg(csr, csr), andn(reg(csr, csr), rs1)))", "format": "CSR", "set": { "opcode": "0x73", "funct3": 3 },
                                  "from": { "rd": "op1.reg1", "csr": "op2.num1", "rs1": "op3.reg1" } },
-          "reg, imm|csr, imm": { "sem": "helper(csrrci, zimm, csr)", "format": "CSRI", "set": { "opcode": "0x73", "funct3": 7 },
+          "reg, imm|csr, imm": { "sem": "set(rd, reg(csr, csr)); if(setcc(zimm, 0, ne), set(reg(csr, csr), andn(reg(csr, csr), zimm)))", "format": "CSRI", "set": { "opcode": "0x73", "funct3": 7 },
                                  "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
         }
       },
       "CSRRCI": {
-        "sem": "helper(csrrci, zimm, csr)",
+        "sem": "set(rd, reg(csr, csr)); if(setcc(zimm, 0, ne), set(reg(csr, csr), andn(reg(csr, csr), zimm)))",
         "forms": {
           "reg, imm|csr, imm": { "format": "CSRI", "set": { "opcode": "0x73", "funct3": 7 },
                                  "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
@@ -1274,14 +1268,26 @@
       }
     },
     "priv": {
+      "base": ["zicsr"],
+      "registers": {
+        "priv": { "hidden": true, "bits": 2 }
+      },
       "helpers": {
-        "mret": { "uses": [], "defs": [], "sideEffects": true },
-        "sret": { "uses": [], "defs": [], "sideEffects": true },
         "wfi": { "uses": [], "defs": [], "sideEffects": true }
       },
       "instructions": {
-        "MRET": { "sem": "helper(mret)", "forms": { "": { "bytes": "0x73 0x00 0x20 0x30" } } },
-        "SRET": { "sem": "helper(sret)", "forms": { "": { "bytes": "0x73 0x00 0x20 0x10" } } },
+        "MRET": {
+          "sem": "if(setcc(mstatus.MPP, 3, ne), set(mstatus.MPRV, 0)); set(PC, mepc); set(priv, mstatus.MPP); set(mstatus.MIE, mstatus.MPIE); set(mstatus.MPIE, 1); set(mstatus.MPP, 0)",
+          "privileged": "machine",
+          "flow": "eret",
+          "forms": { "": { "bytes": "0x73 0x00 0x20 0x30" } }
+        },
+        "SRET": {
+          "sem": "if(and(mstatus.TSR, setcc(priv, 1, eq)), trap(illegal_instruction)); set(PC, sepc); set(priv, mstatus.SPP); set(mstatus.SIE, mstatus.SPIE); set(mstatus.SPIE, 1); set(mstatus.SPP, 0); set(mstatus.MPRV, 0)",
+          "privileged": "supervisor",
+          "flow": "eret",
+          "forms": { "": { "bytes": "0x73 0x00 0x20 0x10" } }
+        },
         "WFI": { "sem": "helper(wfi)", "forms": { "": { "bytes": "0x73 0x00 0x50 0x10" } } }
       }
     },

@@ -258,6 +258,13 @@ void addMappingSymbols(const Bom& bom, ElfLayout& layout) {
     }
 }
 
+unsigned symbolBinding(const Bom& bom, const std::string& key, bool global) {
+    if (!global) {
+        return STB_LOCAL;
+    }
+    return bom.symbols.weaks().contains(key) ? STB_WEAK : STB_GLOBAL;
+}
+
 std::map<std::string, size_t> addSymbols(const Bom& bom, const std::set<size_t>& sectionSymbols,
                                          const std::set<std::string>& keptLocals,
                                          const std::vector<std::vector<Relocation>>& targeted, ElfLayout& layout) {
@@ -286,7 +293,7 @@ std::map<std::string, size_t> addSymbols(const Bom& bom, const std::set<size_t>&
         auto const typed = bom.symbols.types().find(key);
         auto const sized = bom.symbols.sizes().find(key);
         PlannedSymbol symbol{.name = addString(layout.strtab, shown),
-                             .bind = global ? unsigned{STB_GLOBAL} : unsigned{STB_LOCAL},
+                             .bind = symbolBinding(bom, key, global),
                              // Without .type, STT_NOTYPE, as GAS and llvm-mc write it (the user, 2026-11-21).
                              .type = typed != bom.symbols.types().end() ? kTypes.at(typed->second) : unsigned{STT_NOTYPE},
                              .section = SHN_ABS, // a .EQU constant: not section-relative
@@ -343,10 +350,22 @@ void addCommonsAndUndefined(const Bom& bom, const std::vector<std::vector<Reloca
             }
             index[reloc.symbol] = layout.symbols.size();
             layout.symbols.push_back(PlannedSymbol{.name = addString(layout.strtab, reloc.symbol),
-                                                   .bind = STB_GLOBAL,
+                                                   .bind = symbolBinding(bom, bom.symbols.key(reloc.symbol), true),
                                                    .type = STT_NOTYPE,
                                                    .section = SHN_UNDEF});
         }
+    }
+    // A name made weak but never defined nor referenced is written all the same, as llvm-mc does.
+    for (const std::string& key : bom.symbols.weaks()) {
+        std::string const name = bom.symbols.displayName(key);
+        if (index.contains(name) || bom.symbols.values().contains(key) || bom.symbols.commons().contains(key)) {
+            continue;
+        }
+        index[name] = layout.symbols.size();
+        layout.symbols.push_back(PlannedSymbol{.name = addString(layout.strtab, name),
+                                               .bind = STB_WEAK,
+                                               .type = STT_NOTYPE,
+                                               .section = SHN_UNDEF});
     }
 }
 

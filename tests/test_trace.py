@@ -75,7 +75,8 @@ with tempfile.TemporaryDirectory() as folder:
     expect("--check finds a stale table", code == 1 and "out of date" in errors, errors)
 
 cases = {
-    "a duplicate ID": (GOOD_SPEC.replace("\n## 13.", f"- [{A}] again\n\n## 13."), GOOD_FILES, f"{A} is also at line"),
+    "a duplicate ID": (GOOD_SPEC.replace("\n## 13.", f"- [{A}] again\n\n## 13."), GOOD_FILES,
+                       f"{A} is also at SPEC.md line"),
     "an untested ID": (GOOD_SPEC.replace(f"- [{A}]", f"- [{ident('DIR', 9)}] x\n- [{A}]"), GOOD_FILES,
                        f"{ident('DIR', 9)} has no test"),
     "an unknown citation": (GOOD_SPEC, {**GOOD_FILES, "y.py": f"# {ident('DIR', 7)}\n"},
@@ -85,6 +86,22 @@ cases = {
     "an ID both live and retired": (GOOD_SPEC.replace(f"- {ident('DIR', 3)}:", f"- {A}:"), GOOD_FILES,
                                     f"{A} is both a requirement and retired"),
 }
+# Another tool's specification, docs/SPEC-<tool>.md, shares SPEC's ID space
+# (plan 0.3:E6.T1).
+BSP = ident("BSP", 1)
+with tempfile.TemporaryDirectory() as folder:
+    root = project(folder, GOOD_SPEC, {**GOOD_FILES, "test_b.py": f"# {BSP}\n"},
+                   extra={"docs/SPEC-ptbsp.md": f"# ptbsp\n\n- [{BSP}] It writes a linker script.\n"})
+    code, errors = run(root)
+    table = (root / "docs" / "qualification" / "TRACE.md").read_text(encoding="utf-8")
+    expect("another tool's SPEC is traced", code == 0 and f"| {BSP} | It writes a linker script." in table,
+           errors + table)
+with tempfile.TemporaryDirectory() as folder:
+    code, errors = run(project(folder, GOOD_SPEC, dict(GOOD_FILES),
+                               extra={"docs/SPEC-ptbsp.md": f"# ptbsp\n\n- [{A}] Again.\n"}))
+    expect("an ID in two SPEC files", code == 1 and f"SPEC-ptbsp.md:3: {A} is also at SPEC.md line" in errors,
+           f"exit {code}: {errors}")
+
 for name, (spec, files, message) in cases.items():
     with tempfile.TemporaryDirectory() as folder:
         code, errors = run(project(folder, spec, dict(files)))
@@ -120,6 +137,31 @@ tool_cases = {
                                      f"{R1} is also at line"),
 }
 for name, (tools, message) in tool_cases.items():
+    with tempfile.TemporaryDirectory() as folder:
+        code, errors = run(project(folder, GOOD_SPEC, dict(GOOD_FILES), tools))
+        expect(name, code == 1 and message in errors, f"exit {code}: {errors}")
+
+# A tool requirement may be refined by single SPEC requirements as well as
+# areas (plan 0.3:E6.T4): an area is then covered when each of its IDs is
+# under some tool requirement.
+BY_IDS = (f"# Tool requirements\n\n### {R1}: Directives\n\n[{R1}] Directives work.\n\n"
+          f"- **Refined by:** `{A}`\n\n### {R2}: Options\n\n[{R2}] Options work.\n\n"
+          f"- **Refined by:** `CLI`, `{B}`\n\n## Retired requirement IDs\n\nNone yet.\n")
+with tempfile.TemporaryDirectory() as folder:
+    root = project(folder, GOOD_SPEC, dict(GOOD_FILES), BY_IDS)
+    code, errors = run(root)
+    expect("tool requirements by ID: a good project writes its table", code == 0, errors)
+    table = (root / "docs" / "qualification" / "TRACE.md").read_text(encoding="utf-8")
+    expect("tool requirements by ID: one ID", f"| {R1} | Directives | {A} | 1: 1 tested |" in table, table)
+    expect("tool requirements by ID: an area and an ID",
+           f"| {R2} | Options | CLI, {B} | 2: 1 tested, 1 by inspection |" in table, table)
+id_cases = {
+    "an ID under no tool requirement": (BY_IDS.replace(f"`CLI`, `{B}`", "`CLI`"),
+                                        f"{B} is under no tool requirement"),
+    "an unknown ID": (BY_IDS.replace(f"`{A}`", f"`{A}`, `{ident('DIR', 9)}`"),
+                      f"names {ident('DIR', 9)}, which SPEC doesn't have"),
+}
+for name, (tools, message) in id_cases.items():
     with tempfile.TemporaryDirectory() as folder:
         code, errors = run(project(folder, GOOD_SPEC, dict(GOOD_FILES), tools))
         expect(name, code == 1 and message in errors, f"exit {code}: {errors}")

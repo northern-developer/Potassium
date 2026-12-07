@@ -35,6 +35,7 @@ struct Operation {
 
 constexpr int kAnyCount = -1;
 constexpr int kMaxWidth = 128;
+constexpr int kSignedBits = 63; // every non-negative int64_t fits this many bits
 constexpr std::array<int, 4> kAccessWidths = {8, 16, 32, 64}; // a load's or store's
 
 bool isAccessWidth(int width) {
@@ -64,6 +65,8 @@ const std::map<std::string, Operation, std::less<>>& vocabulary() {
 			table[name] = {.minArgs = 1, .maxArgs = 1, .suffix = Suffix::required};
 		}
 		table["load"] = {.minArgs = 1, .maxArgs = 1, .suffix = Suffix::load};
+		table["reg"] = {.minArgs = 2, .maxArgs = 2}; // reg(space, address), plan 0.3:E1.T1
+		table["number"] = {.minArgs = 1, .maxArgs = 1}; // a register field's number, plan 0.3:E1.T1
 		table["set"] = {.minArgs = 2, .maxArgs = 2, .statement = true};
 		table["if"] = {.minArgs = 2, .maxArgs = kAnyCount, .statement = true};
 		table["store"] = {.minArgs = 2, .maxArgs = 2, .statement = true, .suffix = Suffix::store};
@@ -113,6 +116,11 @@ Callee splitCallee(const std::string& callee) {
 		return {.operation = callee, .suffix = ""};
 	}
 	return {.operation = callee.substr(0, dot), .suffix = callee.substr(dot + 1)};
+}
+
+// set(reg(space, a), v): a write to a register by its address, a side effect.
+bool writesRegisterAt(const SemNode& node) {
+	return node.args[0].kind == SemNode::Kind::call && node.args[0].name == "reg";
 }
 
 bool writesPc(const SemNode& node) {
@@ -172,8 +180,13 @@ private:
 		return std::stoi(std::string(name.substr(1))) < scope->regCount;
 	}
 
-	// A name that is state: a register, a flag, R<n>, or the PC.
+	// A name that is state: a register, a flag, R<n>, the PC, or a named
+	// register's field, "mstatus.MPP" (its fields are the system file's,
+	// checked there; plan 0.3:E1.T1).
 	[[nodiscard]] bool isState(std::string_view name) const {
+		if (size_t const dot = name.find('.'); dot != std::string_view::npos && name != "pc.next") {
+			return dot + 1 < name.size() && registerNamed(name.substr(0, dot)) != nullptr;
+		}
 		return registerNamed(name) != nullptr || isFlag(name) || isNumberedRegister(name) || upperCase(name) == "PC";
 	}
 
@@ -233,7 +246,22 @@ private:
 			report(node, "'" + operation + "' is a statement, not a value");
 			return;
 		}
-		checkCall(node, callee, found->second);
+		if (!checkCall(node, callee, found->second)) {
+			return;
+		}
+		if (operation == "reg") {
+			checkRegister(node);
+			return;
+		}
+		if (operation == "number") {
+			const SemNode& field = node.args[0];
+			auto const found = field.kind == SemNode::Kind::name ? scope->fields.find(field.name) : scope->fields.end();
+			if (found == scope->fields.end() || found->second != Build::reg) {
+				report(field, "number(...) takes a register field of the form, as number(rs1): '" +
+				                  (field.kind == SemNode::Kind::name ? field.name : std::string("...")) + "' isn't one");
+			}
+			return;
+		}
 		for (size_t index = 0; index < node.args.size(); ++index) {
 			if (operation == "setcc" && index == 2) {
 				checkCondition(node.args[index]);
@@ -286,10 +314,26 @@ private:
 		}
 	}
 
+	// A destination whose write is a side effect: a register in a space or
+	// a hidden one, or a field of one.
+	[[nodiscard]] bool writesSpecial(const SemNode& target) const {
+		if (target.kind != SemNode::Kind::name) {
+			return false;
+		}
+		std::string_view name = target.name;
+		if (size_t const dot = name.find('.'); dot != std::string_view::npos && name != "pc.next") {
+			name = name.substr(0, dot);
+		}
+		const Register* entry = registerNamed(name);
+		return entry != nullptr && (!entry->space.empty() || entry->hidden);
+	}
+
 	// Inside if(...): only side effects.
 	void checkGuarded(const SemNode& node) {
-		if (node.kind == SemNode::Kind::call && node.name == "set" && node.args.size() == 2 && !writesPc(node)) {
-			report(node, "if(...) guards only side effects (a write to PC, a trap, a store); "
+		if (node.kind == SemNode::Kind::call && node.name == "set" && node.args.size() == 2 && !writesPc(node) &&
+		    !writesRegisterAt(node) && !writesSpecial(node.args[0])) {
+			report(node, "if(...) guards only side effects (a write to PC, reg(...) or a special register, a trap, "
+			             "a store); "
 			             "a conditional data write is set(X, select(c, a, X))");
 			return;
 		}
@@ -360,9 +404,44 @@ private:
 		}
 	}
 
+	// reg(space, address): a declared space, and an address that fits it.
+	// NOLINTNEXTLINE(misc-no-recursion): a computed address is a value, checked as one.
+	void checkRegister(const SemNode& node) {
+		const SemNode& space = node.args[0];
+		const Space* declared = nullptr;
+		if (space.kind == SemNode::Kind::name && scope->spaces != nullptr) {
+			if (auto const found = scope->spaces->find(space.name); found != scope->spaces->end()) {
+				declared = &found->second;
+			}
+		}
+		if (declared == nullptr) {
+			report(space, "reg(...)'s first argument is a declared register space, as reg(csr, ...): \"" +
+			                  (space.kind == SemNode::Kind::name ? space.name : std::string("...")) + "\" isn't one");
+			return;
+		}
+		const SemNode& address = node.args[1];
+		if (address.kind == SemNode::Kind::number) {
+			if (address.number < 0 || (declared->bits < kSignedBits && address.number >= (int64_t{1} << declared->bits))) {
+				report(address, "address " + std::to_string(address.number) + " doesn't fit the " +
+				                    std::to_string(declared->bits) + " bits of space \"" + space.name + "\"");
+			}
+			return;
+		}
+		checkValue(address);
+	}
+
 	void checkWrite(const SemNode& target, bool guarded) {
+		if (target.kind == SemNode::Kind::call && target.name == "reg") {
+			checkValue(target);
+			bool const constant = target.args.size() == 2 && target.args[1].kind == SemNode::Kind::number;
+			if (constant && !guarded &&
+			    !written.insert("reg(" + target.args[0].name + ", " + std::to_string(target.args[1].number) + ")").second) {
+				report(target, "'" + semanticsText({target}) + "' is written twice");
+			}
+			return;
+		}
 		if (target.kind != SemNode::Kind::name) {
-			report(target, "set's first argument is what it writes: a register, a flag, a temporary or PC");
+			report(target, "set's first argument is what it writes: a register, a flag, a temporary, PC or reg(...)");
 			return;
 		}
 		const std::string& name = target.name;
@@ -549,7 +628,9 @@ private:
 	const SemNode* pcValue = nullptr;
 	bool trapped = false;
 
-	[[nodiscard]] std::string stateName(const std::string& name) const {
+	// The state a name reads or writes: a field is its register's.
+	[[nodiscard]] std::string stateName(const std::string& text) const {
+		std::string const name = text.substr(0, text == "pc.next" ? std::string::npos : text.find('.'));
 		if (scope->registers == nullptr) {
 			return upperCase(name);
 		}
@@ -567,6 +648,12 @@ private:
 		return upper;
 	}
 
+	[[nodiscard]] bool isHidden(const std::string& name) const {
+		return scope->registers != nullptr && std::ranges::any_of(*scope->registers, [&](const Register& entry) {
+			       return entry.hidden && upperCase(entry.name) == upperCase(name);
+		       });
+	}
+
 	[[nodiscard]] bool inSpace(const std::string& name) const {
 		return scope->registers != nullptr && std::ranges::any_of(*scope->registers, [&](const Register& entry) {
 			       return !entry.space.empty() && upperCase(entry.name) == upperCase(name);
@@ -582,6 +669,13 @@ private:
 			return;
 		}
 		auto const callee = splitCallee(node.name);
+		if (callee.operation == "reg" && node.args.size() == 2) {
+			read(node.args[1], "value"); // its first argument is the space, not state
+			return;
+		}
+		if (callee.operation == "number") {
+			return; // the field's number is in the encoding, not its register's state
+		}
 		std::string const inner = callee.operation == "load" ? "address" : role;
 		if (callee.operation == "load") {
 			facts.loads.push_back(callee.suffix);
@@ -610,6 +704,12 @@ private:
 	}
 
 	void write(const SemNode& target, const SemNode& value, bool guarded) {
+		if (target.kind == SemNode::Kind::call) { // reg(space, address)
+			read(value, "value");
+			read(target, "value");
+			facts.sideEffects = true; // a special register: mode, translation, ...
+			return;
+		}
 		const std::string& name = target.name;
 		if (upperCase(name) == "PC") {
 			pcWritten = true;
@@ -631,8 +731,11 @@ private:
 			return;
 		}
 		facts.defs.insert(stateName(name));
-		if (inSpace(name)) {
-			facts.sideEffects = true; // a whole special register: mode, translation, ...
+		if (name.find('.') != std::string::npos) {
+			facts.uses.insert(stateName(name)); // a field's write keeps the register's other bits
+		}
+		if (inSpace(stateName(name)) || isHidden(stateName(name))) {
+			facts.sideEffects = true; // a special register: mode, translation, ...
 		}
 	}
 

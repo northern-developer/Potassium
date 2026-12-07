@@ -46,6 +46,13 @@ public:
 
 	void markGlobal(const std::string& name) { globalNames.insert(key(name)); }
 	[[nodiscard]] bool isGlobal(const std::string& name) const { return globalNames.contains(key(name)); }
+	// A weak name is also global; only its ELF binding differs.
+	void markWeak(const std::string& name) {
+		globalNames.insert(key(name));
+		weakNames.insert(key(name));
+		spellingByKey.try_emplace(key(name), name);
+	}
+	[[nodiscard]] bool isWeak(const std::string& name) const { return weakNames.contains(key(name)); }
 	void markExtern(const std::string& name) { externNames.insert(key(name)); }
 	[[nodiscard]] bool isExtern(const std::string& name) const { return externNames.contains(key(name)); }
 
@@ -114,6 +121,7 @@ public:
 	// Read access by key (see key()), for the writers.
 	[[nodiscard]] const std::map<std::string, int64_t>& values() const { return valueByKey; }
 	[[nodiscard]] const std::set<std::string>& globals() const { return globalNames; }
+	[[nodiscard]] const std::set<std::string>& weaks() const { return weakNames; }
 	[[nodiscard]] const std::set<std::string>& externs() const { return externNames; }
 	[[nodiscard]] const std::map<std::string, size_t>& sectionIndex() const { return sectionByKey; }
 	[[nodiscard]] const std::map<std::string, std::string>& displayNames() const { return spellingByKey; }
@@ -127,6 +135,7 @@ private:
 	// line L takes the last one below L. Disjoint from valueByKey.
 	std::map<std::string, std::vector<std::pair<size_t, int64_t>>> redefinableByKey;
 	std::set<std::string> globalNames;
+	std::set<std::string> weakNames;
 	std::set<std::string> externNames;
 	std::map<std::string, std::string> typeByKey;
 	std::map<std::string, int64_t> sizeByKey;

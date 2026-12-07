@@ -1,6 +1,6 @@
 # 0.3:E5: ARMv6-M (Thumb)
 
-**Status:** Assigned (2026-12-02) -- approved by the user; 0.3 so that QEMU and Renode run it
+**Status:** Assigned (2026-12-02) -- approved by the user; 0.3 so that QEMU and Renode run it; 0.3.4, with Ghidra (0.3's design pass, E8.T1)
 
 ## Goal
 

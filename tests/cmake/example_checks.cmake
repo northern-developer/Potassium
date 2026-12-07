@@ -16,6 +16,8 @@
 # (a ;-list of the above), WORK; READELF for elf-lint, VALGRIND for
 # valgrind.
 
+cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
+
 file(MAKE_DIRECTORY "${WORK}")
 set(kFormats bin hex srec elf)
 foreach(check IN LISTS CHECKS)

@@ -14,6 +14,206 @@ entry in `docs/KNOWN_DEFECTS.md`. Changes to the listing alone are
 marked as such; new features that only accept what was an error aren't
 listed.
 
+## [0.3.1] -- 2026-12-07
+
+### Output changes
+- **RV32I's and OR1K's machine hash differs**: their machine files gained
+  `syntaxes.intel.extensions`, part of the machine as loaded, so the
+  identity's `sha256:` differs; the bytes and relocations don't.
+  (0.3:E7.A4); and `spaces`, with their CSR and SPR semantics (0.3:E1.T1).
+
+### Changed
+- **`ptbsp`'s tool requirement split in three**: REQ-20 (the linker script),
+  REQ-21 (the start-up code) and REQ-22 (the trap entry), each traced to its
+  own SPEC requirements; a tool requirement's "Refined by" may now name
+  single SPEC requirements as well as areas (`docs/qualification/TRACE.md`).
+  (0.3:E6.T4)
+- **Register spaces are declared** (SPEC-MF-96): a machine file whose
+  register or form names a space (`spr`, `csr`) gives it in a top-level
+  `"spaces": { "spr": { "bits": 16 } }`; an undeclared one is an error,
+  so a misspelt name can't make a new space. (0.3:E1.T1)
+- **No silent target** (SPEC §1.1): a run without `-m` no longer
+  assembles for `my-cpu`, nor without `-f` for `bin`. Each is an error,
+  unless the settings file gives a default; a command line that names
+  its machine and format is unchanged. (0.3:E7.T1)
+- **Messages name their level as GCC does** (SPEC §9.1): a fatal
+  problem (a machine file that can't be read, an output file that can't
+  be written) is `fatal error:`; JSON's `severity` is `fatal`, and every
+  JSON message and SARIF result carries its RFC 5424 number, `syslog`
+  (2 fatal, 3 error, 4 warning, 5 notice). An instruction's accepted
+  forms moved out of the error into a note after it. (0.3:E7.A3)
+- **An option given twice is an error** (`--pic --pic`, `-f bin -f elf`;
+  CLI11 took the last), and so is an option with its opposite;
+  `--defsym` and `--include-dir` are repeated to build their lists.
+  (0.3:E7.T1)
+
+### Added
+- **A public check**: GitHub Actions builds ptasm and runs its tests on
+  Ubuntu for every push to a branch, every pull request and every release
+  tag (`.github/workflows/ci.yml`); and OpenSSF Scorecard on `main`, its
+  results not yet published (`.github/workflows/scorecard.yml`). (0.3:E9.T1)
+- **`CITATION.cff`**: how to cite ptasm, which GitHub shows as "Cite this
+  repository"; `citation-version` checks it names the version built.
+  (0.3:E9.T1)
+- **The validation kit checks boards**: `scripts/validate.py --board
+  BOARD[,LINKER]` writes `ptbsp`'s files twice and compares them, links
+  them with the kit's own program and checks the layout against the
+  board, and runs the program on QEMU for a board it models; the
+  report's safety evaluation gains UC5. (0.3:E6.T4)
+- **`ptbsp` in the qualification documents**: the tool classification's
+  malfunctions B1-B6 and use case UC5, `ptbsp`'s files in the item; the
+  safety manual's assumptions of use for them, AoU-15 (kept as written)
+  and AoU-16 (tested on the target from reset); and `ptbsp` in TOOLS,
+  VERIFICATION, COMPLIANCE and KNOWN_DEFECTS. (0.3:E6.T4)
+- **`ptbsp` writes a trap entry**, appended to `start.asm` from the
+  processor's `<CPU>.trap.asm`: a weak `<name>_handler` for each of the
+  system file's exceptions, called through a table by number with a pointer
+  to the saved registers, PC and status (`PTBSP_FRAME_*`, laid out from the
+  machine file's ABI); a weak `default_handler` exits with 128 plus the
+  number. OR1K: a slot at each vector, placed by `link.ld`, and a tick
+  interrupt reaching its handler on QEMU. RV32I: one entry, set in `mtvec`
+  by `_start` first of all, and a machine timer interrupt reaching its
+  handler on QEMU. `ptbsp` also writes `board.inc`, every `PTBSP_*`
+  constant, which `start.asm` includes and a program may too (assembled with
+  `--include-dir`). On QEMU, both CPUs: an unhandled illegal instruction exits
+  128 plus its number, a syscall handler's change to the frame comes back,
+  and so does a handler in C (SPEC-BSP-4, SPEC-BSP-7, SPEC-BSP-8,
+  SPEC-BSP-9, SPEC-BSP-10). (0.3:E6.T3)
+- **`start.asm`'s header gives every board device's address**:
+  `PTBSP_<DEVICE>_BASE` and `PTBSP_<DEVICE>_<REGISTER>` for each register in
+  the catalogue (`PTBSP_CLINT_MTIMECMP`), so a program finds its devices
+  from the same board file as the linker script (SPEC-BSP-7). (0.3:E6.T3)
+- **The settings file**, `ptasm-settings.json` in a machines folder: a
+  default for each option a run without `-m` leaves out, each one used
+  a warning at that file. `--<option>-default VALUE` and
+  `--<option>-default-clear` change it, `--show-defaults` shows it,
+  `--no-settings` ignores it; `-m` always ignores it. An opposite for
+  each yes/no option (`--no-pic`, `--no-pad`, `-g0`, `--ident`,
+  `--no-warn`, `--no-verbose`, `--no-MD`) and an unset form for the rest
+  (`--no-org`, `--syntax auto`, `--model default`, `--no-defsym`,
+  `--no-include-dir`). (0.3:E7.T1)
+- **`--fatal-warnings`**, GNU as's: every warning is an error, so
+  nothing is written; `--no-fatal-warnings` undoes its default; with
+  `-w` it is an error. (0.3:E7.A3)
+- **Notes** (GCC's `note:`) after the message they explain: where a
+  label or constant defined again was first defined, an instruction's
+  accepted forms, and the `.include` chain that led to a line in an
+  included file. (0.3:E7.A3)
+- **A machine file's format version**: an optional top-level
+  `"format": 1`. A file in a later format than this ptasm reads is
+  refused with one message, that it needs a later ptasm, before any of
+  its keys are checked. The machine as loaded, and so its hash in the
+  identity, doesn't include it. (0.3:E7.A1)
+- **`.option push` and `.option pop`** (SPEC-DIR-47), as GNU as and
+  llvm-mc read them: `.option pic`/`nopic`'s state saved and restored, so
+  a block can be position-independent and the code after it not. A `pop`
+  with nothing pushed is an error. (0.3:E7.A2)
+- **`reg(space, address)` and `number(field)` in the semantics**
+  (SPEC-SEM-28, SPEC-SEM-29): a register reached by an address computed
+  when the instruction runs, and the number of the register a field
+  names. OR1K's `l.mfspr`/`l.mtspr` and RV32I's six Zicsr instructions
+  use them in place of helpers; `--dump-forms` gives the `spaces`.
+  (0.3:E1.T1)
+- **A machine file's source extensions** (SPEC-MF-95):
+  `syntaxes.<syntax>.extensions` lists the files read in that syntax
+  without `-s`. RV32I's and OR1K's list `s` and `asm` under Intel, so
+  GCC's `.s` output for them no longer needs `-s intel`. `-s` and the
+  settings file's `syntax` still win. (0.3:E7.A4)
+- **The system file**, `<CPU>.system.json` beside the machine file
+  (SPEC §6.12): what an emulator needs beyond the instruction set, its
+  registers' fields, access and reset values, its exceptions, how one is
+  taken, privilege and misaligned access. `--check-system` checks it
+  against the machine file; `machines/system_schema.json` gives its
+  structure. OR1K has one. (0.3:E1.T1)
+- **The semantics tester takes exceptions** from the system file
+  (SPEC-SEM-30): reset values, `trap(name)`, illegal words, misaligned
+  access and privilege, taken precisely, with the entry it describes.
+  OR1K's `l.sys` and `l.rfe` now run, checked against QEMU. (0.3:E1.T1)
+- **RV32I has a system file**: machine, supervisor and user modes; its
+  exceptions, `ecall`'s cause by mode, a vector read from `mtvec`, and
+  entry as the privileged spec gives it. Its `MRET` now has semantics. For
+  it, a cpu file's register may be `"hidden"` (state with no name in the
+  assembler, `priv`), the semantics name a register's field
+  (`mstatus.MIE`), and an instruction says the lowest mode that may run
+  it, `"privileged"`, given by `--dump-forms` (SPEC-SEM-31, SPEC-SYS-8).
+  (0.3:E1.T1)
+- **`"flow": "eret"`**, a return from an exception, written on an
+  instruction whose semantics read as a jump: OR1K's `l.rfe`, RV32I's
+  `MRET` and `SRET`. `flow` may now be written, as `target` is. RV32I's
+  `SRET` has semantics, and `MRET` clears `mstatus.MPRV` (SPEC-SEM-32).
+  (0.3:E1.T2)
+- **The system file's `interrupts`**: the CPU's interrupt inputs by
+  name, the names a board file wires devices to: the exception each
+  raises, its enable and pending bits, and, for RISC-V, its own number
+  and priority. RV32I's six (machine and supervisor software, timer and
+  external) with `mie` and `mip`'s fields, `mcause.Interrupt` saved as
+  `"interrupt"`; OR1K's `tick` and `external` (the PIC's 32 lines), with
+  `PICMR`, `PICSR`, `TTMR` and `TTCR` (SPEC-SYS-9). (0.3:E1.T3)
+- **Board files and the device catalogue**: `<board>.board.json` names
+  its processor and gives its memory map, its devices, where each
+  interrupt goes, and its console, stop device and load region;
+  `devices.json` gives each type of device as facts (its devicetree
+  `compatible`, size, registers, interrupt outputs and lines, property
+  defaults), with `ns16550a`, `sifive_test`, `clint` and `plic`.
+  `--check-board BOARD` checks a board against its processor's machine
+  and system files and the catalogue (SPEC §6.13, SPEC-CLI-44).
+  (0.3:E1.T3)
+- **Two boards**, QEMU's `virt` machines in part: `riscv-virt` (RV32I's
+  `bare-metal` model; RAM at 0x80000000, the test device, CLINT, PLIC
+  and a 16550 on PLIC line 10) and `or1k-virt` (RAM at 0, a 16550 on the
+  PIC's line 2, the test device at 0x96000000). (0.3:E1.T3)
+- **`.weak`**, as GNU as has it: `.weak name, ...` makes each name an ELF
+  `STB_WEAK` symbol, defined or not (an undefined one even if nothing
+  refers to it, as llvm-mc writes it); with `.globl`, in either order, the
+  name is weak; with `.local`, an error (SPEC-DIR-48, SPEC-ELF-30).
+  (0.3:E6.T2)
+- **Names may hold `$`** after their first character, as GNU as's do
+  (`__global_pointer$`, RISC-V's linker symbol), in both syntaxes and in
+  `--defsym`; AT&T's `$a$b` is the address of `a$b`. A name starting with
+  `$`, which GNU as's RISC-V names may, is an error that says so
+  (SPEC-SRC-9). (0.3:E6.T2)
+- **`ptbsp` writes start-up code**, `start.asm`: a header of the board's
+  constants (the stop device's address, its pass and fail values, where an
+  exit status goes), then the processor's template, `<CPU>.start.asm`
+  beside its machine file. Templates for OR1K (the reset entry at 0x100,
+  `r0` cleared) and RV32I (`_start` at the load region's base, `gp` set):
+  `_start` sets the stack, copies `.data`, clears `.bss` and calls
+  `main`; a weak `_exit` ends a QEMU run with `main`'s status, 255 for one
+  that doesn't fit an exit status's 8 bits, so a failure never reads as a
+  pass (SPEC-BSP-7, SPEC-BSP-8). Checked on QEMU from reset with a `main` in assembly and one
+  in C (clang for RV32I, GCC for OR1K). (0.3:E6.T2)
+- **`ptbsp`'s linker script places the reset entry** so reset reaches
+  `_start`: `.vectors.reset` at the reset address where the vectors are
+  fixed (OR1K), `.text.start` first in the load region where a register
+  holds them (RISC-V's `mtvec`); it also provides `__data_size` and
+  `__bss_size`, as picolibc's start-up code reads them (SPEC-BSP-4,
+  SPEC-BSP-5). A device register may give `"exitCode": {"shift": N}`, the
+  bit an exit status is written at (`sifive_test`'s finisher: 16)
+  (SPEC-BRD-7). (0.3:E6.T2)
+- **`ptbsp`**, a second tool beside `ptasm`, sharing its library:
+  `ptbsp BOARD -o DIR` checks a board as `ptasm --check-board` does and
+  will write, into DIR, what a program needs to start on it; its
+  specification is `docs/SPEC-ptbsp.md` (SPEC-BSP-1, SPEC-BSP-2). Finding
+  machine and board files by bare name moved into the library, shared by
+  both. (0.3:E6.T1)
+- **`ptbsp` writes the board's linker script**, `link.ld`, for GNU ld and
+  ld.lld: the board's regions; the vectors, code and data in its `load`
+  region, the vectors where the system file puts them (OR1K's at 0x100,
+  code after them); code and data in segments of their own; picolibc's
+  symbol names (`__stack`, `__data_start`, `__bss_end`, `__heap_end`, ...)
+  and, on RISC-V, its small data and `__global_pointer$` (SPEC-BSP-3 to
+  SPEC-BSP-6). (0.3:E6.T1)
+- **The QEMU semantics check reads its board file**: it runs each
+  program on `riscv-virt` or `or1k-virt`, at its `load` region's base;
+  OR1K's programs moved from QEMU's `or1k-sim` to its `virt`, at 0, the
+  PC now set through GDB. Every program still agrees (SPEC-SEM-18).
+  (0.3:E1.T3)
+
+### Fixed
+- **The tests under CMake 3.x** (KD-13): every script `ctest` runs with
+  `cmake -P` now sets its policy version, so `ident-*` and
+  `example-checks-*` pass on CMake 3.24 and later, not only on 4. (0.3:E9.T1)
+
 ## [0.2.5] -- 2026-12-03
 
 ### Output changes

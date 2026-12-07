@@ -15,10 +15,17 @@ serves every CPU described that way.
 
 It is the first of a planned set of tools sharing that one description
 (`ROADMAP.md`, Goals): the assembler (this); `ptsim`, which writes QEMU
-and Renode CPU models; `ptbsp`, which writes board support and runtimes;
+and Renode CPU models; `ptbsp`, which writes board support and runtimes
+(its first version, from 0.3.1: linker scripts, start-up code and trap
+entry);
 `ptllvm`, which writes an LLVM backend; and a Ghidra processor module.
 So the machine file is designed to say what a CPU *is* and what each
 instruction *does*, not just how an assembler should encode it.
+
+LLVM is the toolchain these tools are built for and tested against
+(clang, Rust and LLVM's other front ends, through `ptllvm`'s backend);
+GCC and GNU binutils are an independent oracle, checked against but
+not targeted.
 
 ## 2. Principles
 

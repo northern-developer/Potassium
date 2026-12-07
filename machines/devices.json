@@ -1,0 +1,58 @@
+{
+  "$schema": "./devices_schema.json",
+  "format": 1,
+  "devices": {
+    "ns16550a": {
+      "compatible": "ns16550a",
+      "size": 8,
+      "registers": {
+        "RBR": { "offset": 0, "bits": 8, "access": "r" },
+        "THR": { "offset": 0, "bits": 8, "access": "w" },
+        "IER": { "offset": 1, "bits": 8, "access": "rw" },
+        "IIR": { "offset": 2, "bits": 8, "access": "r" },
+        "FCR": { "offset": 2, "bits": 8, "access": "w" },
+        "LCR": { "offset": 3, "bits": 8, "access": "rw" },
+        "MCR": { "offset": 4, "bits": 8, "access": "rw" },
+        "LSR": { "offset": 5, "bits": 8, "access": "r", "values": { "dataReady": "0x01", "transmitEmpty": "0x20" } },
+        "MSR": { "offset": 6, "bits": 8, "access": "r" },
+        "SCR": { "offset": 7, "bits": 8, "access": "rw" }
+      },
+      "outputs": ["irq"],
+      "props": { "clockHz": 3686400 }
+    },
+    "sifive_test": {
+      "compatible": "sifive,test0",
+      "size": 8,
+      "registers": {
+        "finisher": { "offset": 0, "bits": 32, "access": "w", "values": { "fail": "0x3333", "pass": "0x5555", "reset": "0x7777" }, "exitCode": { "shift": 16 } }
+      }
+    },
+    "clint": {
+      "compatible": "riscv,clint0",
+      "size": "0x10000",
+      "registers": {
+        "msip": { "offset": 0, "bits": 32, "access": "rw" },
+        "mtimecmp": { "offset": "0x4000", "bits": 64, "access": "rw" },
+        "mtime": { "offset": "0xBFF8", "bits": 64, "access": "rw" }
+      },
+      "outputs": ["software", "timer"],
+      "props": { "timebaseHz": 10000000 }
+    },
+    "plic": {
+      "compatible": "sifive,plic-1.0.0",
+      "size": "0x4000000",
+      "registers": {
+        "priority": { "offset": 0, "bits": 32, "access": "rw", "count": 96, "stride": 4 },
+        "pending": { "offset": "0x1000", "bits": 32, "access": "r", "count": 3, "stride": 4 },
+        "enable_machine": { "offset": "0x2000", "bits": 32, "access": "rw", "count": 3, "stride": 4 },
+        "enable_supervisor": { "offset": "0x2080", "bits": 32, "access": "rw", "count": 3, "stride": 4 },
+        "threshold_machine": { "offset": "0x200000", "bits": 32, "access": "rw" },
+        "claim_machine": { "offset": "0x200004", "bits": 32, "access": "rw" },
+        "threshold_supervisor": { "offset": "0x201000", "bits": 32, "access": "rw" },
+        "claim_supervisor": { "offset": "0x201004", "bits": 32, "access": "rw" }
+      },
+      "outputs": ["machine", "supervisor"],
+      "lines": 96
+    }
+  }
+}

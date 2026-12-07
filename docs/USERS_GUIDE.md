@@ -27,7 +27,8 @@ these parts, each a top-level key. Only `cpuName`, `description`,
    second way.
 6. **Optional, for the other tools and compiler input:** `abi` (the
    calling convention), `semSets` and `helpers` (shared semantics),
-   `syntaxes` (directives whose width differs by CPU), `nops`.
+   `syntaxes` (directives whose width differs by CPU, and the source
+   extensions read in each syntax), `nops`.
 7. **Optional, to build on other files:** `include`, `replace`,
    `models` and `defaultModel` ("Building on another machine file",
    below).
@@ -35,7 +36,10 @@ these parts, each a top-level key. Only `cpuName`, `description`,
 Start the file with `"$schema": "./cpu_schema.json"` (the path to
 `machines/cpu_schema.json` from your file, or its URL): editors such as
 VS Code then complete the keys and flag a wrong one as you type. ptasm
-itself ignores it.
+itself ignores it. `"format": 1` may follow it: the machine file format
+the file is written in. It is optional until 1.0; a file in a later
+format than your ptasm reads is refused with one message saying it needs
+a later ptasm, rather than an error for each new key.
 
 Start from a small file and grow it. `ptasm -m <file> --isa` loads a
 cpu.json and lists every `<MNEM> <form>` it accepts, which is the
@@ -283,6 +287,20 @@ roles, call, branch or jump, loads and stores, commutativity);
 `tests/semantics/qemu_check.py` checks those programs against QEMU,
 where the CPU has a QEMU target.
 
+**Registers outside the general ones** (control and status registers,
+special-purpose registers) go in a register space: declare it with its
+address width, `"spaces": { "spr": { "bits": 16 } }`, and give each such
+register its `space` and `index` in place of a `number`, `"SR": {
+"space": "spr", "index": 17 }` (SPEC §6.1, §6.2). An instruction whose
+register is computed when it runs reads and writes it by address,
+`reg(spr, or(rA, k16))` (SPEC-SEM-28). State with no name in source, such
+as RISC-V's current privilege mode, is a `"hidden": true` register;
+`R.F` names field `F` of register `R`, `set(mstatus.MIE, mstatus.MPIE)`,
+the fields themselves given by the system file (SPEC §6.12). An
+instruction only some modes may run says so with `"privileged"`: the
+lowest mode that may, or `true` for the highest; a return from an
+exception says `"flow": "eret"` (SPEC-SEM-31, SEM-32).
+
 **Pseudo-instructions** are written as what they assemble to (SPEC
 §6.11): `"MV": { "operands": "rd:reg, rs:reg", "becomes": "ADDI rd, rs, 0" }`.
 A list of alternatives chooses by a `when`; `"when": "isPic()"` is
@@ -293,6 +311,65 @@ mentions it.
 
 **The calling convention** goes in the `abi` block (SPEC §6.10);
 `tests/abi/check-abi.py` checks it against the CPU's GCC.
+
+## A board for your CPU
+
+To run programs, on an emulator or with start-up code ptasm's tools
+write, describe the board: `<board>.board.json`, in the folder with
+your machine file, its system file (SPEC §6.12) and `devices.json`,
+the catalogue of device types (SPEC §6.13). Write facts, in ptasm's
+terms; a tool that needs its own names (QEMU's devices, Renode's
+peripherals) translates them.
+
+```json
+{
+  "processor": "RV32I",
+  "memory": { "ram": { "base": "0x80000000", "size": "128M", "kind": "ram" } },
+  "devices": {
+    "test":  { "type": "sifive_test", "base": "0x100000", "size": "0x1000" },
+    "clint": { "type": "clint", "base": "0x2000000",
+               "irq": { "timer": { "to": "cpu.machine_timer" },
+                        "software": { "to": "cpu.machine_software" } } },
+    "uart0": { "type": "ns16550a", "base": "0x10000000", "size": "0x100",
+               "irq": { "to": "plic", "line": 10 } }
+  },
+  "console": "uart0", "stop": "test", "load": "ram"
+}
+```
+
+1. **`processor`** names your machine file as `-m` would; `model`
+   picks one of its models.
+2. **`memory`**: each region's `base`, `size` (as the board is run;
+   `"64K"`, `"128M"`) and `kind` (`ram`, `rom`, `flash`). A linker
+   script takes the names.
+3. **`devices`**: each one a `type` from the catalogue at a `base`;
+   its `size`, `props` (a UART's `clockHz`) and `byteOrder` default to
+   the type's and your CPU's. List what your programs use; the rest can
+   come later.
+4. **`irq`**: where each of the type's interrupt outputs goes: another
+   device with lines (`"to": "plic", "line": 10`), or an input your
+   system file's `interrupts` names, `"to": "cpu.machine_timer"`
+   (`"line"` too, when the input has lines, as OR1K's `cpu.external`).
+5. **`console`**, **`stop`** and **`load`**: the device text goes
+   out on, the device whose `pass` and `fail` values end a run, and
+   the region a program is loaded into.
+
+A device type the catalogue lacks goes in `devices.json`: its
+devicetree `compatible`, `size`, its registers (`offset`, `bits`,
+`access`, and named `values`), its `outputs`, and the `lines` it
+receives. `ptasm --check-board <board>` checks the board against all
+of it, and reports every name it can't find. A stop device's register
+may also say where an exit status goes, `"exitCode": {"shift": 16}`.
+
+`ptbsp <board> -o DIR` writes the board's linker script, `link.ld`, and
+its start-up code, `start.asm`: a header of the board's constants
+(`PTBSP_STOP`, `PTBSP_STOP_PASS`, ...), then your CPU's template,
+`<CPU>.start.asm` beside your machine file. Write the template once per
+CPU, in Intel syntax, after `machines/OR1K.start.asm`: the reset entry
+(in `.vectors.reset` where your vectors are fixed addresses, else
+`_start` in `.text.start`), then `_start` (the stack, `.data` copied,
+`.bss` cleared, `main` called) and a weak `_exit` that writes the stop
+device. Assemble `start.asm` with your program and link with `link.ld`.
 
 ## Building on another machine file
 
@@ -664,7 +741,8 @@ without writing any output file:
 
 ```
 prog.asm:2: error: register 'R44' is out of range; this CPU has R0-R7
-prog.asm:3: error: AAB has no '[reg]' form; AAB accepts: reg
+prog.asm:3: error: AAB has no '[reg]' form
+prog.asm:3: note: AAB accepts: reg
 prog.asm:4: error: 'FOO' isn't an instruction of TESTCPU-0 (coverage fixture -- not a real CPU, see examples/TESTCPU-0.asm) eMachine:0
 ptasm: 3 errors; no output written.
 ```
@@ -677,8 +755,8 @@ for. While you're still building a `cpu.json`, `-w`/`--warn` turns those
 into warnings: what can't be used is left out, and output is written if
 nothing else is wrong, with exit status 2 rather than 0, so a build
 doesn't mistake it for a success. A line that names a real instruction with
-operands it has no form for says what it does accept (`<MNEM> has no
-'<form>' form; <MNEM> accepts: ...`); a mnemonic the CPU doesn't have
+operands it has no form for says what it does accept, in a note after it
+(`<MNEM> has no '<form>' form`, then `note: <MNEM> accepts: ...`); a mnemonic the CPU doesn't have
 says so (`'X' isn't an instruction of <cpuName> eMachine:<N>`).
 Problems in the source itself (syntax errors, undefined symbols,
 out-of-range registers or offsets) are always errors, `-w` or not.
@@ -729,7 +807,8 @@ What to look at, and the views ptasm gives of it:
    design, where one exists, is the independent check.
    `tests/isa_random.py --ptasm ptasm --machine cpu.json --seed N --out
    prog.s` writes such a program, in Intel syntax (assemble it with
-   `-s intel`). Today it serves machine files like RV32I's and OR1K's:
+   `-s intel`, unless the machine file reads `.s` as Intel, as RV32I's
+   and OR1K's do). Today it serves machine files like RV32I's and OR1K's:
    it doesn't know a CPU's limits beyond each field's range (x86's SIB
    scales), nor a CPU without registers.
 7. **The file itself.** `--tidy-machine` prints it in one spelling and

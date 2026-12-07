@@ -1,5 +1,6 @@
 {
   "$schema": "./cpu_schema.json",
+  "format": 1,
   "cpuName": "OR1K",
   "maxOperands": 3,
   "description": {
@@ -20,16 +21,13 @@
     "defaultSections": true,
     "flags": { "EF_OR1K_NODELAY": { "value": 1, "directive": ".nodelay" } }
   },
-  "syntaxes": { "gas": { "word": 32 } },
+  "syntaxes": { "intel": { "extensions": ["s", "asm"] }, "gas": { "word": 32 } },
+  "spaces": { "spr": { "bits": 16 } },
   "registers": {
     "r0": { "number": 0, "const": 0 },
     "SR": { "space": "spr", "index": 17, "bits": 32, "role": "flags", "flags": { "F": 9, "CY": 10, "OV": 11 } },
     "EPCR": { "space": "spr", "index": 32, "bits": 32 },
     "ESR": { "space": "spr", "index": 64, "bits": 32 }
-  },
-  "helpers": {
-    "mfspr": { "uses": ["rA"], "defs": ["rD"], "sideEffects": true },
-    "mtspr": { "uses": ["rA", "rB"], "defs": [], "sideEffects": true }
   },
   "abi": {
     "stack": { "register": "R1", "grows": "down", "align": 4, "redZone": 128 },
@@ -937,7 +935,7 @@
       }
     },
     "l.mfspr": {
-      "sem": "helper(mfspr, rA, k16_plain)",
+      "sem": "set(rD, reg(spr, or(rA, k16_plain)))",
       "forms": {
         "reg, reg, imm|spr": {
           "size": 4,
@@ -959,7 +957,7 @@
       }
     },
     "l.mtspr": {
-      "sem": "helper(mtspr, rA, rB, mtspr_k)",
+      "sem": "set(reg(spr, or(rA, mtspr_k)), rB)",
       "forms": {
         "reg, reg, imm|spr": {
           "size": 4,
@@ -982,6 +980,7 @@
     },
     "l.rfe": {
       "sem": "set(PC, EPCR); set(SR, ESR)",
+      "flow": "eret",
       "forms": {
         "": {
           "bytes": "0x24 0x00 0x00 0x00"

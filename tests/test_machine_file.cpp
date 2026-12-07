@@ -22,7 +22,10 @@
 
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/cli/Cli.h"
+#include "ptasm/cpu/BoardFile.h"
 #include "ptasm/cpu/Cpu.h"
+#include "ptasm/cpu/Problems.h"
+#include "ptasm/cpu/SystemFile.h"
 #include "ptasm/cpu/Machine.h"
 #include "ptasm/cpu/MachineGrammar.h"
 #include "ptasm/cpu/TidyMachine.h"
@@ -216,13 +219,53 @@ TEST_CASE("An include cycle, a missing include and a fragment are reported") {
     CHECK(has(loaded.text, "a.json -> "));
 
     loaded = load(folder.write("lost.json", {{"include", {"nowhere.json"}}, {"cpuName", "L"}}));
-    CHECK(has(loaded.text, "nowhere.json: error: file not found"));
+    CHECK(has(loaded.text, "nowhere.json: fatal error: file not found"));
 
     nlohmann::json fragment = elf32Cpu();
     fragment.erase("cpuName");
     loaded = load(folder.write("fragment.json", fragment));
     CHECK_FALSE(loaded.cpu.has_value());
     CHECK(has(loaded.text, "no \"cpuName\", so this is a fragment"));
+}
+
+// SPEC-MF-94
+TEST_CASE("format: a file in this ptasm's format, or an earlier one, loads; a later one is refused before its keys") {
+    Folder const folder;
+    nlohmann::json current = elf32Cpu();
+    current["format"] = 1;
+    Loaded loaded = load(folder.write("top.json", current));
+    CHECK(loaded.text.empty());
+    REQUIRE(loaded.cpu.has_value());
+    CHECK_FALSE(cpuOf(loaded).json.contains("format"));
+
+    nlohmann::json later = elf32Cpu();
+    later["format"] = 2;
+    later["someLaterKey"] = true;
+    loaded = load(folder.write("top.json", later));
+    CHECK_FALSE(loaded.cpu.has_value());
+    CHECK(has(loaded.text, "top: fatal error: written in machine file format 2; ptasm "));
+    CHECK(has(loaded.text, " reads format 1 and earlier, so it needs a later ptasm"));
+    CHECK_FALSE(has(loaded.text, "someLaterKey"));
+
+    for (const nlohmann::json& bad : {nlohmann::json(0), nlohmann::json(-1), nlohmann::json(1.5), nlohmann::json("1")}) {
+        nlohmann::json file = elf32Cpu();
+        file["format"] = bad;
+        loaded = load(folder.write("top.json", file));
+        CHECK_FALSE(loaded.cpu.has_value());
+        CHECK(has(loaded.text, R"("format" must be a whole number from 1)"));
+    }
+
+    // Each file says its own format: an included file's is checked at that file.
+    std::ignore = folder.write("base.json", later);
+    loaded = load(folder.write("top.json", {{"format", 1}, {"include", {"base.json"}}}));
+    CHECK_FALSE(loaded.cpu.has_value());
+    CHECK(has(loaded.text, "base.json: fatal error: written in machine file format 2"));
+
+    // Not a key of a model.
+    nlohmann::json const withFormatInModel = {{"include", {"base.json"}}, {"models", {{"m", {{"format", 1}}}}}, {"defaultModel", "m"}};
+    std::ignore = folder.write("base.json", elf32Cpu());
+    loaded = load(folder.write("top.json", withFormatInModel));
+    CHECK(has(loaded.text, "format"));
 }
 
 // SPEC-MF-7
@@ -561,6 +604,9 @@ TEST_CASE("--tidy-machine: every pattern's spelling, at each level; keys in orde
 // SPEC-CLI-17
 TEST_CASE("--tidy-machine: every shipped machine file is tidy already, so only its layout changes") {
     for (const auto& entry : std::filesystem::directory_iterator(std::string(PTASM_SOURCE_DIR) + "/machines")) {
+        if (entry.path().extension() != ".json") {
+            continue; // a CPU's start-up template, beside its machine file
+        }
         CAPTURE(entry.path().string());
         std::ifstream file(entry.path());
         std::string const text{std::istreambuf_iterator<char>(file), {}};
@@ -609,8 +655,11 @@ TEST_CASE("Registers: the short and long forms, aliases and parts load; -I shows
                                       {"ACC", {{"alias", "AX"}}},
                                       {"IP", {{"role", "pc"}}},
                                       {"SR", {{"space", "status"}, {"index", 1}, {"role", "flags"}}}};
-    CHECK(registerProblems(registers).empty());
-    LoadedCpu const loaded = loadQuietly(withRegisters(registers));
+    nlohmann::json cpu = withRegisters(registers);
+    constexpr int kStatusBits = 8;
+    cpu["spaces"] = {{"status", {{"bits", kStatusBits}}}};
+    CHECK(loadProblems(cpu).empty());
+    LoadedCpu const loaded = loadQuietly(cpu);
     auto const named = [&](const std::string& name) {
         return *std::ranges::find_if(loaded.machine.registers, [&](const Register& entry) { return entry.name == name; });
     };
@@ -648,6 +697,29 @@ TEST_CASE("Registers: every entry's problems are reported") {
     CHECK(anyHas(loadProblems(wide), "\"regBits\" must be between 1 and 64"));
 }
 
+// SPEC-MF-96
+TEST_CASE("Register spaces are declared (plan 0.3:E1.T1): a typo can't make a new one") {
+    auto const problemsWith = [](const nlohmann::json& spaces, const nlohmann::json& registers) {
+        nlohmann::json cpu = withRegisters(registers);
+        cpu["spaces"] = spaces;
+        return loadProblems(cpu);
+    };
+    constexpr int kSprBits = 16;
+    nlohmann::json const status = {{"SR", {{"space", "spr"}, {"index", 17}}}};
+    CHECK(problemsWith({{"spr", {{"bits", kSprBits}}}}, status).empty());
+    CHECK(anyHas(registerProblems(status), R"(register 'SR': its space "spr" isn't declared in "spaces")"));
+    CHECK(anyHas(problemsWith({{"sprs", {{"bits", kSprBits}}}}, status), R"(its space "spr" isn't declared in "spaces")"));
+    CHECK(anyHas(problemsWith({{"spr", {{"bits", 4}}}}, status), "index 17 doesn't fit the 4 bits of space \"spr\""));
+    CHECK(anyHas(problemsWith({{"spr", {{"bits", 0}}}}, status), R"(space "spr": "bits" must be between 1 and 64)"));
+    CHECK(anyHas(problemsWith({{"spr", nlohmann::json::object()}}, status), R"(space "spr": "bits" must be between 1 and 64)"));
+    CHECK(anyHas(problemsWith({{"spr", {{"bits", kSprBits}, {"colour", 1}}}}, status), "unknown key \"colour\""));
+    CHECK(anyHas(problemsWith({{"9x", {{"bits", kSprBits}}}}, status), R"(space "9x": a space's name is a letter, then letters, digits and '_')"));
+    nlohmann::json cpu = withRegisters(status);
+    cpu["spaces"] = {{"spr", {{"bits", kSprBits}}}};
+    LoadedCpu const loaded = loadQuietly(cpu);
+    CHECK(loaded.machine.spaces.at("spr").bits == kSprBits);
+}
+
 // SPEC-MF-47
 TEST_CASE("Registers: a superset adds, replaces and removes registers; --origins history records it") {
     Folder const folder;
@@ -675,7 +747,9 @@ TEST_CASE("Registers: a superset adds, replaces and removes registers; --origins
 // SPEC-MF-47
 TEST_CASE("Registers: a model may add registers, not change them") {
     Folder const folder;
-    std::ignore = folder.write("base.json", withRegisters({{"EAX", 0}}));
+    nlohmann::json base = withRegisters({{"EAX", 0}});
+    base["spaces"] = {{"fp", {{"bits", 4}}}};
+    std::ignore = folder.write("base.json", base);
     nlohmann::json const adds = withModels({{"fpu", {{"registers", {{"F0", {{"space", "fp"}, {"index", 0}}}}}}}}, "fpu");
     Loaded const loaded = load(folder.write("adds.json", adds));
     CHECK(loaded.text.empty());
@@ -685,3 +759,403 @@ TEST_CASE("Registers: a model may add registers, not change them") {
     CHECK(has(load(folder.write("changes.json", changes)).text, "a model may add registers, not change them"));
 }
 
+
+namespace {
+
+// OR1K's machine file, loaded once.
+const LoadedCpu& or1kCpu() {
+    static const LoadedCpu kCpu = loadQuietly(readJson(std::string(PTASM_SOURCE_DIR) + "/machines/OR1K.json"));
+    return kCpu;
+}
+
+nlohmann::json or1kSystem() { return readJson(std::string(PTASM_SOURCE_DIR) + "/machines/OR1K.system.json"); }
+
+// What loading a system file against OR1K's machine file reports.
+std::vector<std::string> systemProblems(const nlohmann::json& json, const std::string& name = "OR1K") {
+    Problems found;
+    std::ignore = ptasm::loadSystem(json, or1kCpu(), name, found);
+    std::vector<std::string> messages;
+    for (const Problem& problem : found) {
+        messages.push_back(problem.message);
+    }
+    return messages;
+}
+
+// RV32I's machine file, loaded once.
+const LoadedCpu& rv32iCpu() {
+    static const LoadedCpu kCpu = loadQuietly(readJson(std::string(PTASM_SOURCE_DIR) + "/machines/RV32I.json"));
+    return kCpu;
+}
+
+nlohmann::json rv32iSystem() { return readJson(std::string(PTASM_SOURCE_DIR) + "/machines/RV32I.system.json"); }
+
+std::vector<std::string> rv32iSystemProblems(const nlohmann::json& json) {
+    Problems found;
+    std::ignore = ptasm::loadSystem(json, rv32iCpu(), "RV32I", found);
+    std::vector<std::string> messages;
+    for (const Problem& problem : found) {
+        messages.push_back(problem.message);
+    }
+    return messages;
+}
+
+} // namespace
+
+// SPEC-SYS-1, SPEC-SYS-2, SPEC-SYS-3, SPEC-SYS-4, SPEC-SYS-5, SPEC-SYS-6, SPEC-SYS-7
+TEST_CASE("The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its cpu file") {
+    nlohmann::json const json = or1kSystem();
+    CHECK(systemProblems(json).empty());
+    Problems none;
+    ptasm::System const system = ptasm::loadSystem(json, or1kCpu(), "OR1K", none);
+    constexpr uint64_t kSyscallVector = 0xC00;
+    constexpr int64_t kResetPc = 0x100;
+    constexpr int64_t kResetSr = 0x8001;
+    CHECK(system.exceptions.at("syscall").vector == kSyscallVector);
+    CHECK(system.exceptions.at("syscall").pc == "next");
+    CHECK(system.exceptions.at("illegal").raisedBy == std::vector<std::string>{"decode", "privilege"});
+    CHECK(system.resetPc == kResetPc);
+    CHECK(system.registers.at("SR").reset == kResetSr);
+    CHECK(system.registers.at("SR").fields.at("FO").fixed == 1);
+    CHECK(system.registers.at("EEAR").systemOnly);
+    CHECK(system.registers.at("VR").readOnly);
+    CHECK(system.privilege.mode == "SR.SM");
+    CHECK(system.privilege.modes.at("supervisor") == 1);
+    CHECK(system.spaces.at("spr").ignore);
+    CHECK(system.misaligned.load == "alignment");
+    CHECK(system.misaligned.store == "alignment");
+    CHECK(system.entry.save.at("EPCR") == "pc");
+    CHECK(system.entry.delaySlotFlag == "SR.DSX");
+    CHECK(ptasm::systemPathFor("machines/OR1K.json") == "machines/OR1K.system.json");
+    CHECK(anyHas(systemProblems(json, "RV32I"), "\"cpu\" is \"OR1K\", but this is the system file of RV32I"));
+}
+
+// SPEC-SYS-2, SPEC-SYS-3, SPEC-SYS-4, SPEC-SYS-5, SPEC-SYS-6, SPEC-SYS-7
+TEST_CASE("The system file: each mistake is reported") {
+    auto const problemsWith = [](auto change) {
+        nlohmann::json mistaken = or1kSystem();
+        change(mistaken);
+        return systemProblems(mistaken);
+    };
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["exceptions"].erase("syscall"); }),
+                 "the cpu file's trap(syscall): 'syscall' isn't in \"exceptions\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["exceptions"]["syscall"]["raisedBy"] = {"memory"}; }),
+                 "exception 'syscall' must list \"trap\" in its \"raisedBy\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["exceptions"]["syscall"]["raisedBy"] = {"magic"}; }),
+                 "\"raisedBy\" must list what raises it"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["exceptions"]["fpe"]["number"] = 12; }),
+                 "exception 'syscall': number 12 is also 'fpe's"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["exceptions"]["fpe"]["pc"] = "after"; }),
+                 "\"pc\" must be \"this\" or \"next\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["privilege"]["violation"] = "syscall"; }),
+                 "exception 'syscall' must list \"privilege\" in its \"raisedBy\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["privilege"]["mode"] = "SR.XX"; }),
+                 "\"mode\" must be a register or a register's field"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["privilege"]["modes"]["machine"] = 3; }),
+                 "mode 'machine' must be a value of \"mode\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["registers"]["EPCR"]["access"]["read"] = "kernel"; }),
+                 "register 'EPCR': \"access\": 'kernel' isn't a mode of \"privilege\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["registers"]["SR"]["fields"]["F"]["bits"] = {8, 8}; }),
+                 "field 'F': the cpu file's flag F is bit 9"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["registers"]["SR"]["fields"]["CID"]["bits"] = {32, 28}; }),
+                 "\"bits\" must be [hi, lo], inside its register's 32 bits"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["registers"]["SR"]["effects"] = {"explode"}; }),
+                 "\"effects\" must list effects of the catalogue"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["registers"]["SR"]["space"] = "spr"; }),
+                 "register 'SR': the cpu file gives its space, index and width"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["registers"]["MACLO"] = nlohmann::json::object(); }),
+                 "register 'MACLO': not in the cpu file, so it needs a \"space\" the cpu file declares"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["registers"]["EEAR"]["index"] = 0x10000; }),
+                 "register 'EEAR': \"index\" must be an address in space \"spr\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["spaces"]["csr"] = nlohmann::json::object(); }),
+                 "space \"csr\": the cpu file declares no such space"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["spaces"]["spr"]["unlisted"] = {{"trap", "illegal"}}; }),
+                 "exception 'illegal' must list \"access\" in its \"raisedBy\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["entry"]["set"]["SR.XX"] = 1; }),
+                 "entry: \"set\": 'SR.XX' isn't a register or a register's field"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["entry"]["set"]["SR.CID"] = 16; }),
+                 "entry: \"set\": 'SR.CID' must get a value of its 4 bits"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["entry"]["delaySlot"]["flag"] = "SR.CID"; }),
+                 "\"flag\" must be a one-bit field"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["memory"]["misaligned"] = {{"trap", "range"}}; }),
+                 "exception 'range' must list \"memory\" in its \"raisedBy\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["models"]["or1200"] = nlohmann::json::object(); }),
+                 "model 'or1200': the cpu file has no such model"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["colour"] = 1; }), "unknown key \"colour\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json.erase("privilege"); }),
+                 "a register's \"access\" names modes, which need a \"privilege\" block"));
+}
+
+// SPEC-SYS-8
+TEST_CASE("The system file: RISC-V's forms: a vector in a field, a number by mode, saves of fields") {
+    nlohmann::json const json = rv32iSystem();
+    CHECK(rv32iSystemProblems(json).empty());
+    Problems none;
+    ptasm::System const system = ptasm::loadSystem(json, rv32iCpu(), "RV32I", none);
+    constexpr int kUserCall = 8;
+    constexpr int kMachineCall = 11;
+    CHECK(system.exceptions.at("syscall").vectorFrom == "mtvec.BASE");
+    CHECK(system.exceptions.at("syscall").numberByMode.at("user") == kUserCall);
+    CHECK(system.exceptions.at("syscall").numberByMode.at("machine") == kMachineCall);
+    CHECK(system.exceptions.at("illegal_instruction").address == "instruction");
+    CHECK(system.entry.save.at("mcause.Code") == "number");
+    CHECK(system.entry.save.at("mstatus.MPP") == "priv");
+    CHECK(system.registers.at("priv").reset == 3);
+    CHECK(system.misaligned.load == "allow");
+    auto const problemsWith = [](auto change) {
+        nlohmann::json mistaken = rv32iSystem();
+        change(mistaken);
+        return rv32iSystemProblems(mistaken);
+    };
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["exceptions"]["breakpoint"]["vector"] = "mtvec.BAS"; }),
+                 "exception 'breakpoint': \"vector\": 'mtvec.BAS' isn't a register or a register's field"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["exceptions"]["syscall"]["number"] = {{"kernel", 1}}; }),
+                 "exception 'syscall': \"number\": 'kernel' isn't a mode of \"privilege\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) {
+                     json["privilege"]["modes"] = {{"user", 0}, {"supervisor", 1}, {"kernel", 3}};
+                 }),
+                 "the cpu file's MRET: \"privileged\": 'machine' isn't a mode of \"privilege\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["registers"]["mstatus"]["fields"].erase("MPIE"); }),
+                 "the cpu file's semantics name 'mstatus.MPIE', which isn't a field of the system file"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) {
+                     json["memory"]["misaligned"] = {{"load", {{"trap", "load_misaligned"}}}, {"store", "allow"}};
+                     json["exceptions"]["load_misaligned"]["raisedBy"] = {"decode"};
+                 }),
+                 "exception 'load_misaligned' must list \"memory\" in its \"raisedBy\""));
+}
+
+// SPEC-SYS-9
+TEST_CASE("The system file: interrupts, the CPU's inputs a board wires devices to") {
+    Problems none;
+    ptasm::System const or1k = ptasm::loadSystem(or1kSystem(), or1kCpu(), "OR1K", none);
+    CHECK(none.empty());
+    constexpr int kPicLines = 32;
+    CHECK(or1k.interrupts.at("tick").raises == "tick");
+    CHECK(or1k.interrupts.at("tick").pending == "TTMR.IP");
+    CHECK(or1k.interrupts.at("tick").enable == std::vector<std::string>{"SR.TEE"});
+    CHECK(or1k.interrupts.at("external").lines == kPicLines);
+    CHECK(or1k.interrupts.at("external").enable == std::vector<std::string>{"SR.IEE", "PICMR"});
+    CHECK(or1k.registers.at("TTMR").fields.at("M").values.at("continuous") == 3);
+
+    ptasm::System const rv32i = ptasm::loadSystem(rv32iSystem(), rv32iCpu(), "RV32I", none);
+    CHECK(none.empty());
+    constexpr int kMachineTimer = 7;
+    CHECK(rv32i.interrupts.at("machine_timer").number == kMachineTimer);
+    CHECK(rv32i.interrupts.at("machine_timer").raises == "interrupt");
+    CHECK(rv32i.interrupts.at("machine_timer").pending == "mip.MTIP");
+    CHECK(rv32i.interrupts.at("machine_external").priority == 1);
+    CHECK(rv32i.exceptions.at("interrupt").fromInterrupt);
+    CHECK(rv32i.entry.save.at("mcause.Interrupt") == "interrupt");
+
+    auto const or1kWith = [](auto change) {
+        nlohmann::json mistaken = or1kSystem();
+        change(mistaken);
+        return systemProblems(mistaken);
+    };
+    auto const rv32iWith = [](auto change) {
+        nlohmann::json mistaken = rv32iSystem();
+        change(mistaken);
+        return rv32iSystemProblems(mistaken);
+    };
+    CHECK(anyHas(or1kWith([](nlohmann::json& json) { json["interrupts"]["tick"]["raises"] = "syscall"; }),
+                 "exception 'syscall' must list \"interrupt\" in its \"raisedBy\""));
+    CHECK(anyHas(or1kWith([](nlohmann::json& json) { json["interrupts"]["tick"]["pending"] = "TTMR.XX"; }),
+                 "interrupt 'tick': \"pending\": 'TTMR.XX' isn't a register or a register's field"));
+    CHECK(anyHas(or1kWith([](nlohmann::json& json) { json["interrupts"]["tick"]["pending"] = "TTMR.M"; }),
+                 "interrupt 'tick': \"pending\": 'TTMR.M' must be one bit"));
+    CHECK(anyHas(or1kWith([](nlohmann::json& json) { json["interrupts"]["external"]["lines"] = 33; }),
+                 "interrupt 'external': \"pending\": 'PICSR' must have a bit for each of its 33 lines"));
+    CHECK(anyHas(or1kWith([](nlohmann::json& json) { json["interrupts"]["tick"]["enable"] = "SR.TEE"; }),
+                 "interrupt 'tick': \"enable\" must list registers or fields"));
+    CHECK(anyHas(or1kWith([](nlohmann::json& json) { json["interrupts"]["tick"]["edge"] = true; }),
+                 "unknown key \"edge\""));
+    CHECK(anyHas(rv32iWith([](nlohmann::json& json) { json["interrupts"]["machine_timer"].erase("number"); }),
+                 "interrupt 'machine_timer': exception 'interrupt' has no number, so it needs a \"number\""));
+    CHECK(anyHas(rv32iWith([](nlohmann::json& json) { json["interrupts"]["machine_timer"]["number"] = 11; }),
+                 "interrupt 'machine_timer': number 11 is also 'machine_external's"));
+    CHECK(anyHas(rv32iWith([](nlohmann::json& json) { json["exceptions"]["interrupt"]["raisedBy"] = {"interrupt", "trap"}; }),
+                 "exception 'interrupt': \"number\" must be a whole number from 0, or one for each mode"));
+    CHECK(anyHas(rv32iWith([](nlohmann::json& json) { json["entry"]["save"]["mcause"] = "interrupt"; }),
+                 "entry: \"save\": 'mcause' gets \"interrupt\", which must be one bit"));
+    CHECK(anyHas(rv32iWith([](nlohmann::json& json) { json.erase("interrupts"); }),
+                 "exception 'interrupt' has no \"number\", so an interrupt must raise it"));
+}
+
+namespace {
+
+nlohmann::json devicesJson() { return readJson(std::string(PTASM_SOURCE_DIR) + "/machines/devices.json"); }
+
+std::vector<std::string> catalogueProblems(const nlohmann::json& json) {
+    Problems found;
+    std::ignore = ptasm::loadDevices(json, found);
+    std::vector<std::string> messages;
+    for (const Problem& problem : found) {
+        messages.push_back(problem.message);
+    }
+    return messages;
+}
+
+// A RISC-V board as QEMU's virt is, in part.
+nlohmann::json riscvBoard() {
+    return nlohmann::json::parse(R"({
+      "format": 1, "processor": "RV32I", "cpus": 1,
+      "memory": { "ram": { "base": "0x80000000", "size": "128M", "kind": "ram" } },
+      "devices": {
+        "test": { "type": "sifive_test", "base": "0x100000", "size": "0x1000" },
+        "clint": { "type": "clint", "base": "0x2000000",
+                   "irq": { "software": { "to": "cpu.machine_software" }, "timer": { "to": "cpu.machine_timer" } } },
+        "plic": { "type": "plic", "base": "0xC000000", "size": "0x600000",
+                  "irq": { "machine": { "to": "cpu.machine_external" }, "supervisor": { "to": "cpu.supervisor_external" } } },
+        "uart0": { "type": "ns16550a", "base": "0x10000000", "size": "0x100", "irq": { "to": "plic", "line": 10 } }
+      },
+      "console": "uart0", "stop": "test", "load": "ram"
+    })");
+}
+
+struct BoardRun {
+    ptasm::Board board;
+    std::vector<std::string> messages;
+};
+
+BoardRun riscvBoardRun(const nlohmann::json& json) {
+    Problems none;
+    static const ptasm::System kSystem = ptasm::loadSystem(rv32iSystem(), rv32iCpu(), "RV32I", none);
+    static const ptasm::DeviceCatalogue kCatalogue = ptasm::loadDevices(devicesJson(), none);
+    Problems found;
+    BoardRun run{.board = ptasm::loadBoard(json, rv32iCpu(), "RV32I", kSystem, kCatalogue, found)};
+    for (const Problem& problem : found) {
+        run.messages.push_back(problem.message);
+    }
+    return run;
+}
+
+std::vector<std::string> boardProblemsWith(void (*change)(nlohmann::json&)) {
+    nlohmann::json mistaken = riscvBoard();
+    change(mistaken);
+    return riscvBoardRun(mistaken).messages;
+}
+
+} // namespace
+
+// SPEC-BRD-6
+TEST_CASE("The device catalogue (plan 0.3:E1.T3): facts only, each type by its devicetree name") {
+    CHECK(catalogueProblems(devicesJson()).empty());
+    Problems none;
+    ptasm::DeviceCatalogue const catalogue = ptasm::loadDevices(devicesJson(), none);
+    constexpr int64_t kPass = 0x5555;
+    constexpr int64_t kLineStatus = 5;
+    constexpr int kPlicLines = 96;
+    CHECK(catalogue.types.at("sifive_test").compatible == "sifive,test0");
+    CHECK(catalogue.types.at("sifive_test").registers.at("finisher").values.at("pass") == kPass);
+    CHECK(catalogue.types.at("ns16550a").registers.at("LSR").offset == kLineStatus);
+    CHECK(catalogue.types.at("ns16550a").scale == 1);
+    CHECK(catalogue.types.at("clint").outputs == std::vector<std::string>{"software", "timer"});
+    CHECK(catalogue.types.at("plic").lines == kPlicLines);
+    auto const problemsWith = [](auto change) {
+        nlohmann::json mistaken = devicesJson();
+        change(mistaken);
+        return catalogueProblems(mistaken);
+    };
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["devices"]["clint"].erase("compatible"); }),
+                 "device type 'clint': \"compatible\" must be its devicetree name"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["devices"]["clint"]["size"] = "big"; }),
+                 "device type 'clint': \"size\" must be the bytes it takes"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["devices"]["clint"]["registers"]["msip"]["bits"] = 24; }),
+                 "register 'msip': \"bits\" must be 8, 16, 32 or 64"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["devices"]["clint"]["registers"]["msip"]["access"] = "x"; }),
+                 "register 'msip': \"access\" must be \"r\", \"w\" or \"rw\""));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["devices"]["clint"]["registers"]["mtime"]["offset"] = "0xFFFC"; }),
+                 "register 'mtime': it ends past the type's size, 0x10000"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["devices"]["plic"]["registers"]["pending"].erase("stride"); }),
+                 "register 'pending': an array needs a \"stride\" of at least its bytes"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["devices"]["sifive_test"]["registers"]["finisher"]["values"]["big"] = "0x100000000"; }),
+                 "value 'big' must fit its 32 bits"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["devices"]["clint"]["outputs"] = {"timer", "timer"}; }),
+                 "\"outputs\" must list its interrupt outputs, each named once"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["devices"]["clint"]["colour"] = 1; }),
+                 "unknown key \"colour\""));
+}
+
+// SPEC-BRD-7
+TEST_CASE("A register's exitCode: the shift an exit status is written at") {
+    Problems none;
+    ptasm::DeviceCatalogue const catalogue = ptasm::loadDevices(devicesJson(), none);
+    constexpr int kExitShift = 16;
+    CHECK(catalogue.types.at("sifive_test").registers.at("finisher").exitShift == kExitShift);
+    CHECK_FALSE(catalogue.types.at("clint").registers.at("msip").exitShift.has_value());
+    auto const problemsWith = [](auto change) {
+        nlohmann::json mistaken = devicesJson();
+        change(mistaken);
+        return catalogueProblems(mistaken);
+    };
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["devices"]["sifive_test"]["registers"]["finisher"]["exitCode"]["shift"] = 32; }),
+                 "register 'finisher': \"exitCode\" must be an object with a \"shift\" from 0 to 31"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["devices"]["sifive_test"]["registers"]["finisher"]["exitCode"] = 16; }),
+                 "register 'finisher': \"exitCode\" must be an object with a \"shift\" from 0 to 31"));
+    CHECK(anyHas(problemsWith([](nlohmann::json& json) { json["devices"]["sifive_test"]["registers"]["finisher"]["exitCode"] = {{"shift", 4}, {"x", 1}}; }),
+                 "unknown key \"x\""));
+}
+
+// SPEC-BRD-1, SPEC-BRD-2, SPEC-BRD-3, SPEC-BRD-4, SPEC-BRD-5
+TEST_CASE("The board file (plan 0.3:E1.T3): read against its processor and the catalogue") {
+    BoardRun const run = riscvBoardRun(riscvBoard());
+    CHECK(run.messages.empty());
+    constexpr uint64_t kRamBase = 0x80000000;
+    constexpr uint64_t kRamSize = 128ULL * 1024 * 1024;
+    constexpr uint64_t kClintSize = 0x10000;
+    constexpr int kUartLine = 10;
+    constexpr int64_t kUartClock = 3686400;
+    CHECK(run.board.memory.at("ram").base == kRamBase);
+    CHECK(run.board.memory.at("ram").size == kRamSize);
+    CHECK(run.board.devices.at("clint").size == kClintSize);
+    CHECK(run.board.devices.at("uart0").irq.at("irq").to == "plic");
+    CHECK(run.board.devices.at("uart0").irq.at("irq").line == kUartLine);
+    CHECK(run.board.devices.at("uart0").props.at("clockHz") == kUartClock);
+    CHECK(run.board.devices.at("uart0").byteOrder == "little");
+    CHECK(run.board.devices.at("clint").irq.at("timer").to == "cpu.machine_timer");
+    CHECK(run.board.console == "uart0");
+    CHECK(run.board.stop == "test");
+    CHECK(run.board.load == "ram");
+    CHECK(ptasm::cataloguePathFor("machines/riscv-virt.board.json") == "machines/devices.json");
+
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["processor"] = "OR1K"; }),
+                 "\"processor\" is \"OR1K\", but it was read against RV32I"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["model"] = "rv64"; }),
+                 "\"model\": '\"rv64\"' isn't a model of RV32I"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["cpus"] = 2; }),
+                 "\"cpus\": this ptasm describes boards of one CPU"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["memory"]["ram"]["kind"] = "disk"; }),
+                 "region 'ram': \"kind\" must be \"ram\", \"rom\" or \"flash\""));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["memory"]["ram"]["base"] = "0x100000000"; }),
+                 "region 'ram': \"base\" must be an address of RV32I's 32 bits"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["memory"]["ram"]["size"] = "4G"; }),
+                 "region 'ram' runs past the end of the address space"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["devices"]["test"]["base"] = "0x2000000"; }),
+                 "overlaps"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["devices"]["uart0"]["type"] = "ns16450"; }),
+                 "device 'uart0': \"type\": 'ns16450' isn't in the device catalogue"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["devices"]["uart0"]["props"] = {{"baud", 9600}}; }),
+                 "device 'uart0': type 'ns16550a' has no property 'baud'"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["devices"]["uart0"]["byteOrder"] = "middle"; }),
+                 "device 'uart0': \"byteOrder\" must be \"little\" or \"big\""));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["devices"]["uart0"]["irq"]["line"] = 96; }),
+                 "output 'irq': device 'plic' has 96 lines: \"line\" must be one, from 0 to 95"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["devices"]["uart0"]["irq"]["to"] = "pic"; }),
+                 "output 'irq': 'pic' isn't a device of the board, nor \"cpu.<input>\""));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["devices"]["uart0"]["irq"]["to"] = "test"; }),
+                 "output 'irq': device 'test' receives no interrupt lines"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["devices"]["clint"]["irq"]["timer"]["to"] = "cpu.timer"; }),
+                 "output 'timer': 'timer' isn't an input of the system file's \"interrupts\""));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["devices"]["clint"]["irq"]["timer"]["line"] = 0; }),
+                 "output 'timer': the CPU's 'machine_timer' has no lines, so no \"line\""));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["devices"]["clint"]["irq"]["alarm"] = {{"to", "plic"}}; }),
+                 "device 'clint': \"irq\": its type has no output 'alarm'"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["devices"]["clint"]["irq"] = {{"to", "cpu.machine_timer"}}; }),
+                 "device 'clint': \"irq\": its type has more than one output, so each is named"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["console"] = "uart1"; }),
+                 "\"console\" must name a device"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["stop"] = "uart0"; }),
+                 "\"stop\": type 'ns16550a' has no writable register with \"pass\" and \"fail\" values"));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["load"] = "rom"; }),
+                 "\"load\" must name a \"ram\" region of \"memory\""));
+    CHECK(anyHas(boardProblemsWith([](nlohmann::json& json) { json["colour"] = 1; }), "unknown key \"colour\""));
+}
