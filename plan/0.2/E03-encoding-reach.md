@@ -1,6 +1,6 @@
 # 0.2:E3: Encoding reach
 
-**Status:** Assigned
+**Status:** Completed -- its open items continue in 0.2:E15
 
 ## Goal
 
@@ -14,57 +14,11 @@ Encode what today's format can't: relaxed branches, small non-linear encodings, 
 
 Choosing a jump's size from a label distance known only after layout.
 
-### A2: A lookup-table build kind
-
-**Status:** Assigned
-
-A field whose value maps through a small table, for non-linear encodings (x86's SIB scale is a hand-coded case today).
-
-### A3: Variable-length opcodes
-
-**Status:** Assigned
-
-Formatted writes wider than a word.
-
 ### A4: Literals wider than 64 bits
 
 **Status:** Dropped (2026-11-23) -- moved to the wish list
 
 Recommended against: nothing needs it, and it would redo how every value is stored.
-
-### A5: A survey of other CPUs
-
-**Status:** Assigned
-
-Generic ways to handle what E7 of 0.1 solved for RV32I and OR1K alone: address parts, `round`, a field's own `relocation`.
-
-### A6: A PC CPU's full instruction set
-
-**Status:** Assigned -- after 0.2.3
-
-A complete host instruction set, so assembled programs run on the host.
-
-**Where it stands (2026-11-23).** AMD64.json is the census of clang's
-survey output: 30 mnemonics, every ModRM/SIB shape, 8/32/64-bit forms
-(`scripts/gen-amd64.py`); a linked program runs on the host
-(`link-pie-amd64`). Most of the rest is generator data, but the format
-lacks, for ptasm to assemble it (from the survey of existing CPUs'
-i386 notes, checked against AMD64.json):
-- legacy prefixes: `0x66` operand size (no 16-bit forms today), segment
-  overrides chosen by a memory operand's segment (`%fs:`, x86-64 TLS),
-  `lock`, `rep`/`repne` (string instructions);
-- VEX (and EVEX) prefixes for SSE/AVX: register bits stored inverted
-  (`~R`, `~vvvv`), and a 2- or 3-byte form chosen by value;
-- register files beyond the general ones: `xmm`/`ymm`/`zmm`, mask
-  registers, x87's `st(i)` stack, segment, control and debug registers
-  (the last in the system layer, E5.T2);
-- x86-64 TLS's suffix parts (`@tpoff`, `@gottpoff`, `@tlsgd`), data
-  only, as `@plt` is.
-
-The emulators' and LLVM's writers need more (tied and implicit
-operands, PF/AF and undefined flags, floating point in the semantics,
-segments, I/O space, interrupt gates, paging, a byte-wise decoder):
-those come with 0.3 and 0.4 and E1.A6.
 
 ### A7: Must-be-zero and don't-care bits
 
@@ -75,27 +29,6 @@ those come with 0.3 and 0.4 and E1.A6.
 `ignored` (don't care: any value decodes the same), as QEMU's decoder
 and a disassembler need. Both encode as 0 and count toward bit
 coverage; `unused` stays, read as `zeros`, so the 0.1 files load.
-
-### A8: Suffixed variants of a family
-
-**Status:** Assigned (from the survey of existing CPUs, 2026-11-17)
-
-One family entry for several mnemonics that differ by a suffix and a
-field or two (`l.add`/`l.addc`, SPARC's `add`/`addcc`/`addx`):
-`variants` lists the suffixes and their field values, each expanding to
-a mnemonic of its own. Field values combine in increasing precedence:
-family, pattern, instruction, variant.
-
-### A9: Address parts as data
-
-**Status:** Unassigned (from the survey of existing CPUs, 2026-11-17)
-
-ptasm's address parts (`%hi`, `%lo`, OR1K's `hi`, `ha`, `lo`) are built
-in (`docs/SPEC.md` §3.1). The survey describes them as machine-file data
-instead: each part's shift, rounding and width, and the relocation for
-each part and field shape, so a new CPU's parts need no code. To
-discuss: is the built-in set enough, or does a target need parts of its
-own?
 
 ### A10: Paired and marker relocations
 

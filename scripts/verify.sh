@@ -4,7 +4,12 @@
 # itself also runs the cpu.json schema and ticket-tracker checks, and the
 # AMD64 example under Valgrind, determinism and ELF lint.
 #
-# Usage: scripts/verify.sh [--tidy] [--update-tidy-baseline] [--allow-golden-changes] [--release]
+# Usage: scripts/verify.sh [--tidy] [--update-tidy-baseline] [--allow-golden-changes] [--docs] [--release]
+#   --docs                  build the API documentation (the docs preset:
+#                           Doxygen, every declaration documented) even
+#                           when no file under include/ptasm/ changed; it
+#                           is built first whenever one has uncommitted
+#                           changes, and skipped, said so, without doxygen
 #   --tidy                  also rebuild under the clang-tidy preset and fail
 #                           if any check's warning count rose above
 #                           scripts/clang-tidy-baseline.txt
@@ -30,15 +35,27 @@ tidy=false
 update_baseline=false
 check_golden=true
 release=false
+docs=false
 for arg in "$@"; do
     case "$arg" in
         --tidy) tidy=true ;;
         --update-tidy-baseline) tidy=true; update_baseline=true ;;
         --allow-golden-changes) check_golden=false ;;
+        --docs) docs=true ;;
         --release) release=true; tidy=true ;;
         *) echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done
+
+if ! $release && { $docs || [ -n "$(git status --porcelain -- include/ptasm)" ]; }; then
+    echo "== the API documentation (a public header changed)"
+    if command -v doxygen > /dev/null; then
+        [ -d build/docs ] || cmake --preset docs > /dev/null
+        cmake --build --preset docs
+    else
+        echo "doxygen not found: skipped (the release tier requires it)"
+    fi
+fi
 
 for preset in test asan; do
     echo "== $preset"
@@ -60,15 +77,19 @@ fi
 if $tidy; then
     echo "== clang-tidy"
     baseline=scripts/clang-tidy-baseline.txt
-    log=$(mktemp)
-    trap 'rm -f "$log"' EXIT
     [ -d build/clang-tidy ] || cmake --preset clang-tidy > /dev/null
+    # Kept after the run, so a failed build can be read in full.
+    log=build/clang-tidy/verify-tidy.log
     # clang-tidy only runs on recompiled files. Drop our objects from its build
     # alone: touching the sources would make the other builds recompile too.
     for source in src/*/*.cpp tests/*.cpp; do
         rm -f build/clang-tidy/CMakeFiles/*.dir/"$source".o
     done
-    cmake --build --preset clang-tidy > "$log" 2>&1
+    if ! cmake --build --preset clang-tidy > "$log" 2>&1; then
+        tail -n 40 "$log" >&2
+        echo "the clang-tidy build failed; its log: $log" >&2
+        exit 1
+    fi
     # One count per check, each warning location counted once.
     counts=$({ grep -E '^/.*: warning: .*\[[^][[:space:]-][^][[:space:]]*\]$' "$log" || true; } \
         | sed -E 's/^([^:]+:[0-9]+:[0-9]+): .*\[([^][[:space:]-][^][[:space:]]*)\]$/\1 \2/' \

@@ -55,9 +55,10 @@ What is released when; each release's README has the detail.
 | 0.2.1-0.2.4 | The machine file in layers, semantics, compiler input (GCC and clang's output) | published; 0.2.4 on 2026-12-01 |
 | **0.2.5** | **The documentation release**, the end of 0.2: everything tool qualification needs (0.2:E13), the API documentation (E13.A8), RV32I's privileged instructions (E3.A14), the work products by Automotive SPICE 4.0 (E14) | published 2026-12-03 |
 | 0.3.1 | The layers: 0.3's design pass, the command line's settings, the machine file's system and board layers, and board support (`ptbsp`'s start-up code, linker scripts, vectors) | published 2026-12-07 |
-| 0.3.2 | The generated QEMU model | planned |
-| 0.3.3 | Renode; RISC-V's Ibex as the first CPU checked three ways | planned |
-| 0.3.4 | The Ghidra processor module; ARMv6-M | planned |
+| 0.3.2 | The plan and its checks: work IDs unique per project, every C++ target linted | published 2026-12-11 |
+| 0.3.3 | The generated QEMU model | planned |
+| 0.3.4 | Renode; RISC-V's Ibex as the first CPU checked three ways | planned |
+| 0.3.5 | The Ghidra processor module; ARMv6-M | planned |
 | 0.4 | The LLVM backend (`ptllvm`) | planned |
 | 0.5 | The runtimes: a C library's port layer, a Rust runtime crate (`ptbsp`) | planned |
 | 0.6 | The documentation and how-tos, before 1.0 | planned |
@@ -86,34 +87,45 @@ a clean-up that decides what goes out.
 
 ## Numbering
 
-Work is numbered **V.R.m.E.T.A** -- Version, Revision, minor,
-Epic, Ticket, Addendum.
+Work is numbered **V.R.m.E.T** -- Version, Revision, minor, Epic,
+Ticket; older plans add **A**, an Addendum.
 
 - **The levels**: an **Epic** describes a goal;
-  a **Ticket** describes a bounded change or addition; an **Addendum**
-  is housekeeping too small to be a Ticket, and lives on an Epic or a
-  Ticket, by its scope.
+  a **Ticket** describes a bounded change or addition, sized XS to L.
+  Older plans also have **Addenda**, housekeeping too small for a
+  Ticket, on an Epic; small work is now an XS Ticket, and the open
+  Addenda became Tickets.
 - **Releases are V.R.m.** V.R is an intended release; m numbers its
   published bug-fix and errata releases. An m is a subset of the next
   V.R's Epics: each m records which Epics it holds, and may mark
   specific Tickets as intended for it.
-- **Every number starts at 1 within its parent**, except Version, which
-  starts at 0.
-- **Work is tracked as V.R:E.T.A.** The m is used only in release
-  numbers, never in work IDs: a fix in an errata release is still work
-  in its V.R.
-- **Shorten within a context.** Most work is in the current V.R, so it
-  is written without it: `E12.T6`. While working inside an Epic, just
-  the Ticket: `T6` in E12.
+- **Epic and Ticket numbers are unique in the project**: one list of Epic numbers and one of Ticket numbers,
+  across every V.R, each new number after the highest ever used. A
+  Ticket keeps its number if it moves to another Epic. Version starts
+  at 0, Revision and m at 1.
+- **Work is tracked as V.R:E.T**, the heading's form
+  (`# 0.3:E18.T44: ...`). Completed items keep the IDs they were done
+  under, Addenda included (`0.3:E9.A1`): the history doesn't change.
+  An open item renumbered on 2026-12-10 keeps its old ID in a
+  `**Was:**` line, and the old ID still names it. The m is used only
+  in release numbers, never in work IDs: a fix in an errata release is
+  still work in its V.R.
+- **Shorten within a context.** An open item's number is enough on its
+  own: `E18`, `T44`, or `E18.T44` to show its Epic.
+- **Track and process.** An Epic's `**Track:**` line names its line of
+  work (core, export-targets, docs, release); its Tickets share it. A
+  release's README carries its `**Process:**` level: `lite` for 0.1,
+  `full` from 0.2, where every completed item carries the change
+  record below. A level never goes down.
 - **Files**: `plan/<V.R>/`, side by
   side for every V.R, past or future. `plan/0.1/README.md` describes all
   of 0.1.1's Epics; `README-02.md` adds 0.1.2's delta, and so on. One
   file per Epic (`E01-<name>.md`, its goal, Ticket links and Epic-level
-  Addenda), its Tickets in `E01/` (`T01-<name>.md`, each with its own
-  Addenda). `plan/wishlist.md` holds uncategorized items, unnumbered
+  Addenda), its Tickets in `E01/` (`T44-<name>.md`, by the Ticket's
+  number). `plan/wishlist.md` holds uncategorized items, unnumbered
   until placed. Numbers in file names are zero-padded; in text they
-  aren't, and the level letter is written where a number could be read
-  two ways (`E12.T6`, `E12.A2`, `E12.T6.A1`).
+  aren't, and the level letter is always written (`E18.T44`,
+  `E9.A1`).
 - **Issues and errata**: issues go in a file named
   for its V.R and m like the READMEs (kept with the project, not yet
   published), with a running number; a Ticket for a non-trivial
@@ -142,7 +154,7 @@ Epic, Ticket, Addendum.
   `scripts/records.py` gathers into the change record
   (`docs/qualification/CHANGES.md`).
 - **Ports**: both V.Rs mark a port or backport. Unless it is a big task,
-  one end is the full Ticket (or Epic) and the other just an Addendum
+  one end is the full Ticket (or Epic) and the other just an XS Ticket
   that cross-references it.
 
 ## Naming

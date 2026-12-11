@@ -1,6 +1,6 @@
 # 0.6:E1: Documentation
 
-**Status:** Assigned (2026-11-12)
+**Status:** Completed -- its open items continue in 0.6:E24
 
 ## Goal
 
@@ -12,23 +12,8 @@ the start of 0.6, the documentation release.
 
 ## Tickets
 
-- T1: The machine file's language, reviewed and settled -- Assigned (2026-12-02) -- the user's; once every writer's needs are known
 
 ## Addenda
-
-### A1: A tutorial: describe your first CPU
-
-**Status:** Assigned (2026-11-12)
-
-One CPU built up step by step, assembled, and debugged with `-I` and
-`-w` -- the walkthrough beside the user's guide's reference.
-
-### A2: Per-target cheat sheets, generated
-
-**Status:** Assigned (2026-11-12)
-
-Each target's supported forms as a table in `docs/cpus/`, generated
-from `-I`, so the notes always match the machine file.
 
 ### A3: API documentation (Doxygen)
 

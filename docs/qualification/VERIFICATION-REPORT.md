@@ -1,6 +1,6 @@
 # Verification report
 
-ptasm 0.3.1, from source commit `f3abfc317e85`, verified 2026-12-07.
+ptasm 0.3.2, from source commit `be6fd15c0788`, verified 2026-12-11.
 
 Written by `scripts/verify.sh --release` (`scripts/verification-report.py`)
 only once every check below has passed; `docs/VERIFICATION.md` says what
@@ -39,7 +39,7 @@ The test suite's coverage of `src/` (clang's source-based coverage; no gate):
 
 | Tool | Version |
 |---|---|
-| ptasm | ptasm 0.3.1 |
+| ptasm | ptasm 0.3.2 |
 | Python | 3.14.4 |
 | platform | Linux-7.0.0-43-generic-x86_64-with-glibc2.43 |
 | CMAKE_CXX_COMPILER | /usr/bin/c++: c++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0 |

@@ -14,7 +14,8 @@ and each entry of a release's issue log (plan/<V.R>/ISSUES*.md) its
 `- **Released in**:`. The record starts with 0.2 (FIRST): earlier plans
 and issue logs are left as they are. An item done outside any release
 (research before the plan) says `- **Released in:** not released: <why>`. An item whose release's "Output changes" in
-CHANGELOG.md names it is marked as changing output.
+CHANGELOG.md names it is marked as changing output. A renumbered item keeps
+its old ID in a `**Was:**` line, so the CHANGELOG may still cite the old one.
 
 This writes docs/qualification/CHANGES.md. With --check it also fails if a
 completed item lacks the fields, or one released in 0.2.5 or later names a
@@ -32,6 +33,7 @@ import sys
 FIELDS = ["Type", "Requirements", "Verified by", "Released in"]
 FIELD = re.compile(r"^- \*\*(" + "|".join(FIELDS) + r"):\*\* (.+)$", re.M)
 STATUS = re.compile(r"^\*\*Status:\*\* (.+)$", re.M)
+WAS = re.compile(r"^\*\*Was:\*\* (.+)$", re.M)
 ADDENDUM = re.compile(r"^### (A\d+): (.+)$", re.M)
 ISSUE = re.compile(r"^## (\d+)\. (.+?)(?: -- [A-Z]+)?$", re.M)
 ISSUE_RELEASED = re.compile(r"^- \*\*Released in\*\*: (\S+)$", re.M)
@@ -51,6 +53,8 @@ class Item:
         self.title = title
         self.status = status
         self.fields = dict(FIELD.findall(body))
+        was = WAS.search(body)
+        self.was = {f"{vr}:{ident}" for vr, ident in ITEM_ID.findall(was[1])} if was else set()
         self.where = where
 
 
@@ -218,6 +222,8 @@ def main():
     args = parser.parse_args()
     root = pathlib.Path(args.root)
     items, issues, changes = read_items(root), read_issues(root), output_changes(root)
+    current = {old: item.ident for item in items for old in item.was}
+    changes = {release: {current.get(ident, ident) for ident in idents} for release, idents in changes.items()}
     problems = []
     check(root, items, issues, changes, problems)
     text = table(items, issues, changes)

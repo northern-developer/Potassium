@@ -1,6 +1,6 @@
 # 0.2:E5: The Rosetta Stone
 
-**Status:** Assigned
+**Status:** Completed -- its open items continue in 0.2:E16
 
 ## Goal
 
@@ -9,7 +9,6 @@ One well-specified instruction set in all three of the project's planned forms -
 ## Tickets
 
 - T1: Instruction semantics (micro-ops) and an ABI block -- Completed (0.2.2), 2026-11-19. Design agreed 2026-11-16, notation amended 2026-11-17 and 2026-11-18, vocabulary approved 2026-11-19; built in the eight steps below.
-- T2: The machine file in layers: compiler target, processor, computer -- In progress (2026-11-18) -- the cpu layer done (`include`, `replace`, models, errors at their file, `--origins`, `--dump-machine`); widening open; the system and board layers with 0.3.
 - T3: One grammar for the machine file's small languages -- Completed (0.2.1), 2026-11-18. No Python target was needed: E5.T1's tester reads the semantics in ptasm's standard spelling from `--dump-forms` (2026-11-19), so ptasm's grammar is their one parser.
 
 ## Addenda
@@ -175,4 +174,3 @@ only real forms.
    `J`, `JR`, `NOP`, `RET`) and compares ptasm's bytes with GNU as's.
    Expected differences, each skipped by name: GNU as's `LI` with a
    value outside 32 bits; `J`'s relaxation if GNU as compresses.
-

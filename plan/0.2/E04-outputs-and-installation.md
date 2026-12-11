@@ -2,6 +2,8 @@
 
 **Status:** Assigned
 
+**Track:** core
+
 ## Goal
 
 Make ptasm installable and its outputs richer.

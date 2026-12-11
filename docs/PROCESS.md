@@ -37,8 +37,8 @@ how it is verified, `docs/VERIFICATION.md`.
 1. **Asked for.** A change is asked for as a GitHub issue, or comes from
    the plan (`ROADMAP.md`'s goals).
 2. **Planned.** It becomes a plan item (`ROADMAP.md`, "Numbering"): an
-   **Epic** for a goal, a **Ticket** for a bounded change, an
-   **Addendum** for housekeeping, in the release it is for. Each has a
+   **Epic** for a goal, a **Ticket** for a bounded change (an XS one
+   for housekeeping, once an Addendum), in the release it is for. Each has a
    status (Unassigned, Assigned, In progress, Completed with its
    release, or Dropped with the reason), and the release's table is
    generated from them (`scripts/update-tracker.py`, checked by

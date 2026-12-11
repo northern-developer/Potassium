@@ -77,6 +77,17 @@ with tempfile.TemporaryDirectory() as folder:
     code, errors = run(root, "--check")
     expect("--check finds a stale record", code == 1 and "out of date" in errors, errors)
 
+with tempfile.TemporaryDirectory() as folder:
+    # A renumbered Ticket keeps its old ID in a Was line, which the changelog may still cite.
+    moved = TICKET.replace("# 0.2:E1.T1:", "# 0.2:E5.T9:").replace(
+        "\n\n- **Type:**", "\n\n**Was:** 0.2:E1.T1\n\n- **Type:**", 1)
+    root = project(folder, {TICKET_FILE: moved})
+    code, errors = run(root)
+    expect("an old ID in the changelog resolves through Was", code == 0, errors)
+    record = (root / "docs" / "qualification" / "CHANGES.md").read_text(encoding="utf-8")
+    expect("the row names the new ID, as an output change",
+           f"| 0.2:E5.T9 | Directives | change | {DIR1} (added) | test_x; dir-check | yes |" in record, record)
+
 cases = {
     "a completed item without fields": ({"plan/0.2/E01-source.md": EPIC.replace(
         fields("problem", "not recorded (closed before requirement IDs, 0.2.5)", "not recorded", "0.2.3"), "")},

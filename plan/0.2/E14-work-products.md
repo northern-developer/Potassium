@@ -1,6 +1,6 @@
 # 0.2:E14: The work products, by Automotive SPICE 4.0
 
-**Status:** Completed for 0.2.5 (2026-12-02) -- approved by the user the same day; every Ticket and Addendum done, A7 and A8 added from AI-0's clause-lists answer
+**Status:** Completed for 0.2.5 (2026-12-02) -- approved by the user the same day; every Ticket and Addendum done, A7 and A8 added from the standards' clause lists
 
 ## Goal
 
@@ -21,7 +21,7 @@ documents exist. The detailed design (SWE.3) is E13.A8, Doxygen.
 - T1: The documents checked against the code -- Completed (2026-12-02) -- every document read against the code, its findings fixed or recorded; SPEC §7-8 left to their tests
 - T2: Tool requirements, above SPEC -- Completed (2026-12-02) -- `docs/REQUIREMENTS.md`, REQ-1 to REQ-19; verify.sh passed
 - T3: The verification strategy and report -- Completed (2026-12-02) -- `docs/VERIFICATION.md` and the report's generator; verify.sh passed; the first report comes with 0.2.5's release run
-- T4: The compliance map -- Completed (2026-12-02) -- `docs/qualification/COMPLIANCE.md`, from AI-0's clause lists; `scripts/compliance.py` (`compliance-map`)
+- T4: The compliance map -- Completed (2026-12-02) -- `docs/qualification/COMPLIANCE.md`, from the standards' clause lists; `scripts/compliance.py` (`compliance-map`)
 - T5: The change record -- Completed (2026-12-02) -- the fields on every closed item of 0.2, `scripts/records.py`, `docs/qualification/CHANGES.md`
 - T6: SPEC formalised with the user -- Completed (2026-12-02) -- five questionnaires and three grilling sessions with the user; their 0.2.5 changes made, the rest planned in 0.3:E7
 
@@ -121,7 +121,7 @@ comparisons keep passing `--no-ident`.
 
 ### A7: The safety manual's and the known defects' IDs checked
 
-**Status:** Completed (2026-12-02) -- approved by the user, from AI-0's clause-lists answer; 5 new self-tests
+**Status:** Completed (2026-12-02) -- approved by the user, from the standards' clause lists; 5 new self-tests
 
 - **Type:** change
 - **Requirements:** none: a check of the documents' IDs, no behaviour of ptasm
@@ -131,11 +131,11 @@ comparisons keep passing `--no-ident`.
 `trace.py` checks `AoU-n` (`docs/SAFETY_MANUAL.md`) and `KD-n` (`docs/KNOWN_DEFECTS.md`) as
 it checks SPEC's: each defined once in its own document, every citation in the documents,
 scripts and CHANGELOG resolving, a retired AoU listed under "Retired assumptions", none
-reused. AI-0's doc-check isn't the tool: AI tooling can't be a ptasm ctest.
+reused. An outside documentation checker isn't the tool: it can't be a ptasm ctest.
 
 ### A8: The validation kit's report as S-CORE's Tool Verification Report
 
-**Status:** Completed (2026-12-02) -- approved by the user, from AI-0's clause-lists answer; the self-test checks each section and the unresolved defects by version
+**Status:** Completed (2026-12-02) -- approved by the user, from the standards' clause lists; the self-test checks each section and the unresolved defects by version
 
 - **Type:** change
 - **Requirements:** none: the kit's report, no behaviour of ptasm

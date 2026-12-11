@@ -1,16 +1,13 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
-#include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
-#include <sstream>
+#include <stdexcept>
 #include <string>
-#include <sys/types.h>
 #include <vector>
 
 #include "ptasm/cpu/Form.h"
@@ -45,6 +42,17 @@ std::string joined(const std::vector<std::string>& problems) {
 }
 
 // Today's ArgType numbering (Bom.h) and the E2.T2 mode it becomes.
+// The parsed form, after the test's own REQUIRE(form.has_value()).
+const ptasm::Form& formOf(const std::optional<ptasm::Form>& form) {
+    if (!form.has_value()) {
+        throw std::logic_error("no form parsed");
+    }
+    return *form;
+}
+
+constexpr int kNotARelocationType = 27; // a number where a relocation's type name belongs
+constexpr int kNegativeLsb = -20;
+
 } // namespace
 
 // SPEC-MF-48, SPEC-MF-49, SPEC-MF-50, SPEC-MF-53, SPEC-MF-82, SPEC-MF-83, SPEC-MF-85, SPEC-MF-87, SPEC-MF-88
@@ -142,7 +150,7 @@ TEST_CASE("Load-time checks name what's wrong") {
         {R"({"formats": {"one": {"size": 2, "fields": ["opcode", "mode", "dst"], "unused": ["6-2"]}}})",
          "format 'one': bit 2 is claimed twice"},
         {R"({"fields": {"dir": {"build": "con", "bits": 1, "lsb": 6}}})",
-         "field 'dir': a \"con\" field needs a \"value\""},
+         R"(field 'dir': a "con" field needs a "value")"},
         {R"({"instructions": {"INC": {"modeSet": "reg", "set": {"opcode": "0b1000000"}}}})",
          "the value for 'opcode' doesn't fit; it would lose a 1 bit"},
         {R"({"instructions": {"INC": {"modeSet": "reg", "set": null}}})",
@@ -223,8 +231,8 @@ TEST_CASE("Forms: every cpu.json form parses, prints back as written, and finds 
                 CAPTURE(text);
                 std::optional<ptasm::Form> const form = ptasm::parseForm(text);
                 REQUIRE(form.has_value());
-                CHECK(ptasm::formText(*form) == text);
-                CHECK(set.find(mnemonic, *form) != nullptr);
+                CHECK(ptasm::formText(formOf(form)) == text);
+                CHECK(set.find(mnemonic, formOf(form)) != nullptr);
             }
         }
     }
@@ -235,9 +243,9 @@ TEST_CASE("Forms: an address part wraps a mode's number word") {
     using ptasm::Word;
     std::optional<ptasm::Form> const form = ptasm::parseForm("reg, [reg + %lo(local)]");
     REQUIRE(form.has_value());
-    CHECK((*form)[1] == ptasm::Mode{.depth = 1, .words = {Word::reg, Word::local}, .part = "%lo"});
-    CHECK(ptasm::formText(*form) == "reg, [reg + %lo(local)]");
-    CHECK(ptasm::parseForm("ha(reloc)")->front().part == "ha");
+    CHECK(formOf(form)[1] == ptasm::Mode{.depth = 1, .words = {Word::reg, Word::local}, .part = "%lo"});
+    CHECK(ptasm::formText(formOf(form)) == "reg, [reg + %lo(local)]");
+    CHECK(formOf(ptasm::parseForm("ha(reloc)")).front().part == "ha");
     CHECK(ptasm::parseForm("ha(reloc)") != ptasm::parseForm("reloc"));
     CHECK_FALSE(ptasm::parseForm("%hi(reg)").has_value());
     CHECK_FALSE(ptasm::parseForm("%hi(imm").has_value());
@@ -261,7 +269,7 @@ TEST_CASE("A field's \"round\" needs a valueLsb; its \"relocation\" is a type, o
     loadSet(json, problems);
     CHECK(joined(problems) == "");
     json["fields"]["lo12_i"]["round"] = true;
-    json["fields"]["imm12"]["relocation"] = 27;
+    json["fields"]["imm12"]["relocation"] = kNotARelocationType;
     json["fields"]["hi20"]["relocation"] = -1;
     loadSet(json, problems);
     CHECK(joined(problems).find(R"(field 'lo12_i': only an "imm", "addr" or "pcrel" field with a "valueLsb" can "round")") !=
@@ -308,17 +316,17 @@ TEST_CASE("Forms: modes by bracket depth and words; local -> reloc is a word swa
     using ptasm::Word;
     std::optional<ptasm::Form> const form = ptasm::parseForm("reg, [[pc + local]]");
     REQUIRE(form.has_value());
-    CHECK(*form == ptasm::Form{{.depth = 0, .words = {Word::reg}}, {.depth = 2, .words = {Word::pc, Word::local}}});
-    CHECK(ptasm::formText(ptasm::replaceWord(*form, Word::local, Word::reloc)) == "reg, [[pc + reloc]]");
+    CHECK(formOf(form) == ptasm::Form{{.depth = 0, .words = {Word::reg}}, {.depth = 2, .words = {Word::pc, Word::local}}});
+    CHECK(ptasm::formText(ptasm::replaceWord(formOf(form), Word::local, Word::reloc)) == "reg, [[pc + reloc]]");
     std::optional<ptasm::Form> const scaled = ptasm::parseForm("[reg + reg * imm + local]");
     REQUIRE(scaled.has_value());
-    CHECK(scaled->front().words == std::vector<Word>{Word::reg, Word::reg, Word::scale, Word::local});
-    CHECK(ptasm::parseForm("")->empty());
+    CHECK(formOf(scaled).front().words == std::vector<Word>{Word::reg, Word::reg, Word::scale, Word::local});
+    CHECK(formOf(ptasm::parseForm("")).empty());
     // Any other name is a register's (plan 0.2:E1.A2); the loader checks it is one.
     std::optional<ptasm::Form> const named = ptasm::parseForm("reg64, [RSP + imm8]:32");
     REQUIRE(named.has_value());
-    CHECK((*named)[1].named == std::vector<std::string>{"rsp", ""});
-    CHECK(ptasm::formText(*named) == "reg64, [rsp + imm8]:32");
+    CHECK(formOf(named)[1].named == std::vector<std::string>{"rsp", ""});
+    CHECK(ptasm::formText(formOf(named)) == "reg64, [rsp + imm8]:32");
     CHECK_FALSE(ptasm::parseForm("reg, [sp * imm]").has_value()); // a scale is a number
     CHECK_FALSE(ptasm::parseForm("reg, %lo(cl)").has_value());    // an address part wraps a number
     CHECK_FALSE(ptasm::parseForm("[reg").has_value());
@@ -329,23 +337,23 @@ TEST_CASE("Forms: a register space's name is a number word written as one of its
     using ptasm::Word;
     std::optional<ptasm::Form> const form = ptasm::parseForm("reg, reg, spr", {"spr"});
     REQUIRE(form.has_value());
-    CHECK((*form)[2].words == std::vector<Word>{Word::imm});
-    CHECK((*form)[2].spaces == std::vector<std::string>{"spr"});
-    CHECK(ptasm::formText(*form) == "reg, reg, spr");
+    CHECK(formOf(form)[2].words == std::vector<Word>{Word::imm});
+    CHECK(formOf(form)[2].spaces == std::vector<std::string>{"spr"});
+    CHECK(ptasm::formText(formOf(form)) == "reg, reg, spr");
     std::optional<ptasm::Form> const number = ptasm::parseForm("reg, reg, imm", {"spr"});
     REQUIRE(number.has_value());
-    CHECK(*form != *number);
+    CHECK(formOf(form) != formOf(number));
     // Not a space: a register's name, as before.
     std::optional<ptasm::Form> const named = ptasm::parseForm("reg, reg, spr");
     REQUIRE(named.has_value());
-    CHECK(named->at(2).named == std::vector<std::string>{"spr"});
+    CHECK(formOf(named).at(2).named == std::vector<std::string>{"spr"});
     CHECK_FALSE(ptasm::parseForm("reg, %lo(spr)", {"spr"}).has_value()); // a space's name is a whole number
     CHECK(ptasm::partsOf("spr", {"spr"}).numbers == 1);
 }
 
 TEST_CASE("A field with a negative lsb is reported and left out, not indexed (issue 40)") {
     Json json = readJson("tests/fixtures/family-cpu.json");
-    json["fields"]["dst"]["lsb"] = -20;
+    json["fields"]["dst"]["lsb"] = kNegativeLsb;
     std::vector<std::string> problems;
     loadSet(json, problems); // under ASan, an out-of-bounds write before the fix
     CHECK(joined(problems).find(R"(field 'dst': needs 1-64 "bits", "lsb" >= 0)") != std::string::npos);

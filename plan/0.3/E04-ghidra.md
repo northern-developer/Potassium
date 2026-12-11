@@ -2,6 +2,8 @@
 
 **Status:** Assigned (2026-12-02) -- approved by the user; after E1 and E2
 
+**Track:** export-targets
+
 ## Goal
 
 A Ghidra processor module generated from the machine file, beside the QEMU, Renode and

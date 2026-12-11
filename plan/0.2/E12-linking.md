@@ -2,6 +2,8 @@
 
 **Status:** Assigned -- worked on as it is needed, its discussions and its implementation alike.
 
+**Track:** core
+
 ## Goal
 
 Link objects for any CPU a machine file describes, with no code per

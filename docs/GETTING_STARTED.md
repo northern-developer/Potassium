@@ -85,7 +85,13 @@ prints a CMake warning that the generated parser is stale.
 
 **The standard check for every change is `scripts/verify.sh`.** It
 builds and runs `ctest` under both the `test` and `asan` presets, then
-fails if any file under `tests/golden/` changed. Options:
+fails if any file under `tests/golden/` changed. When a file under
+`include/ptasm/` has uncommitted changes, it first builds the API
+documentation (the `docs` preset: Doxygen, every declaration documented,
+warnings as errors), and says so and goes on where Doxygen isn't
+installed. Options:
+
+- `--docs` builds the API documentation even when no header changed.
 
 - `--tidy` also rebuilds under the `clang-tidy` preset and fails if any
   check's warning count rose above `scripts/clang-tidy-baseline.txt`.
@@ -393,18 +399,19 @@ nothing changes. `PTASM_PROTOTYPE_DIR` points it elsewhere.
 ## Adding work
 
 The levels (`ROADMAP.md`, Numbering): an **Epic** is a goal, a
-**Ticket** a bounded change or addition, an **Addendum** housekeeping
-too small for a Ticket. Numbers start at 1 within their parent.
+**Ticket** a bounded change or addition, from XS (housekeeping, once
+an Addendum) to L. Epic and Ticket numbers are unique in the project:
+a new one is the highest ever used, plus one.
 
-1. **An Addendum**: add `### A<k>: <title>` and a `**Status:**` line to
-   its Epic's or Ticket's file, after the last one.
-2. **A Ticket**: create `plan/<V.R>/E<nn>/T<mm>-<short-slug>.md` (two
-   digits, the next free number in its Epic) starting
+1. **A Ticket**: create `plan/<V.R>/E<nn>/T<mm>-<short-slug>.md` (at
+   least two digits, the next Ticket number in the project) starting
    `# <V.R>:E<n>.T<m>: <short title>`, then a `**Status:**` line, the
    instruction, reference and working notes, and implementation notes
    at the bottom. Link it from the Epic's `## Tickets` list.
-3. **An Epic**: create `plan/<V.R>/E<nn>-<short-slug>.md` starting
-   `# <V.R>:E<n>: <title>`, with a `**Status:**` line and a `## Goal`.
+2. **An Epic**: create `plan/<V.R>/E<nn>-<short-slug>.md` (the next
+   Epic number in the project) starting `# <V.R>:E<n>: <title>`, with a
+   `**Status:**` line, a `**Track:**` line and a `## Goal`.
+3. Nothing new is an Addendum; the completed ones keep their IDs.
 4. Run `scripts/update-tracker.py` to regenerate the release's table --
    never edit it by hand; a status lives only in its own file, as one
    of Unassigned, Assigned, In progress, Completed (with the release)
@@ -418,6 +425,13 @@ too small for a Ticket. Numbers start at 1 within their parent.
    nothing implemented until agreed.
 6. Once work starts, keep its write-up current as you go (what's done,
    what's still open, what was found along the way).
+   While an item waits on a decision of the user's, it says so in one
+   line after its `**Status:**` (and any `**Track:**` or `**Size:**`):
+   `**Waits on:** the user -- the C library's licence`, removed once
+   the decision is recorded in the item as "(the user, YYYY-MM-DD)".
+   A new test that verifies a Ticket names it as `E<n>.T<m>`: a ctest
+   `system-file-E18.T44`, a doctest case `TEST_CASE("E18.T44: the
+   system file loads")`, so test results can be traced to the plan.
 7. When it's done, list after its `**Status:**` what the change record
    needs, then run `scripts/records.py` (`ctest` checks it,
    `change-record`):

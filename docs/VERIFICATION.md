@@ -25,7 +25,7 @@ any SPEC requirement whose tests didn't run on the release's machine.
 | Tier | When | What must pass |
 |---|---|---|
 | **Loop** | while changing code | the affected tests (`ctest --preset test -R <name>`) |
-| **Commit** | every change | `scripts/verify.sh`: every test under the `test` preset and under `asan` (AddressSanitizer and UndefinedBehaviorSanitizer); no golden file changed unless the change means to; and, when C++ changed, `--tidy`: clang-tidy's warnings may only go down |
+| **Commit** | every change | `scripts/verify.sh`: every test under the `test` preset and under `asan` (AddressSanitizer and UndefinedBehaviorSanitizer); no golden file changed unless the change means to; when a public header (`include/ptasm/`) changed, the API documentation built with every declaration documented; and, when C++ changed, `--tidy`: clang-tidy's warnings may only go down |
 | **Release** | every release | `scripts/verify.sh --release`: the commit tier; clang-tidy on everything, no more warnings than the baseline (`scripts/clang-tidy-baseline.txt`, empty); an `-O2` build's tests, with every example under Valgrind, determinism and ELF lint, and the randomized and round-trip tests with a fresh seed; coverage; clang's static analyzer on `src/`, no findings; fuzzing, no findings. Then the verification report. |
 
 The public repository also runs a **public check** on every push to a

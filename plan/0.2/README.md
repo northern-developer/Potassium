@@ -3,6 +3,8 @@
 **Status:** Published -- 0.2.5, the last release of 0.2, published
 (2026-12-03). Its open Epics may move into later V.Rs.
 
+**Process:** full
+
 The machine file and the assembler: the machine file in layers, with
 semantics and one grammar for its small languages; CPU-specific
 register names; and real compiler input. The tools that share the
@@ -15,18 +17,21 @@ there.
 |---|---|---|
 | **E1** | [Register names and operand sizes](E01-register-names.md) | Assigned |
 | **E2** | [Real compiler input](E02-compiler-input.md) | Completed (0.2.4), 2026-11-30 -- T1, T2 and every Addendum done but A4 (moved to the wish list) |
-| **E3** | [Encoding reach](E03-encoding-reach.md) | Assigned |
+| **E3** | [Encoding reach](E03-encoding-reach.md) | Completed -- its open items continue in 0.2:E15 |
 | **E4** | [Outputs and installation](E04-outputs-and-installation.md) | Assigned |
-| **E5** | [The Rosetta Stone](E05-rosetta-stone.md) | Assigned |
+| **E5** | [The Rosetta Stone](E05-rosetta-stone.md) | Completed -- its open items continue in 0.2:E16 |
 | **E6** | [QEMU](E06-qemu.md) | Dropped (2026-11-17) -- moved to 0.3:E1, when 0.2 was split. |
 | **E7** | [LLVM](E07-llvm.md) | Dropped (2026-11-17) -- moved to 0.4:E1, when 0.2 was split. |
-| **E8** | [Fuzzing](E08-fuzzing.md) | In progress -- T1 and A1-A2 completed for 0.1.2; A3 later. |
+| **E8** | [Fuzzing](E08-fuzzing.md) | Completed -- its open items continue in 0.2:E17 |
 | **E9** | [Test depth](E09-test-depth.md) | Assigned (2026-11-12) |
 | **E10** | [Documentation](E10-documentation.md) | Dropped (2026-11-19) -- moved to 0.6:E1, the documentation release. |
 | **E11** | [Renode](E11-renode.md) | Completed (0.1.3) -- T1; the rest moved to 0.3:E2 (2026-11-17). |
 | **E12** | [Linking](E12-linking.md) | Assigned -- worked on as it is needed, its discussions and its implementation alike. |
 | **E13** | [Support for tool qualification](E13-tool-qualification.md) | Completed for 0.2.5 (2026-12-02) -- every Addendum and Ticket done, A8 (the API documentation) included, but T4's tool, `isa_random.py` for any machine file, left with 0.3. Approved by the user, 2026-12-01. |
-| **E14** | [The work products, by Automotive SPICE 4.0](E14-work-products.md) | Completed for 0.2.5 (2026-12-02) -- approved by the user the same day; every Ticket and Addendum done, A7 and A8 added from AI-0's clause-lists answer |
+| **E14** | [The work products, by Automotive SPICE 4.0](E14-work-products.md) | Completed for 0.2.5 (2026-12-02) -- approved by the user the same day; every Ticket and Addendum done, A7 and A8 added from the standards' clause lists |
+| **E15** | [Encoding reach](E15-encoding-reach.md) | Assigned |
+| **E16** | [The Rosetta Stone](E16-rosetta-stone.md) | Assigned |
+| **E17** | [Fuzzing](E17-fuzzing.md) | In progress -- T1 and A1-A2 completed for 0.1.2; A3 later. |
 <!-- plan:end -->
 
 ## Releases

@@ -152,7 +152,7 @@ when it moves into an Epic.
   CPUs with one a second check besides the reference comparison.
 - **A kernel demo, in its own repository** (2026-12-01): a small MISRA C:2012
   kernel on RV32I, built by clang, ptasm and `ld.lld`, run under QEMU's `sifive_e`
-  (FE310), with its own plan in the same V.R.m.E.T.A style. Its prerequisite, RV32I's
+  (FE310), with its own plan in the same V.R.m.E.T style. Its prerequisite, RV32I's
   privileged instructions, is 0.2:E3.A14 (done). In order, sizes in working days:
   - D1, the repository and build (1): ptasm's reference and round-trip checks run on
     the kernel's own objects;
@@ -174,7 +174,7 @@ when it moves into an Epic.
   MISRA C first, Rust second, sharing the tests (recommended). Open decisions: the
   repository's name and location; installing OFRAK (Renode is installed now, 0.2:E11);
   buying the MISRA rule texts (optional); confirming C first. Each ptasm gap the demo
-  finds becomes a ptasm Addendum.
+  finds becomes a ptasm Ticket (XS).
 
 ## Dropped
 

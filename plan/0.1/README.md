@@ -2,6 +2,8 @@
 
 **Status:** Completed (0.1.1), 2026-11-10.
 
+**Process:** lite
+
 0.1.1 is the first public release of the assembler alone: no silent
 errors, a cpu.json format others can write against, Intel and AT&T
 syntax, `bin`/`hex`/`srec`/`elf` output (32- and 64-bit ELF), and the

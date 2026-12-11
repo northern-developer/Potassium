@@ -14,6 +14,29 @@ entry in `docs/KNOWN_DEFECTS.md`. Changes to the listing alone are
 marked as such; new features that only accept what was an error aren't
 listed.
 
+## [0.3.2] -- 2026-12-11
+
+The plan and its checks; ptasm itself is unchanged.
+
+### Output changes
+- None.
+
+### Changed
+- **`scripts/verify.sh` builds the API documentation when a public
+  header changed** (or with `--docs`), so a declaration left undocumented
+  fails the change, not the release. (0.3:E9.A1)
+- **The plan's Epic and Ticket numbers are unique in the project**: the
+  open items moved off repeated numbers (0.3:E1 QEMU is now E18, its
+  system layer E18.T44), each keeping its old ID in a `**Was:**` line,
+  which the change record (`scripts/records.py`) resolves; Epics carry a
+  track and releases a process level (`ROADMAP.md`, Numbering).
+- **A plan item waiting on the user says so** in a `**Waits on:**` line,
+  and a new test names the Ticket it verifies (`E18.T44`), so test
+  results trace to the plan (`docs/GETTING_STARTED.md`). (0.3:E25.T49)
+- **clang-tidy checks every C++ target**, the CLI, diagnostics and
+  instruction-set tests and `ptbsp` included, and `scripts/verify.sh
+  --tidy` shows a failed clang-tidy build's log. (0.3:E25.T48)
+
 ## [0.3.1] -- 2026-12-07
 
 ### Output changes

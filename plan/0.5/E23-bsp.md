@@ -1,6 +1,10 @@
-# 0.5:E1: The runtimes (`ptbsp`)
+# 0.5:E23: The runtimes (`ptbsp`)
 
 **Status:** Assigned (2026-11-17)
+
+**Track:** export-targets
+
+**Was:** 0.5:E1
 
 ## Goal
 
@@ -12,7 +16,7 @@ this Epic builds the C and Rust layers on them.
 
 ## Tickets
 
-- T1: The picolibc port layer -- Assigned (2026-12-04) -- the C-library conversation, held with 0.3:E6.T1 (Q65-Q66)
+- E23.T46: The picolibc port layer -- Assigned (2026-12-04) -- the C-library conversation, held with 0.3:E6.T1 (Q65-Q66)
 
 ## What it may write (to settle)
 
@@ -57,4 +61,3 @@ Sources: [Embedded Artistry libc](https://embeddedartistry.github.io/libc/),
 [Embecosm's newlib porting note](https://embecosm.com/appnotes/ean9/ean9-howto-newlib-1.0.html),
 [OSDev: porting newlib](https://wiki.osdev.org/Porting_Newlib),
 [newlib list: syscalls in libgloss](https://sourceware.org/pipermail/newlib/2005/003290.html).
-

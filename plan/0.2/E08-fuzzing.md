@@ -1,6 +1,6 @@
 # 0.2:E8: Fuzzing
 
-**Status:** In progress -- T1 and A1-A2 completed for 0.1.2; A3 later.
+**Status:** Completed -- its open items continue in 0.2:E17
 
 ## Goal
 
@@ -35,9 +35,3 @@ Each run's new inputs, merged (`-set_cover_merge=1`) into `tests/fuzz/corpus/<ha
 - **Released in:** 0.1.2
 
 A ctest in the `fuzz` preset runs each harness over its committed corpus and `tests/fuzz/regressions/` once, so an old finding can't come back unnoticed: `fuzz-replay-fuzz_source` and `fuzz-replay-fuzz_cpu_json` (label `fuzz`), run by `scripts/fuzz.sh` before fuzzing; about a minute, most of it the source corpus under the sanitizers.
-
-### A3: Structure-aware cpu.json fuzzing
-
-**Status:** Assigned (2026-11-12)
-
-Mutate valid cpu.json documents (keys, values, nesting) rather than raw bytes, to reach the loader's checks past JSON parsing.

@@ -3,7 +3,6 @@ build-*/
 .cache/
 .cmake/
 CMakeUserPresets.json
-.claude/
 # antlr4's runtime/Cpp CMake copies build output here using
 # CMAKE_SOURCE_DIR (the whole build's root), not its own subdir.
 dist/

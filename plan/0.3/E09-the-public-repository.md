@@ -1,6 +1,6 @@
 # 0.3:E9: The public repository
 
-**Status:** In progress (2026-12-07) -- for 0.3.1, so its push shows a passing check; T1 built up to the push
+**Status:** Completed -- its open items continue in 0.3:E21
 
 ## Goal
 
@@ -10,6 +10,25 @@ evidence attached, a citation file and badges.
 
 ## Tickets
 
-- T1: Public CI and the release page -- In progress (2026-12-07) -- for 0.3.1, before its push; step 1, the workflow, passed on a test branch (2026-12-07); Scorecard's workflow added, unpublished, to run after the 0.3.1 push; `CITATION.cff`, the Release steps and the badges; what remains is the 0.3.1 push (the user's word), its Release and Scorecard's first report
 
 ## Addenda
+
+### A1: The API docs in the commit tier when a public header changes
+
+**Status:** Completed (2026-12-07) -- `verify.sh` builds the `docs` preset first when
+`include/ptasm/` has uncommitted changes, or with `--docs`
+
+Approved by the user (2026-12-07), as proposed: 0.3.1's release check failed at its last
+stage, the API documentation, on seven doc comments written during 0.3.1, though every
+commit tier had passed; the release needed a second full pass. Built after 0.3.1's push,
+so the release commit stayed the tree its check passed.
+
+- **Type:** change
+- **Requirements:** none: the verification process (`docs/VERIFICATION.md` §2), not ptasm
+- **Verified by:** seen failing on a doc comment with `<name>` in a changed header,
+  before the presets build; `verify.sh` passing with `--docs`
+- **Released in:** 0.3.2
+
+The stage runs first, since it takes seconds and the presets take minutes. Without
+Doxygen it is skipped and says so: a contributor may not have it; the release tier still
+requires it.

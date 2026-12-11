@@ -7,7 +7,7 @@ include(${cpp-library_SOURCE_DIR}/cpp-library.cmake)
 
 cpp_library_enable_dependency_tracking()
 # The release version, set here; ptasm --version reports it.
-set(PTASM_VERSION 0.3.1)
+set(PTASM_VERSION 0.3.2)
 project(ptasm-core VERSION ${PTASM_VERSION} LANGUAGES CXX)
 # cpp-library otherwise takes its version from the latest git tag.
 set(CPP_LIBRARY_VERSION ${PTASM_VERSION})
@@ -1315,7 +1315,7 @@ add_custom_target(run-my-source
 # apply to every target in the whole build tree, which is exactly that
 # mistake; setting the property only on these targets avoids it.
 if(DEFINED PTASM_CLANG_TIDY)
-    set_target_properties(ptasm-lib ptasm-core ptasm test_examples test_source test_encoding test_elf test_errors test_frames test_machine_file test_semantics PROPERTIES CXX_CLANG_TIDY "${PTASM_CLANG_TIDY}")
+    set_target_properties(ptasm-lib ptasm-core ptasm test_examples test_source test_encoding test_elf test_errors test_frames test_machine_file test_semantics test_cli test_diagnostics test_instruction_set ptbsp PROPERTIES CXX_CLANG_TIDY "${PTASM_CLANG_TIDY}")
 endif()
 
 # Labels for a user's minimum check of a ptasm build (the safety manual's

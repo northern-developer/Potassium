@@ -2,6 +2,8 @@
 
 **Status:** Assigned
 
+**Track:** core
+
 ## Goal
 
 CPU-specific register names (`RAX`, `SP`) from the cpu.json, with one grammar for every CPU, and choosing an instruction's form by the size of its operands. Recheck every Ticket when this Epic is implemented: it changes how operands are parsed and classified.

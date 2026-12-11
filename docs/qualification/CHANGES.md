@@ -8,11 +8,18 @@ release's issue log. **Output** marks an item the release's "Output
 changes" names. Items released before 0.2.5 were back-filled: their
 requirements predate requirement IDs.
 
+## 0.3.2
+
+| ID | Title | Type | Requirements | Verified by | Output |
+|---|---|---|---|---|---|
+| 0.3:E9.A1 | The API docs in the commit tier when a public header changes | change | none: the verification process (`docs/VERIFICATION.md` §2), not ptasm | seen failing on a doc comment with `<name>` in a changed header, |  |
+| 0.3:E25.T48 | Lint every test target; show a failed tidy build's log | change | none: the verification process (`docs/VERIFICATION.md`), not ptasm | test_instruction_set; inspection |  |
+| 0.3:E25.T49 | Decisions waiting on the user, and work IDs in test names | change | none: the project's process (`docs/GETTING_STARTED.md`), not ptasm | inspection |  |
+
 ## 0.3.1
 
 | ID | Title | Type | Requirements | Verified by | Output |
 |---|---|---|---|---|---|
-| 0.3:E1.T1 | The system layer | change | SPEC-MF-96, SPEC-SEM-28, SPEC-SEM-29, SPEC-SYS-1, SPEC-SYS-2, SPEC-SYS-3, SPEC-SYS-4, SPEC-SYS-5, SPEC-SYS-6, SPEC-SYS-7, SPEC-CLI-43, SPEC-SEM-30, SPEC-SEM-31, SPEC-SYS-8 (added); SPEC-MF-42, SPEC-SEM-3, SPEC-SEM-10, SPEC-OUT-8 (changed) | test_machine_file; test_semantics; cli-options; semantics-or1k; semantics-rv32i; semantics-qemu-or1k; semantics-qemu-rv32i | yes |
 | 0.3:E1.T2 | Privileged instructions | change | SPEC-SEM-32 (added); SPEC-SEM-8, SPEC-SEM-9, SPEC-SEM-31 (changed) | test_semantics; semantics-rv32i; semantics-qemu-rv32i; semantics-or1k |  |
 | 0.3:E1.T3 | The board layer | change | SPEC-SYS-9, SPEC-BRD-1, SPEC-BRD-2, SPEC-BRD-3, SPEC-BRD-4, SPEC-BRD-5, SPEC-BRD-6, SPEC-CLI-44 (added); SPEC-SYS-1, SPEC-SYS-2, SPEC-SYS-6, SPEC-CLI-35, SPEC-SEM-18 (changed) | test_machine_file; cli-options; semantics-qemu-rv32i; semantics-qemu-or1k |  |
 | 0.3:E6.T1 | The linker script | change | SPEC-BSP-1, SPEC-BSP-2, SPEC-BSP-3, SPEC-BSP-4, SPEC-BSP-5, SPEC-BSP-6, REQ-20, ARCH-21, ARCH-22 (added) | ptbsp-cli; ptbsp-link-rv32i-lld; ptbsp-link-rv32i-gnu; ptbsp-link-or1k; cli-options; test_machine_file |  |
@@ -25,6 +32,7 @@ requirements predate requirement IDs.
 | 0.3:E7.A4 | A machine file's source extensions | change | SPEC-MF-95 (added); SPEC-CLI-8, SPEC-SRC-2 (changed) | test_cli | yes |
 | 0.3:E7.T1 | Settings: a default for every option | change | SPEC-CLI-34, SPEC-CLI-35, SPEC-CLI-36, SPEC-CLI-37, SPEC-CLI-38, SPEC-CLI-39, SPEC-CLI-40, SPEC-CLI-41 (added); SPEC-CLI-2, SPEC-CLI-3, SPEC-CLI-4, SPEC-CLI-7, SPEC-CLI-8, SPEC-CLI-9, SPEC-CLI-11, SPEC-CLI-18, SPEC-CLI-19, SPEC-CLI-20, SPEC-CLI-21, SPEC-CLI-22, SPEC-CLI-23, SPEC-CLI-24 (changed) | test_cli; cli-options; cli-errors-block-output; man-page-generated |  |
 | 0.3:E8.T1 | The survey and design review | change | none: it changes the plan, not ptasm | review with the user |  |
+| 0.3:E18.T44 | The system layer | change | SPEC-MF-96, SPEC-SEM-28, SPEC-SEM-29, SPEC-SYS-1, SPEC-SYS-2, SPEC-SYS-3, SPEC-SYS-4, SPEC-SYS-5, SPEC-SYS-6, SPEC-SYS-7, SPEC-CLI-43, SPEC-SEM-30, SPEC-SEM-31, SPEC-SYS-8 (added); SPEC-MF-42, SPEC-SEM-3, SPEC-SEM-10, SPEC-OUT-8 (changed) | test_machine_file; test_semantics; cli-options; semantics-or1k; semantics-rv32i; semantics-qemu-or1k; semantics-qemu-rv32i | yes |
 
 ## 0.2.5
 

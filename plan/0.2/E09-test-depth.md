@@ -2,6 +2,8 @@
 
 **Status:** Assigned (2026-11-12)
 
+**Track:** core
+
 ## Goal
 
 Tests that scale with the instruction sets: check encodings against
