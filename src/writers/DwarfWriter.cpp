@@ -170,7 +170,7 @@ DebugSection abbreviations(ByteOrder order, bool oneSection) {
     out.uleb(1);
     out.uleb(kTagCompileUnit);
     out.u8(kChildrenNo);
-    for (auto const [attribute, form] : {std::pair{kAtName, kFormString}, {kAtCompDir, kFormString},
+    for (auto const& [attribute, form] : {std::pair{kAtName, kFormString}, {kAtCompDir, kFormString},
                                          {kAtProducer, kFormString}, {kAtLanguage, kFormData2},
                                          {kAtStmtList, kFormSecOffset}, {kAtLowPc, kFormAddr}}) {
         out.uleb(attribute);

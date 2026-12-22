@@ -131,7 +131,7 @@ TEST_CASE("Cli: --no-ident leaves ptasm's identity out of the output") {
 
 // SPEC-CLI-10
 TEST_CASE("Cli: --diagnostics-format text, json or sarif; nothing else") {
-    for (auto const [name, format] : {std::pair{"text", DiagnosticsFormat::text}, std::pair{"json", DiagnosticsFormat::json},
+    for (auto const& [name, format] : {std::pair{"text", DiagnosticsFormat::text}, std::pair{"json", DiagnosticsFormat::json},
                                       std::pair{"sarif", DiagnosticsFormat::sarif}}) {
         const Parsed parsed = parse(std::array{"prog.asm", "--diagnostics-format", name, "-m", "TESTCPU-0", "-f", "bin"});
         REQUIRE(std::holds_alternative<Options>(parsed.result));
