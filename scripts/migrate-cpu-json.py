@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mechanically migrate a cpu.json from the `rules` format to the E2.T2
+"""Mechanically migrate a machine file from the `rules` format to the E2.T2
 instruction-table format (explicit override forms only, no families).
 
 Usage: python3 -I scripts/migrate-cpu-json.py IN.json OUT.json --address-bits N

@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <any>
-#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -16,13 +15,11 @@
 #include <vector>
 
 #include "generated/ptasmParser.h"
+#include "ptasm/util/Text.h"
 
 namespace {
 
-std::string lower(std::string text) {
-    std::ranges::transform(text, text.begin(), [](unsigned char letter) { return std::tolower(letter); });
-    return text;
-}
+using ptasm::lower;
 
 bool isBindingDirective(const std::string& name) {
     return name == ".local" || name == ".weak";

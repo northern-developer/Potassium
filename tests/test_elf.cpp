@@ -376,7 +376,7 @@ TEST_CASE("Reopening a section resumes it: one block, one ELF section") {
 }
 
 // SPEC-ELF-11
-TEST_CASE("A rel field to another section gets the cpu.json's PC-relative relocation") {
+TEST_CASE("A rel field to another section gets the machine file's PC-relative relocation") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
     const Bom bom = assembleText(".TEXT\nLEA R6, [RIP + msg + 2]\n.SECTION .rodata\nmsg: .ASCII \"hi\"\n",
@@ -391,7 +391,7 @@ TEST_CASE("A rel field to another section gets the cpu.json's PC-relative reloca
 }
 
 // SPEC-MF-35, SPEC-ELF-11
-TEST_CASE("A relocation the cpu.json has no type for is reported") {
+TEST_CASE("A relocation the machine file has no type for is reported") {
     std::string diagnosticsText;
     assembleText(".TEXT\nJE far\n.SECTION .other\nfar: RET\n", amd64ShortJeOnly(), diagnosticsText,
                  {.format = "elf"});

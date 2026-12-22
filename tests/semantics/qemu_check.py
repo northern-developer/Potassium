@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cross-checks the semantics tester against QEMU (plan 0.2:E5.T1).
 
-Usage: qemu_check.py PTASM MACHINE.json FOLDER QEMU_SYSTEM BOARD.json
+Usage: qemu_check.py PTASM MACHINE.json FOLDER QEMU_SYSTEM BOARD.json [--generated]
 
 BOARD.json is a board file (plan 0.3:E1.T3) of a board QEMU has: its
 "load" region's base is where a program goes. Each program in FOLDER is
@@ -15,7 +15,10 @@ assembled without --org (which would override its .ORGs). Then QEMU's
 registers (read through its GDB server), the flags, and every byte the
 program stored must equal the tester's. A tester that only checks the
 machine file against itself can't find the file's errors; this can.
-Standard-library Python only.
+With --generated, QEMU_SYSTEM is a target ptsim wrote (plan 0.3:E18.T60):
+its board is the board file's, by name, and GDB sends the general
+registers, then the PC, then the flags register. Standard-library
+Python only.
 """
 
 import json
@@ -29,13 +32,20 @@ import time
 
 # QEMU's own names, which a board file doesn't hold: the machine each
 # board is, by the board's name, and, by processor, how many registers
-# GDB sends after the GPRs and which of them is the PC (RV32I: pc; OR1K:
-# ppc, npc and sr, npc the PC).
+# GDB sends after the GPRs, which of them is the PC and which the flags
+# register (RV32I: pc; OR1K: ppc, npc and sr, npc the PC).
+# RISC-V's CPU is the bare RV32I with what RV32I.system.json describes:
+# Zicsr, Zifencei, supervisor and user modes, PMP, and the 1.12
+# privileged spec (an MRET or SRET below machine mode clears MPRV).
 QEMU_MACHINES = {
-    "riscv-virt": ["-M", "virt", "-bios", "none"],
+    "riscv-virt": ["-M", "virt", "-bios", "none",
+                   "-cpu", "rv32i,zicsr=true,zifencei=true,s=true,u=true,pmp=true,priv_spec=v1.12.0"],
     "or1k-virt": ["-M", "virt"],
 }
-GDB_REGISTERS = {"RV32I": {"extra": 1, "pc": 0}, "OR1K": {"extra": 3, "pc": 1}}
+GDB_REGISTERS = {"RV32I": {"extra": 1, "pc": 0}, "OR1K": {"extra": 3, "pc": 1, "sr": 2}}
+# A generated target's: the PC, then its flags register, if it has one.
+GENERATED_REGISTERS = {"extra": 1, "pc": 0}
+GENERATED_WITH_FLAGS = {"extra": 2, "pc": 0, "sr": 1}
 TIMEOUT = 20.0
 
 
@@ -109,17 +119,43 @@ def qemu_state(qemu, board, org, binary, stop, regcount, addresses):
         process.wait()
 
 
-def board_of(machine_path, board_path):
+def board_of(machine_path, board_path, generated=False):
     """What the run needs of the board file and the machine file."""
     with open(board_path) as handle:
         board_file = json.load(handle)
     with open(machine_path) as handle:
         machine = json.load(handle)
     name = os.path.basename(board_path)[:-len(".board.json")]
-    processor = board_file["processor"]
-    return {"machine": QEMU_MACHINES[name], "processor": processor, **GDB_REGISTERS[processor],
+    processor = board_file["machine"]
+    machine_options = ["-M", name] if generated else QEMU_MACHINES[name]
+    if not generated:
+        registers = GDB_REGISTERS[processor]
+    elif "debug" in machine:
+        registers = gdb_layout(machine)
+    else:
+        has_flags = any(entry.get("role") == "flags" for entry in machine.get("registers", {}).values()
+                        if isinstance(entry, dict))
+        registers = GENERATED_WITH_FLAGS if has_flags else GENERATED_REGISTERS
+    return {"machine": machine_options, "processor": processor, **registers,
             "org": int(str(board_file["memory"][board_file["load"]]["base"]), 0),
             "order": machine["description"]["byteOrder"]}
+
+
+def gdb_layout(machine):
+    """A generated target's GDB registers after the general ones, from the
+    machine file's debug.gdb: how many, which is the PC and which the flags
+    register (plan 0.3:E18.T18)."""
+    regcount = machine["description"]["regCount"]
+    flags = {name.lower() for name, entry in machine.get("registers", {}).items()
+             if isinstance(entry, dict) and entry.get("role") == "flags"}
+    layout = {"extra": len(machine["debug"]["gdb"]["registers"]) - regcount}
+    for number, entry in enumerate(machine["debug"]["gdb"]["registers"]):
+        reads = (entry["register"] if isinstance(entry, dict) else entry).lower()
+        if reads == "pc":
+            layout["pc"] = number - regcount
+        elif reads in flags:
+            layout["sr"] = number - regcount
+    return layout
 
 
 def check(ptasm, machine_path, program, qemu, board, work):
@@ -149,7 +185,7 @@ def check(ptasm, machine_path, program, qemu, board, work):
     if board["processor"] == "RV32I" and values[regcount] != state["pc"]:
         problems.append("PC: QEMU 0x%x, the tester 0x%x" % (values[regcount], state["pc"]))
     if board["processor"] == "OR1K":
-        sr = values[regcount + 2]
+        sr = values[regcount + board["sr"]]
         for flag, bit in (("F", 9), ("CY", 10), ("OV", 11)):
             if (sr >> bit) & 1 != state["flags"].get(flag, 0):
                 problems.append("%s: QEMU %d, the tester %d" % (flag, (sr >> bit) & 1, state["flags"].get(flag, 0)))
@@ -160,8 +196,9 @@ def check(ptasm, machine_path, program, qemu, board, work):
 
 
 def main():
-    ptasm, machine_path, folder, qemu, board_path = sys.argv[1:]
-    board = board_of(machine_path, board_path)
+    generated = sys.argv[6:] == ["--generated"]
+    ptasm, machine_path, folder, qemu, board_path = sys.argv[1:6]
+    board = board_of(machine_path, board_path, generated)
     programs = sorted(name for name in os.listdir(folder) if name.endswith((".s", ".asm")))
     failed = 0
     for name in programs:

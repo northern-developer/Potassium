@@ -58,6 +58,35 @@ An error in QEMU's model of a board could hide one in `ptbsp`'s files
 that the hardware would show; the safety manual's AoU-16 asks for the
 item's own tests on the target.
 
+`ptsim`'s OR1K decoder is checked against QEMU's own (its source tree's
+`target/or1k/insns.decode`, read by its `scripts/decodetree.py`): every
+word ptasm writes for the OR1K examples and the semantics programs
+decodes to the same instruction under both. The two are written apart:
+QEMU's by its developers, `ptsim`'s from ptasm's machine file.
+
+The whole target `ptsim` writes, `or1ka`, is built in QEMU at the same
+commit beside QEMU's own `or1k` (`ptsim-qemu-model`, at release and with
+`PTASM_QEMU_MODEL`): the OR1K semantics programs and a C program compiled
+by GCC, at `-O0` and `-O2`, run on both and on the semantics tester, and
+the registers, flags and stores must be equal, but for the differences
+the check lists, each with the Ticket that removes it. Where QEMU's own
+`or1k` departs from the architecture manual (`l.sub`'s overflow, a
+refused SPR access, a misaligned access), a program for each shows it:
+`or1ka` must give the manual's results, and `or1k` must depart in
+exactly the registers the check lists. RV32I's, `riscv32a`, is built and
+checked the same way beside QEMU's `riscv32`, whose CPU is the bare
+RV32I with only what `RV32I.system.json` describes (Zicsr, Zifencei,
+supervisor and user modes, PMP, privileged spec 1.12).
+
+The generated targets' debugger hooks (plan 0.3:E18.T18) are checked in
+the same run, beside QEMU's own: through GDB's remote protocol, the
+target description holds the machine file's `debug.gdb` feature with the
+same registers in the same order as QEMU's own, and each reads and
+writes; then the same session (the PC and a register written, the
+registers shown, a breakpoint, a step) prints the same on both, in GDB
+for OpenRISC 1000 on `or1ka` and in LLDB on `riscv32a`, but for OR1K's
+`ppc`, which `or1ka` keeps without updating it (plan 0.3:E18.T63).
+
 An error in a reference tool can't change ptasm's output, but it can
 hide an error in ptasm if both are wrong the same way. Each CPU has one
 reference assembler; for RV32I and OR1K, the disassembler of the round
@@ -101,8 +130,9 @@ output pass, or fail a right one.
 | GNU Binutils for RISC-V (`riscv64-unknown-elf-*`) | 2.45.50 (20251209) | the RV32I reference; linking; the RV32I round trip |
 | GCC for RISC-V | 14.2.0 | compiler output for the RV32I checks |
 | LLVM: clang, `llvm-mc`, `llvm-objdump`, `llvm-nm`, `llvm-dwarfdump`, `ld.lld` | 21.1.8 | the AMD64 reference and its compiler output; linking MSP430 and its round trip; checking debug information |
-| LLDB | 21.1.8 | debugging ptasm's objects under QEMU and Renode |
-| QEMU (user and system, RISC-V 32 and OpenRISC 1000) | 11.1 (a development build, v11.1.0-3334) | running linked programs; the semantics cross-check |
+| LLDB | 21.1.8 | debugging ptasm's objects under QEMU and Renode; `riscv32a`'s debugger hooks |
+| GDB for OpenRISC 1000 (`or1k-elf-gdb`) | 17.1, built from GNU's signed source (with GMP 6.3.0 and MPFR 4.2.2) | `or1ka`'s debugger hooks, beside QEMU's `or1k` |
+| QEMU (user and system, RISC-V 32 and OpenRISC 1000) | 11.1 (a development build, v11.1.0-3334) | running linked programs; the semantics cross-check; its source tree (commit `56afd82`), for `ptsim`'s decoder checks and its `or1ka` build |
 | Renode | 1.17.0 | debugging under a second emulator |
 | Python | 3.14.4 | the test scripts (standard library only) |
 | doctest | 2.5.3 | the unit tests |

@@ -14,15 +14,16 @@
 
 #include "ptasm/cpu/BoardFile.h"
 #include "ptasm/cpu/SystemFile.h"
+#include "ptasm/util/Text.h"
 
 namespace ptbsp {
+
+using ptasm::hex;
 
 namespace {
 
 constexpr uint64_t kStackSize = 0x1000; // picolibc's default
 constexpr uint64_t kGlobalPointerReach = 0x800;
-
-std::string hex(uint64_t value) { return std::format("0x{:X}", value); }
 
 // The fixed addresses of the vectors, the reset vector's among them; none
 // when the vectors are read from a register (RISC-V's mtvec).
@@ -34,7 +35,7 @@ std::set<uint64_t> fixedVectors(const ptasm::System& system) {
 		}
 		addresses.insert(kind.vector);
 	}
-	if (!addresses.empty() && system.resetPc > 0) {
+	if (!addresses.empty() && system.hasResetPc) {
 		addresses.insert(static_cast<uint64_t>(system.resetPc));
 	}
 	return addresses;
@@ -122,6 +123,21 @@ std::string bss(const std::optional<std::string>& pointer, const std::string& lo
 }
 
 } // namespace
+
+std::optional<std::string> layoutProblem(const ptasm::BoardFiles& files) {
+	const ptasm::Board& board = files.board;
+	if (!fixedVectors(files.system).empty() || !board.memory.contains(board.load)) {
+		return std::nullopt;
+	}
+	std::optional<uint64_t> const reset =
+	    files.system.hasResetPc ? std::optional<uint64_t>(static_cast<uint64_t>(files.system.resetPc)) : board.reset;
+	uint64_t const base = board.memory.at(board.load).base;
+	if (!reset || *reset == base) {
+		return std::nullopt;
+	}
+	return std::format("the CPU resets at {:#x}, but _start is at the base of the load region '{}', {:#x}", *reset,
+	                   board.load, base);
+}
 
 std::string linkerScript(const ptasm::BoardFiles& files) {
 	const ptasm::Board& board = files.board;

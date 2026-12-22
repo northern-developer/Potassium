@@ -24,11 +24,11 @@ public:
 	explicit ElfWriter(std::optional<DebugSource> debug = std::nullopt, std::string ident = {})
 	    : debug(std::move(debug)), ident(std::move(ident)) {}
 
-	// The cpu.json must give the ELF settings, and output is little-endian
+	// The machine file must give the ELF settings, and output is little-endian
 	// only so far.
 	void checkMachine(const Machine& machine, Diagnostics& diagnostics) const override;
 	// Every operand needing more than one relocation, every relocation
-	// the cpu.json has no type for or that isn't whole bytes, and (ELF64)
+	// the machine file has no type for or that isn't whole bytes, and (ELF64)
 	// every absolute one a PIE can't load.
 	void check(const Bom& bom, Diagnostics& diagnostics) const override;
 	void write(const Bom& bom, std::ostream& out) const override;

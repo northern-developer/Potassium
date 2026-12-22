@@ -18,7 +18,7 @@ function(run)
     set(err "${err}" PARENT_SCOPE)
 endfunction()
 
-run("${PTBSP}" ${BOARD} -o "${WORK}")
+run("${PTBSP}" --board ${BOARD} -o "${WORK}")
 run("${PTASM}" "${SOURCE}" -m ${CPU} -f elf -o "${WORK}/program.o")
 # A PROVIDEd symbol is defined only when something refers to it.
 set(symbols __stack __stack_size __data_start __data_end __data_source __bss_start __bss_end

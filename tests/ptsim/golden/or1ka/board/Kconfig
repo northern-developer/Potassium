@@ -1,0 +1,10 @@
+# QEMU's configuration of the or1k-virt board for OR1K.json, written by ptsim; don't edit it.
+# SPDX-License-Identifier: MIT
+# The machine file it was written from keeps its own licence.
+
+config OR1KA_OR1K_VIRT
+    bool
+    default y
+    depends on OR1KA
+    select SERIAL_MM
+    select SIFIVE_TEST

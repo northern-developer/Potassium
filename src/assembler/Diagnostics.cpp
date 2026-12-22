@@ -13,6 +13,13 @@
 #include <utility>
 #include <vector>
 
+DiagnosticsFormat diagnosticsFormatOf(const std::string& name) {
+    if (name == "json") {
+        return DiagnosticsFormat::json;
+    }
+    return name == "sarif" ? DiagnosticsFormat::sarif : DiagnosticsFormat::text;
+}
+
 bool Diagnostics::isError(Category category) const {
     switch (category) {
         case Category::encoding:
@@ -248,7 +255,7 @@ void Diagnostics::note(const std::string& message, std::optional<size_t> line) {
 }
 
 void Diagnostics::flush() {
-    // No line first (a broken cpu.json explains the source errors after
+    // No line first (a broken machine file explains the source errors after
     // it), then by line and column; equal ones keep the order reported.
     std::ranges::stable_sort(held, [](const auto& left, const auto& right) {
         auto const key = [](const Diagnostic& diagnostic) {

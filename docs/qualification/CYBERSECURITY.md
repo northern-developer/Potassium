@@ -71,7 +71,8 @@ all (`docs/SPEC.md` §9).
   "Building the same ptasm again").
 - **ptasm's own releases**: signed tags from 0.2.5
   (`docs/qualification/allowed_signers`), each release's commit
-  carrying its verification report.
+  carrying its verification report; from 0.3.1, each file of the
+  GitHub Release signed with the same key (`<file>.sig`).
 - **What the build trusts**: the compiler, CMake and the fetched
   packages, as any C++ build does; their versions are in each
   verification report and `docs/qualification/TOOLS.md`.

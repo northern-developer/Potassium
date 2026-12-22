@@ -12,9 +12,6 @@
 
 inline constexpr const char* kSettingsFileName = "ptasm-settings.json";
 
-// The settings file format this ptasm reads, and every earlier one.
-inline constexpr int kSettingsFormat = 1;
-
 // How an option's default is written: a value ("elf"), a yes/no option
 // (true), or a list of values.
 enum class SettingKind : std::uint8_t { value, flag, list };

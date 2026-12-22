@@ -1,6 +1,7 @@
 {
-  "$schema": "./cpu_schema.json",
-  "format": 1,
+  "$schema": "./machine_schema.json",
+  "kind": "machine",
+  "schemaVersion": 2,
   "cpuName": "TESTCPU-0 (coverage fixture -- not a real CPU, see examples/TESTCPU-0.asm)",
   "description": {
     "regCount": 8,

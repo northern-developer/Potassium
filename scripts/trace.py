@@ -65,7 +65,7 @@ SCANNED = {".cpp", ".h", ".py", ".cmake", ".txt"}
 # SPEC's areas, in its order (the design in plan 0.2:E13.T2).
 # SPEC's areas, then those of the other tools' specifications
 # (docs/SPEC-<tool>.md), which share one ID space.
-AREAS = ["CLI", "SRC", "EXPR", "DIR", "SEC", "MF", "SEM", "SYS", "BRD", "ENC", "OUT", "ELF", "LST", "DIAG", "LIM", "BSP"]
+AREAS = ["CLI", "SRC", "EXPR", "DIR", "SEC", "MF", "SEM", "SYS", "BRD", "ENC", "OUT", "ELF", "LST", "DIAG", "LIM", "BSP", "SIM"]
 EXCERPT = 90
 TOOL_ID = r"REQ-[0-9]+"
 TOOL_HEADING = re.compile(r"^### (" + TOOL_ID + r"): (.+)$")

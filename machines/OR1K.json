@@ -1,6 +1,7 @@
 {
-  "$schema": "./cpu_schema.json",
-  "format": 1,
+  "$schema": "./machine_schema.json",
+  "kind": "machine",
+  "schemaVersion": 2,
   "cpuName": "OR1K",
   "maxOperands": 3,
   "description": {
@@ -28,6 +29,18 @@
     "SR": { "space": "spr", "index": 17, "bits": 32, "role": "flags", "flags": { "F": 9, "CY": 10, "OV": 11 } },
     "EPCR": { "space": "spr", "index": 32, "bits": 32 },
     "ESR": { "space": "spr", "index": 64, "bits": 32 }
+  },
+  "debug": {
+    "gdb": {
+      "feature": "org.gnu.gdb.or1k.group0",
+      "architecture": "or1k",
+      "registers": [
+        "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "r13",
+        "r14", "r15", "r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "r26",
+        "r27", "r28", "r29", "r30", "r31", {"name": "ppc", "register": "PPC"},
+        {"name": "npc", "register": "PC"}, "sr"
+      ]
+    }
   },
   "abi": {
     "stack": { "register": "R1", "grows": "down", "align": 4, "redZone": 128 },
@@ -74,8 +87,33 @@
     },
     "alu_op": {
       "build": "set",
-      "bits": 10,
-      "lsb": 0
+      "pieces": [
+        {
+          "bits": 4,
+          "lsb": 0,
+          "valueLsb": 0
+        },
+        {
+          "bits": 2,
+          "lsb": 8,
+          "valueLsb": 8
+        }
+      ]
+    },
+    "alu_shift_op": {
+      "build": "set",
+      "pieces": [
+        {
+          "bits": 4,
+          "lsb": 0,
+          "valueLsb": 0
+        },
+        {
+          "bits": 4,
+          "lsb": 6,
+          "valueLsb": 6
+        }
+      ]
     },
     "sf_op": {
       "build": "set",
@@ -191,6 +229,12 @@
       "build": "imm",
       "bits": 16,
       "lsb": 0
+    },
+    "k16_zero": {
+      "build": "con",
+      "value": 0,
+      "bits": 16,
+      "lsb": 0
     }
   },
   "formats": {
@@ -203,8 +247,23 @@
         "rB",
         "alu_op"
       ],
-      "unused": [
-        "10"
+      "ignored": [
+        "10",
+        "7-4"
+      ]
+    },
+    "alu_shift": {
+      "size": 4,
+      "fields": [
+        "opcode",
+        "rD",
+        "rA",
+        "rB",
+        "alu_shift_op"
+      ],
+      "ignored": [
+        "10",
+        "5-4"
       ]
     },
     "imm": {
@@ -234,7 +293,7 @@
         "shift_op",
         "shift_l"
       ],
-      "unused": [
+      "ignored": [
         "15-8"
       ]
     },
@@ -245,7 +304,7 @@
         "rA",
         "rB"
       ],
-      "unused": [
+      "ignored": [
         "10-0"
       ]
     },
@@ -271,7 +330,7 @@
         "opcode",
         "rB"
       ],
-      "unused": [
+      "ignored": [
         "25-16",
         "10-0"
       ]
@@ -282,6 +341,23 @@
       "sem": "set(rD, {op}(rA, rB))",
       "formats": {
         "default": "alu"
+      },
+      "op1": {
+        "reg1": "rD"
+      },
+      "op2": {
+        "reg1": "rA"
+      },
+      "op3": {
+        "reg1": "rB"
+      },
+      "patterns": {
+        "reg, reg, reg": {}
+      }
+    },
+    "alu_shift": {
+      "formats": {
+        "default": "alu_shift"
       },
       "op1": {
         "reg1": "rD"
@@ -547,7 +623,7 @@
             "movhi_zero",
             "movhi_k"
           ],
-          "unused": [
+          "ignored": [
             "20-17"
           ],
           "set": {
@@ -567,7 +643,7 @@
             "movhi_zero",
             "hi16"
           ],
-          "unused": [
+          "ignored": [
             "20-17"
           ],
           "set": {
@@ -587,7 +663,7 @@
             "movhi_zero",
             "ha16"
           ],
-          "unused": [
+          "ignored": [
             "20-17"
           ],
           "set": {
@@ -607,7 +683,7 @@
             "movhi_zero",
             "hi16"
           ],
-          "unused": [
+          "ignored": [
             "20-17"
           ],
           "set": {
@@ -627,7 +703,7 @@
             "movhi_zero",
             "hi16"
           ],
-          "unused": [
+          "ignored": [
             "20-17"
           ],
           "set": {
@@ -647,7 +723,7 @@
             "movhi_zero",
             "ha16"
           ],
-          "unused": [
+          "ignored": [
             "20-17"
           ],
           "set": {
@@ -664,7 +740,17 @@
       "sem": "",
       "forms": {
         "": {
-          "bytes": "0x15 0x00 0x00 0x00"
+          "size": 4,
+          "fields": [
+            "top8",
+            "k16_zero"
+          ],
+          "ignored": [
+            "23-16"
+          ],
+          "set": {
+            "top8": "0x15"
+          }
         },
         "imm": {
           "size": 4,
@@ -672,7 +758,7 @@
             "top8",
             "k16_plain"
           ],
-          "unused": [
+          "ignored": [
             "23-16"
           ],
           "set": {
@@ -762,26 +848,26 @@
     },
     "l.sll": {
       "sem": "set(rD, shl(rA, and(rB, 31)))",
-      "modeSet": "alu",
+      "modeSet": "alu_shift",
       "set": {
         "opcode": "0x38",
-        "alu_op": "0x008"
+        "alu_shift_op": "0x008"
       }
     },
     "l.srl": {
       "sem": "set(rD, srl(rA, and(rB, 31)))",
-      "modeSet": "alu",
+      "modeSet": "alu_shift",
       "set": {
         "opcode": "0x38",
-        "alu_op": "0x048"
+        "alu_shift_op": "0x048"
       }
     },
     "l.sra": {
       "sem": "set(rD, sra(rA, and(rB, 31)))",
-      "modeSet": "alu",
+      "modeSet": "alu_shift",
       "set": {
         "opcode": "0x38",
-        "alu_op": "0x088"
+        "alu_shift_op": "0x088"
       }
     },
     "l.addic": {
@@ -983,7 +1069,16 @@
       "flow": "eret",
       "forms": {
         "": {
-          "bytes": "0x24 0x00 0x00 0x00"
+          "size": 4,
+          "fields": [
+            "opcode"
+          ],
+          "ignored": [
+            "25-0"
+          ],
+          "set": {
+            "opcode": "0x09"
+          }
         }
       }
     }

@@ -1,7 +1,8 @@
 {
   "$schema": "./system_schema.json",
-  "format": 1,
-  "cpu": "RV32I",
+  "kind": "system",
+  "schemaVersion": 2,
+  "machine": "RV32I",
   "exceptions": {
     "instruction_misaligned": { "number": 0, "vector": "mtvec.BASE", "priority": 4, "pc": "this", "address": "fetch", "raisedBy": ["memory"] },
     "instruction_access_fault": { "number": 1, "vector": "mtvec.BASE", "priority": 3, "pc": "this", "address": "fetch", "raisedBy": ["memory"] },
@@ -22,32 +23,33 @@
   },
   "registers": {
     "priv": { "reset": 3 },
-    "misa": { "readOnly": true, "reset": "0x40000100", "fields": { "MXL": { "bits": [31, 30] }, "Extensions": { "bits": [25, 0] } } },
+    "misa": { "access": "r", "reset": "0x40000100", "fields": { "MXL": { "bits": 2, "lsb": 30 }, "Extensions": { "bits": 26, "lsb": 0 } } },
     "mstatus": {
       "effects": ["modeChange", "interruptRecheck", "warl"],
       "fields": {
-        "SIE": { "bits": [1, 1] }, "MIE": { "bits": [3, 3] }, "SPIE": { "bits": [5, 5] }, "MPIE": { "bits": [7, 7] },
-        "SPP": { "bits": [8, 8], "values": { "user": 0, "supervisor": 1 } },
-        "MPP": { "bits": [12, 11], "values": { "user": 0, "supervisor": 1, "machine": 3 } },
-        "MPRV": { "bits": [17, 17] }, "SUM": { "bits": [18, 18] }, "MXR": { "bits": [19, 19] },
-        "TVM": { "bits": [20, 20] }, "TW": { "bits": [21, 21] }, "TSR": { "bits": [22, 22] }
+        "SIE": { "bits": 1, "lsb": 1 }, "MIE": { "bits": 1, "lsb": 3 }, "SPIE": { "bits": 1, "lsb": 5 }, "MPIE": { "bits": 1, "lsb": 7 },
+        "SPP": { "bits": 1, "lsb": 8, "values": { "user": 0, "supervisor": 1 } },
+        "MPP": { "bits": 2, "lsb": 11, "values": { "user": 0, "supervisor": 1, "machine": 3 } },
+        "MPRV": { "bits": 1, "lsb": 17 }, "SUM": { "bits": 1, "lsb": 18 }, "MXR": { "bits": 1, "lsb": 19 },
+        "TVM": { "bits": 1, "lsb": 20 }, "TW": { "bits": 1, "lsb": 21 }, "TSR": { "bits": 1, "lsb": 22 }
       }
     },
     "mtvec": {
       "effects": ["warl"],
-      "fields": { "BASE": { "bits": [31, 2] }, "MODE": { "bits": [1, 0], "values": { "direct": 0, "vectored": 1 } } }
+      "fields": { "BASE": { "bits": 30, "lsb": 2 }, "MODE": { "bits": 2, "lsb": 0, "values": { "direct": 0, "vectored": 1 } } }
     },
-    "mcause": { "fields": { "Interrupt": { "bits": [31, 31] }, "Code": { "bits": [30, 0] } } },
+    "mcause": { "fields": { "Interrupt": { "bits": 1, "lsb": 31 }, "Code": { "bits": 31, "lsb": 0 } } },
     "mie": {
       "fields": {
-        "SSIE": { "bits": [1, 1] }, "MSIE": { "bits": [3, 3] }, "STIE": { "bits": [5, 5] },
-        "MTIE": { "bits": [7, 7] }, "SEIE": { "bits": [9, 9] }, "MEIE": { "bits": [11, 11] }
+        "SSIE": { "bits": 1, "lsb": 1 }, "MSIE": { "bits": 1, "lsb": 3 }, "STIE": { "bits": 1, "lsb": 5 },
+        "MTIE": { "bits": 1, "lsb": 7 }, "SEIE": { "bits": 1, "lsb": 9 }, "MEIE": { "bits": 1, "lsb": 11 }
       }
     },
     "mip": {
       "fields": {
-        "SSIP": { "bits": [1, 1] }, "MSIP": { "bits": [3, 3] }, "STIP": { "bits": [5, 5] },
-        "MTIP": { "bits": [7, 7] }, "SEIP": { "bits": [9, 9] }, "MEIP": { "bits": [11, 11] }
+        "SSIP": { "bits": 1, "lsb": 1 }, "MSIP": { "bits": 1, "lsb": 3, "access": "r" }, "STIP": { "bits": 1, "lsb": 5 },
+        "MTIP": { "bits": 1, "lsb": 7, "access": "r" }, "SEIP": { "bits": 1, "lsb": 9 },
+        "MEIP": { "bits": 1, "lsb": 11, "access": "r" }
       }
     }
   },
@@ -62,7 +64,8 @@
   "privilege": {
     "mode": "priv",
     "modes": { "user": 0, "supervisor": 1, "machine": 3 },
-    "violation": "illegal_instruction"
+    "violation": "illegal_instruction",
+    "interruptEnable": { "machine": "mstatus.MIE" }
   },
   "spaces": {
     "csr": { "unlisted": { "trap": "illegal_instruction" }, "accessFromAddress": "riscv" }

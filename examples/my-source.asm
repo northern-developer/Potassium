@@ -1,6 +1,6 @@
 -- Scratch file for the `run-my-source` CMake target (housekeeping: "a build
 -- 		mode that only assembles source.asm and skips everything else --
--- 		useful when iterating purely on a cpu.json file"). Edit this and
+-- 		useful when iterating purely on a machine file"). Edit this and
 -- 		../machines/my-cpu.json freely: `cmake --build <build-dir> --target
 -- 		run-my-source` rebuilds only the ptasm executable (no doctest
 -- 		suites, no ANTLR regen) and runs it against these two files.

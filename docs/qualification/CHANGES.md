@@ -8,6 +8,37 @@ release's issue log. **Output** marks an item the release's "Output
 changes" names. Items released before 0.2.5 were back-filled: their
 requirements predate requirement IDs.
 
+## 0.3.3
+
+| ID | Title | Type | Requirements | Verified by | Output |
+|---|---|---|---|---|---|
+| 0.3:E7.T73 | libptasm's API documentation: a front page, its name, every shared header | change | none: the API documentation | inspection (the built pages) and the `docs` build, warnings as errors |  |
+| 0.3:E18.T17 | A generated QEMU CPU model | change | none: a design, built by its Tickets | inspection |  |
+| 0.3:E18.T18 | Debugging through QEMU's GDB server | change | REQ-1, REQ-23; SPEC-MF-98, SPEC-SYS-3, SPEC-SIM-17, SPEC-SIM-18, | test (`test_machine_file`'s `debug.gdb` cases, seen failing without the |  |
+| 0.3:E18.T19 | The reference tools' known differences | change | REQ-23; SPEC-SEM-30, SPEC-SIM-20, SPEC-SIM-21 (unchanged: their checks grow) | test (`semantics-or1k-known`; `ptsim-qemu-model`, at release, seen failing on |  |
+| 0.3:E18.T20 | Must-be-zero and don't-care bits | change | SPEC-MF-66, SPEC-MF-97 (new) | test (`tests/test_instruction_set.cpp`: Reserved bits) |  |
+| 0.3:E18.T24 | RV32I and OR1K as TCG | change | REQ-23; SPEC-SIM-13, SPEC-SIM-19, SPEC-SIM-20 | test (`ptsim-qemu-model`, at release, seen failing on `csr.asm` and |  |
+| 0.3:E18.T57 | ptsim and the generated decoder | change | REQ-23 (new); SPEC-SIM-1 to SPEC-SIM-8 (new); SPEC-MF-97 | test (`ptsim-cli`, `ptsim-decodetree`, `ptsim-decode-qemu`; step 1 by the |  |
+| 0.3:E18.T58 | The generated translator and CPU state | change | REQ-23 (extended); SPEC-SIM-9 (changed); SPEC-SIM-10 to SPEC-SIM-17 (new) | test (`ptsim-cli`: the target folder as golden files, `--name`, an untranslatable |  |
+| 0.3:E18.T59 | Exceptions, SPRs and privilege from the system file | change | REQ-23; SPEC-SIM-14, SPEC-SIM-15, SPEC-SIM-16, SPEC-SIM-19, SPEC-SIM-20, | test (`ptsim-qemu-model`, at release; `ptsim-cli`'s `traps.json` and |  |
+| 0.3:E18.T60 | or1ka in QEMU's build, its board and the three-way check | change | REQ-23 (extended); SPEC-SIM-9 (changed); SPEC-SIM-18, SPEC-SIM-19 (new) | test (`ptsim-cli`: the board and configuration as golden files, a device with no |  |
+| 0.3:E18.T62 | The interface, software and testing design review before 0.3.3's release | change | SPEC-SIM-2, SPEC-SIM-9, SPEC-BSP-1, SPEC-BSP-4, CLI-45 and the format-2 | test (`ptbsp-cli`, `ptsim-cli`, `test_machine_file`, `cli-options`, |  |
+| 0.3:E18.T63 | Interrupts and the SPRs' side effects in the generated targets | change | REQ-23; SPEC-SYS-3, SPEC-SYS-4, SPEC-SYS-9, SPEC-SEM-30, SPEC-SIM-19, SPEC-SIM-20, SPEC-SIM-21, SPEC-SIM-23 | test_machine_file; semantics-or1k; semantics-rv32i; semantics-rv32i-known; ptsim-cli; ptbsp-run-or1k-uart; ptbsp-run-rv32i-uart; ptbsp-run-rv32i-software; ptsim-qemu-model |  |
+| 0.3:E18.T64 | The board sets the CPU's reset address | change | REQ-23; SPEC-BRD-5, SPEC-SIM-19, SPEC-SIM-21 | test_machine_file; ptsim-cli; validate-kit; ptsim-qemu-model |  |
+| 0.3:E25.T50 | Check stages: static checks first, the slowest checks at release | change | none: the project's checks, not ptasm | inspection; `verify.sh` runs below |  |
+| 0.3:E25.T68 | A --lint-only option in verify.sh | change | none: the project's own check | inspection and use: `--lint-only` failed on a planted clang-tidy |  |
+| 0.3:E25.T70 | Valgrind at the release tier only | change | none: the project's own check | inspection: `ctest -N -LE '^release$'` selects 160 of the `test` |  |
+| 0.3:E25.T72 | The compilers ptasm needs, named and checked | change | none: the build's prerequisites | test (a fresh configure: GCC 12 stops with the message; GCC 15 and |  |
+| 0.3:E26.T51 | SECURITY.md links private vulnerability reporting and the issues page | change | none: the repository's reporting policy, not ptasm | inspection |  |
+| 0.3:E26.T52 | Dependabot for the workflows' pinned actions | change | none: the repository's tooling and process, not ptasm | inspection |  |
+| 0.3:E26.T53 | Signed release assets | change | none: the release process and its documents, not ptasm | inspection |  |
+| 0.3:E26.T54 | CodeQL on each push | change | none: the repository's checks, not ptasm | inspection; the workflow's run on GitHub after the push |  |
+| 0.3:E26.T55 | The golden ELF recorded as a test fixture | change | none: the test suite's documentation, not ptasm | inspection; the README's regeneration command, run, gives a file |  |
+| 0.3:E26.T56 | The Best Practices answers, for the user | change | none: the project's public record, not ptasm | inspection |  |
+| 0.3:E26.T61 | SECURITY.md says how soon a report is acknowledged | change | none: the repository's reporting policy, not ptasm | inspection |  |
+| 0.3:E26.T65 | Interim snapshots in the public repository | change | none: the release procedure | inspection (the release procedure and the Best Practices answer) |  |
+| 0.3:E26.T66 | Compiler warning flags on ptasm's own sources | change | none: the build's own flags | test (the `test` preset's build with `-Werror`, seen failing on an |  |
+
 ## 0.3.2
 
 | ID | Title | Type | Requirements | Verified by | Output |

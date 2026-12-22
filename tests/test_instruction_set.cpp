@@ -8,6 +8,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ptasm/cpu/Form.h"
@@ -56,7 +57,7 @@ constexpr int kNegativeLsb = -20;
 } // namespace
 
 // SPEC-MF-48, SPEC-MF-49, SPEC-MF-50, SPEC-MF-53, SPEC-MF-82, SPEC-MF-83, SPEC-MF-85, SPEC-MF-87, SPEC-MF-88
-TEST_CASE("A family-based cpu.json loads with no problems") {
+TEST_CASE("A family-based machine file loads with no problems") {
     std::vector<std::string> problems;
     ptasm::InstructionSet const set = loadSet(readJson("tests/fixtures/family-cpu.json"), problems);
     CHECK(joined(problems) == "");
@@ -68,7 +69,7 @@ TEST_CASE("A family-based cpu.json loads with no problems") {
 }
 
 // The proof that the migration script says exactly what each of today's
-// cpu.json files says: every rule, several register/number samples,
+// machine files says: every rule, several register/number samples,
 // identical bytes. AMD64 isn't here: its `MOV r32, imm32` writes the
 // register over the opcode's low bits (B8+r), which the script reports
 // as an overlap rather than converting.
@@ -146,7 +147,7 @@ TEST_CASE("Load-time checks name what's wrong") {
     };
     std::vector<Case> const cases = {
         {R"({"formats": {"two": {"size": 2, "fields": ["opcode", "mode", "src", "dst"]}}})",
-         "format 'two': bit 6 belongs to no field or unused range"},
+         "format 'two': bit 6 belongs to no field or reserved range"},
         {R"({"formats": {"one": {"size": 2, "fields": ["opcode", "mode", "dst"], "unused": ["6-2"]}}})",
          "format 'one': bit 2 is claimed twice"},
         {R"({"fields": {"dir": {"build": "con", "bits": 1, "lsb": 6}}})",
@@ -171,6 +172,59 @@ TEST_CASE("Load-time checks name what's wrong") {
         loadSet(json, problems);
         std::string const reported = joined(problems);
         CHECK_MESSAGE(reported.find(testCase.expected) != std::string::npos, std::string(testCase.expected), " -- got: ", reported);
+    }
+}
+
+// SPEC-MF-66, SPEC-MF-97
+TEST_CASE("Reserved bits: \"zeros\" must be zero, \"ignored\" don't matter, \"unused\" reads as \"zeros\"") {
+    Json const base = readJson("tests/fixtures/family-cpu.json");
+    using Ranges = std::vector<std::pair<int, int>>;
+    std::vector<uint8_t> const expected = [&] {
+        std::vector<std::string> problems;
+        ptasm::InstructionSet const set = loadSet(base, problems);
+        std::vector<uint8_t> bytes;
+        std::string problem;
+        REQUIRE(set.encode(*set.find("INC", "reg"), {{.registers = {5}, .numbers = {}}}, bytes, problem));
+        return bytes;
+    }();
+
+    SUBCASE("both kinds, kept apart, encoded as 0") {
+        Json json = base;
+        json.merge_patch(Json::parse(R"({"formats": {"one": {"unused": null, "zeros": ["6-5"], "ignored": ["4-3"]}}})"));
+        std::vector<std::string> problems;
+        ptasm::InstructionSet const set = loadSet(json, problems);
+        REQUIRE(joined(problems).empty());
+        const ptasm::Encoding* encoding = set.find("INC", "reg");
+        REQUIRE(encoding != nullptr);
+        CHECK(encoding->format.zeros == Ranges{{5, 6}});
+        CHECK(encoding->format.ignored == Ranges{{3, 4}});
+        std::vector<uint8_t> bytes;
+        std::string problem;
+        REQUIRE(set.encode(*encoding, {{.registers = {5}, .numbers = {}}}, bytes, problem));
+        CHECK(bytes == expected);
+    }
+    SUBCASE("\"unused\" is \"zeros\"") {
+        std::vector<std::string> problems;
+        ptasm::InstructionSet const set = loadSet(base, problems);
+        REQUIRE(joined(problems).empty());
+        const ptasm::Encoding* encoding = set.find("INC", "reg");
+        REQUIRE(encoding != nullptr);
+        CHECK(encoding->format.zeros == Ranges{{3, 6}});
+        CHECK(encoding->format.ignored.empty());
+    }
+    SUBCASE("a bit is one kind or the other") {
+        Json json = base;
+        json.merge_patch(Json::parse(R"({"formats": {"one": {"unused": null, "zeros": ["6-4"], "ignored": ["4-3"]}}})"));
+        std::vector<std::string> problems;
+        loadSet(json, problems);
+        CHECK(joined(problems).find("format 'one': bit 4 is claimed twice") != std::string::npos);
+    }
+    SUBCASE("a range written wrong names its key") {
+        Json json = base;
+        json.merge_patch(Json::parse(R"({"formats": {"one": {"unused": null, "zeros": ["6-5"], "ignored": ["3-4x"]}}})"));
+        std::vector<std::string> problems;
+        loadSet(json, problems);
+        CHECK(joined(problems).find(R"("ignored" ranges are written "high-low")") != std::string::npos);
     }
 }
 
@@ -219,7 +273,7 @@ TEST_CASE("Mode parts, and the | shorthand") {
 }
 
 // SPEC-MF-67, SPEC-MF-91
-TEST_CASE("Forms: every cpu.json form parses, prints back as written, and finds its encoding") {
+TEST_CASE("Forms: every machine file form parses, prints back as written, and finds its encoding") {
     for (const char* cpu : {"machines/AMD64.json", "machines/I386.json", "machines/MSP430.json",
                             "machines/SAP-1.json", "machines/TESTCPU-0.json", "machines/RV32I.json", "machines/OR1K.json",
                             "tests/fixtures/address-parts-cpu.json", "tests/fixtures/family-cpu.json"}) {
@@ -357,6 +411,6 @@ TEST_CASE("A field with a negative lsb is reported and left out, not indexed (is
     std::vector<std::string> problems;
     loadSet(json, problems); // under ASan, an out-of-bounds write before the fix
     CHECK(joined(problems).find(R"(field 'dst': needs 1-64 "bits", "lsb" >= 0)") != std::string::npos);
-    CHECK(joined(problems).find("belongs to no field or unused range") != std::string::npos);
+    CHECK(joined(problems).find("belongs to no field or reserved range") != std::string::npos);
 }
 

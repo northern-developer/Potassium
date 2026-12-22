@@ -11,7 +11,7 @@ pipeline, and 0.1:E4.T1 holds the design history.
 
 Every output format is written from the same `Bom`, so `bin`, `hex`,
 `srec`, `elf` and the listing always agree about addresses and bytes.
-A writer needs nothing but a `Bom` -- no parser, no cpu.json encodings,
+A writer needs nothing but a `Bom` -- no parser, no machine file encodings,
 no command line -- so a hand-built `Bom` unit-tests any writer.
 
 ## Structures
@@ -62,7 +62,7 @@ Bom
 - **`Relocation`**: `size` bytes at `offset` (from the start of its
   line's bytes) that need `symbol`'s final value. `kind` is the
   `elf.relocations` key looked up (`"addr32"`, `"pcrel32:call"`), `type`
-  the ELF type found (empty if the cpu.json has none), `addend` the
+  the ELF type found (empty if the machine file has none), `addend` the
   constant part (for a PC-relative one, including the distance from the
   field to the PC). `absolute` marks an `addr` field or data slot;
   `aligned` is false for a field that isn't whole, byte-aligned bytes.

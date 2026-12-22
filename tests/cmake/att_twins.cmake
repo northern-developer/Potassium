@@ -2,7 +2,7 @@
 # AT&T twin (the same name, .s; scripts/to_att.py writes one) must give the
 # same result in every format -- the same exit status, and byte-identical
 # output when it succeeds. Also the AT&T front end's golden coverage: the
-# Intel files' outputs are the reference. A twin's cpu.json is
+# Intel files' outputs are the reference. A twin's machine file is
 # DATA/<name>.json.
 # Expects PTASM, EXAMPLES, DATA and WORK to be set with -D.
 

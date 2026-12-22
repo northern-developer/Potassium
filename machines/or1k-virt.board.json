@@ -1,7 +1,8 @@
 {
   "$schema": "./board_schema.json",
-  "format": 1,
-  "processor": "OR1K",
+  "kind": "board",
+  "schemaVersion": 2,
+  "machine": "OR1K",
   "cpus": 1,
   "clockHz": 20000000,
   "memory": {
@@ -10,8 +11,8 @@
   "devices": {
     "uart0": {
       "type": "ns16550a", "base": "0x90000000", "size": "0x100",
-      "irq": { "to": "cpu.external", "line": 2 },
-      "props": { "clockHz": 20000000 }
+      "interrupts": { "to": "cpu.external", "line": 2 },
+      "properties": { "clockHz": 20000000 }
     },
     "test": { "type": "sifive_test", "base": "0x96000000" }
   },

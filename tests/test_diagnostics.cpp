@@ -15,7 +15,7 @@ TEST_CASE("Diagnostics: no-line messages first in report order, then by line and
     std::ostringstream out;
     Diagnostics diagnostics(out);
     diagnostics.setSourceName("a.asm");
-    diagnostics.setConfigName("cpu.json");
+    diagnostics.setConfigName("machine file");
     diagnostics.error(9, "nine");
     diagnostics.warning(2, "two, advice");
     diagnostics.configError("config first");
@@ -24,7 +24,7 @@ TEST_CASE("Diagnostics: no-line messages first in report order, then by line and
     diagnostics.systemError("system second");
     diagnostics.encodingError(2, "two, encoding");
     diagnostics.flush();
-    CHECK(out.str() == "cpu.json: error: config first\n"
+    CHECK(out.str() == "machine file: error: config first\n"
                        "ptasm: fatal error: system second\n"
                        "a.asm:2: warning: two, advice\n"
                        "a.asm:2: error: two, no column\n"
@@ -132,7 +132,7 @@ TEST_CASE("Diagnostics: the levels, each with its RFC 5424 number; a note follow
     {
         Diagnostics diagnostics(text);
         diagnostics.setSourceName("a.asm");
-        diagnostics.setConfigName("cpu.json");
+        diagnostics.setConfigName("machine file");
         diagnostics.configFatal("unreadable");
         diagnostics.error(4, "'x' is already defined");
         diagnostics.note("'x' is first defined here", 2);
@@ -142,7 +142,7 @@ TEST_CASE("Diagnostics: the levels, each with its RFC 5424 number; a note follow
         CHECK(diagnostics.errorCount() == 3);
         CHECK(diagnostics.warningCount() == 0);
     }
-    CHECK(text.str() == "cpu.json: fatal error: unreadable\n"
+    CHECK(text.str() == "machine file: fatal error: unreadable\n"
                         "a.asm:4: error: 'x' is already defined\n"
                         "a.asm:2: note: 'x' is first defined here\n"
                         "a.asm:5: error: MOV has no 'imm' form\n"

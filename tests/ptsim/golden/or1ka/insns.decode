@@ -1,0 +1,60 @@
+# The decoder for OR1K.json, for QEMU's decodetree, written by ptsim; don't edit it.
+# SPDX-License-Identifier: MIT
+# The machine file it was written from keeps its own licence.
+#
+# 32-bit instructions.
+
+%mtspr_k 21:5 0:11
+%n26 0:s26 !function=ex_shift_2
+%store_imm 21:s5 0:11
+
+l_add 111000 rD:5 rA:5 rB:5 - 00 ---- 0000
+l_addc 111000 rD:5 rA:5 rB:5 - 00 ---- 0001
+l_addi 100111 rD:5 rA:5 imm16:s16
+l_addic 101000 rD:5 rA:5 imm16:s16
+l_and 111000 rD:5 rA:5 rB:5 - 00 ---- 0011
+l_andi 101001 rD:5 rA:5 k16:16
+l_bf 000100 .......................... %n26
+l_bnf 000011 .......................... %n26
+l_j 000000 .......................... %n26
+l_jal 000001 .......................... %n26
+l_jalr 010010 ---------- rB:5 -----------
+l_jr 010001 ---------- rB:5 -----------
+l_lbs 100100 rD:5 rA:5 imm16:s16
+l_lbz 100011 rD:5 rA:5 imm16:s16
+l_lhs 100110 rD:5 rA:5 imm16:s16
+l_lhz 100101 rD:5 rA:5 imm16:s16
+l_lws 100010 rD:5 rA:5 imm16:s16
+l_lwz 100001 rD:5 rA:5 imm16:s16
+l_mfspr 101101 rD:5 rA:5 k16_plain:16
+l_movhi 000110 rD:5 ---- 0 movhi_k:16
+l_mtspr 110000 ..... rA:5 rB:5 ........... %mtspr_k
+l_mul 111000 rD:5 rA:5 rB:5 - 11 ---- 0110
+l_nop 00010101 -------- k16_plain:16
+l_or 111000 rD:5 rA:5 rB:5 - 00 ---- 0100
+l_ori 101010 rD:5 rA:5 k16:16
+l_rfe 001001 --------------------------
+l_sb 110110 ..... rA:5 rB:5 ........... %store_imm
+l_sfeq 11100100000 rA:5 rB:5 -----------
+l_sfges 11100101011 rA:5 rB:5 -----------
+l_sfgeu 11100100011 rA:5 rB:5 -----------
+l_sfgts 11100101010 rA:5 rB:5 -----------
+l_sfgtu 11100100010 rA:5 rB:5 -----------
+l_sfles 11100101101 rA:5 rB:5 -----------
+l_sfleu 11100100101 rA:5 rB:5 -----------
+l_sflts 11100101100 rA:5 rB:5 -----------
+l_sfltu 11100100100 rA:5 rB:5 -----------
+l_sfne 11100100001 rA:5 rB:5 -----------
+l_sh 110111 ..... rA:5 rB:5 ........... %store_imm
+l_sll 111000 rD:5 rA:5 rB:5 - 0000 -- 1000
+l_slli 101110 rD:5 rA:5 -------- 00 shift_l:6
+l_sra 111000 rD:5 rA:5 rB:5 - 0010 -- 1000
+l_srai 101110 rD:5 rA:5 -------- 10 shift_l:6
+l_srl 111000 rD:5 rA:5 rB:5 - 0001 -- 1000
+l_srli 101110 rD:5 rA:5 -------- 01 shift_l:6
+l_sub 111000 rD:5 rA:5 rB:5 - 00 ---- 0010
+l_sw 110101 ..... rA:5 rB:5 ........... %store_imm
+l_sys 0010000000000000 k16_plain:16
+l_trap 0010000100000000 k16_plain:16
+l_xor 111000 rD:5 rA:5 rB:5 - 00 ---- 0101
+l_xori 101011 rD:5 rA:5 imm16:s16

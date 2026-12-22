@@ -1,7 +1,8 @@
 {
   "$schema": "./system_schema.json",
-  "format": 1,
-  "cpu": "OR1K",
+  "kind": "system",
+  "schemaVersion": 2,
+  "machine": "OR1K",
   "exceptions": {
     "bus_error": { "number": 2, "vector": "0x200", "priority": 9, "pc": "this", "address": "data", "raisedBy": ["memory"] },
     "data_page_fault": { "number": 3, "vector": "0x300", "priority": 8, "pc": "this", "address": "data", "raisedBy": ["memory"] },
@@ -20,56 +21,59 @@
   "registers": {
     "PC": { "reset": "0x100" },
     "VR": {
-      "space": "spr", "index": 0, "readOnly": true, "access": { "read": "supervisor" },
-      "fields": { "VER": { "bits": [31, 24] }, "CFG": { "bits": [23, 16] }, "UVRP": { "bits": [6, 6] }, "REV": { "bits": [5, 0] } }
+      "space": "spr", "index": 0, "access": "r", "privilege": { "read": "supervisor" },
+      "fields": { "VER": { "bits": 8, "lsb": 24 }, "CFG": { "bits": 8, "lsb": 16 }, "UVRP": { "bits": 1, "lsb": 6 }, "REV": { "bits": 6, "lsb": 0 } }
     },
     "UPR": {
-      "space": "spr", "index": 1, "readOnly": true, "access": { "read": "supervisor" },
+      "space": "spr", "index": 1, "access": "r", "privilege": { "read": "supervisor" },
       "fields": {
-        "UP": { "bits": [0, 0] }, "DCP": { "bits": [1, 1] }, "ICP": { "bits": [2, 2] }, "DMP": { "bits": [3, 3] },
-        "IMP": { "bits": [4, 4] }, "MP": { "bits": [5, 5] }, "DUP": { "bits": [6, 6] }, "PCUP": { "bits": [7, 7] },
-        "PICP": { "bits": [8, 8] }, "PMP": { "bits": [9, 9] }, "TTP": { "bits": [10, 10] }, "CUP": { "bits": [31, 24] }
+        "UP": { "bits": 1, "lsb": 0 }, "DCP": { "bits": 1, "lsb": 1 }, "ICP": { "bits": 1, "lsb": 2 }, "DMP": { "bits": 1, "lsb": 3 },
+        "IMP": { "bits": 1, "lsb": 4 }, "MP": { "bits": 1, "lsb": 5 }, "DUP": { "bits": 1, "lsb": 6 }, "PCUP": { "bits": 1, "lsb": 7 },
+        "PICP": { "bits": 1, "lsb": 8 }, "PMP": { "bits": 1, "lsb": 9 }, "TTP": { "bits": 1, "lsb": 10 }, "CUP": { "bits": 8, "lsb": 24 }
       }
     },
     "CPUCFGR": {
-      "space": "spr", "index": 2, "readOnly": true, "access": { "read": "supervisor" },
+      "space": "spr", "index": 2, "access": "r", "privilege": { "read": "supervisor" },
       "fields": {
-        "NSGF": { "bits": [3, 0] }, "CGF": { "bits": [4, 4] }, "OB32S": { "bits": [5, 5] }, "OB64S": { "bits": [6, 6] },
-        "OF32S": { "bits": [7, 7] }, "OF64S": { "bits": [8, 8] }, "OV64S": { "bits": [9, 9] }, "ND": { "bits": [10, 10] },
-        "AVRP": { "bits": [11, 11] }, "EVBARP": { "bits": [12, 12] }, "ISRP": { "bits": [13, 13] }, "AECSRP": { "bits": [14, 14] }
+        "NSGF": { "bits": 4, "lsb": 0 }, "CGF": { "bits": 1, "lsb": 4 }, "OB32S": { "bits": 1, "lsb": 5 }, "OB64S": { "bits": 1, "lsb": 6 },
+        "OF32S": { "bits": 1, "lsb": 7 }, "OF64S": { "bits": 1, "lsb": 8 }, "OV64S": { "bits": 1, "lsb": 9 }, "ND": { "bits": 1, "lsb": 10 },
+        "AVRP": { "bits": 1, "lsb": 11 }, "EVBARP": { "bits": 1, "lsb": 12 }, "ISRP": { "bits": 1, "lsb": 13 }, "AECSRP": { "bits": 1, "lsb": 14 }
       }
     },
-    "NPC": { "space": "spr", "index": 16, "access": { "read": "supervisor", "write": "supervisor" }, "effects": ["jump"] },
+    "NPC": { "space": "spr", "index": 16, "privilege": { "read": "supervisor", "write": "supervisor" }, "effects": ["jump"] },
     "SR": {
-      "access": { "read": "supervisor", "write": "supervisor" },
+      "privilege": { "read": "supervisor", "write": "supervisor" },
       "reset": "0x8001",
       "effects": ["modeChange", "interruptRecheck"],
       "fields": {
-        "SM": { "bits": [0, 0] }, "TEE": { "bits": [1, 1] }, "IEE": { "bits": [2, 2] }, "DCE": { "bits": [3, 3] },
-        "ICE": { "bits": [4, 4] }, "DME": { "bits": [5, 5] }, "IME": { "bits": [6, 6] }, "LEE": { "bits": [7, 7] },
-        "CE": { "bits": [8, 8] }, "F": { "bits": [9, 9] }, "CY": { "bits": [10, 10] }, "OV": { "bits": [11, 11] },
-        "OVE": { "bits": [12, 12] }, "DSX": { "bits": [13, 13] }, "EPH": { "bits": [14, 14] }, "FO": { "bits": [15, 15], "fixed": 1 },
-        "SUMRA": { "bits": [16, 16] }, "CID": { "bits": [31, 28] }
+        "SM": { "bits": 1, "lsb": 0 }, "TEE": { "bits": 1, "lsb": 1 }, "IEE": { "bits": 1, "lsb": 2 }, "DCE": { "bits": 1, "lsb": 3 },
+        "ICE": { "bits": 1, "lsb": 4 }, "DME": { "bits": 1, "lsb": 5 }, "IME": { "bits": 1, "lsb": 6 }, "LEE": { "bits": 1, "lsb": 7 },
+        "CE": { "bits": 1, "lsb": 8 }, "F": { "bits": 1, "lsb": 9 }, "CY": { "bits": 1, "lsb": 10 }, "OV": { "bits": 1, "lsb": 11 },
+        "OVE": { "bits": 1, "lsb": 12 }, "DSX": { "bits": 1, "lsb": 13 }, "EPH": { "bits": 1, "lsb": 14 }, "FO": { "bits": 1, "lsb": 15, "fixed": 1 },
+        "SUMRA": { "bits": 1, "lsb": 16 }, "CID": { "bits": 4, "lsb": 28 }
       }
     },
-    "PPC": { "space": "spr", "index": 18, "readOnly": true, "access": { "read": "supervisor" } },
-    "EPCR": { "access": { "read": "supervisor", "write": "supervisor" } },
-    "EEAR": { "space": "spr", "index": 48, "access": { "read": "supervisor", "write": "supervisor" } },
-    "ESR": { "access": { "read": "supervisor", "write": "supervisor" } },
-    "PICMR": { "space": "spr", "index": "0x4800", "access": { "read": "supervisor", "write": "supervisor" }, "effects": ["interruptRecheck"] },
-    "PICSR": { "space": "spr", "index": "0x4802", "access": { "read": "supervisor", "write": "supervisor" }, "effects": ["levelStatus"] },
+    "PPC": { "space": "spr", "index": 18, "access": "r", "effects": ["previousPc"], "privilege": { "read": "supervisor" } },
+    "EPCR": { "privilege": { "read": "supervisor", "write": "supervisor" } },
+    "EEAR": { "space": "spr", "index": 48, "privilege": { "read": "supervisor", "write": "supervisor" } },
+    "ESR": { "privilege": { "read": "supervisor", "write": "supervisor" } },
+    "PICMR": { "space": "spr", "index": "0x4800", "privilege": { "read": "supervisor", "write": "supervisor" }, "effects": ["interruptRecheck"] },
+    "PICSR": { "space": "spr", "index": "0x4802", "privilege": { "read": "supervisor", "write": "supervisor" }, "effects": ["levelStatus"] },
     "TTMR": {
-      "space": "spr", "index": "0x5000", "access": { "read": "supervisor", "write": "supervisor" }, "effects": ["timerControl"],
+      "space": "spr", "index": "0x5000", "privilege": { "read": "supervisor", "write": "supervisor" }, "effects": ["timerControl"],
       "fields": {
-        "TP": { "bits": [27, 0] }, "IP": { "bits": [28, 28] }, "IE": { "bits": [29, 29] },
-        "M": { "bits": [31, 30], "values": { "disabled": 0, "restart": 1, "oneShot": 2, "continuous": 3 } }
+        "TP": { "bits": 28, "lsb": 0 }, "IP": { "bits": 1, "lsb": 28 }, "IE": { "bits": 1, "lsb": 29 },
+        "M": { "bits": 2, "lsb": 30, "values": { "disabled": 0, "restart": 1, "oneShot": 2, "continuous": 3 } }
       }
     },
-    "TTCR": { "space": "spr", "index": "0x5001", "access": { "read": "supervisor", "write": "supervisor" }, "effects": ["timerControl"] }
+    "TTCR": { "space": "spr", "index": "0x5001", "privilege": { "read": "supervisor", "write": "supervisor" }, "effects": ["timerControl"] }
   },
   "interrupts": {
-    "tick": { "raises": "tick", "enable": ["SR.TEE"], "pending": "TTMR.IP" },
-    "external": { "raises": "interrupt", "lines": 32, "enable": ["SR.IEE", "PICMR"], "pending": "PICSR" }
+    "tick": {
+      "raises": "tick", "priority": 1, "enable": ["SR.TEE"], "pending": "TTMR.IP",
+      "timer": { "count": "TTCR", "compare": "TTMR.TP", "mode": "TTMR.M", "enable": "TTMR.IE" }
+    },
+    "external": { "raises": "interrupt", "priority": 2, "lines": 32, "enable": ["SR.IEE", "PICMR"], "pending": "PICSR" }
   },
   "privilege": {
     "mode": "SR.SM",

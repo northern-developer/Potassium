@@ -2,6 +2,7 @@
 #include "ptasm/assembler/Bom.h"
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/cpu/Machine.h"
+#include "ptasm/util/Bits.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -9,23 +10,14 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace {
 
-constexpr int kMaxAddressBits = 64;
+using ptasm::outsideAddressSpace;
+
 constexpr unsigned kBitsPerByte = 8;
 constexpr unsigned kByteMask = 0xFF;
-
-// Whether bytes [first, end) leave the CPU's address space -- already
-// reported while assembling, so a format check skips the line.
-bool outsideAddressSpace(int64_t first, int64_t end, int addressBits) {
-    if (first < 0 || end < first) {
-        return true;
-    }
-    return addressBits < kMaxAddressBits && std::cmp_greater(end, uint64_t{1} << static_cast<unsigned>(addressBits));
-}
 
 } // namespace
 

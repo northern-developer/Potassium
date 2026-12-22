@@ -241,6 +241,23 @@ that ends the run with which trap it was.
 - **Refined by:** `SPEC-BSP-9`, `SPEC-BSP-10`
 - **From:** DESIGN §1; UC5; plan 0.3:E6.T3
 
+### REQ-23: An emulator's decoder from the same file
+
+[REQ-23] From a machine file, a third tool, `ptsim`, writes an
+emulator's decoder for the CPU it describes, reading the file as ptasm
+checks it, so the emulator decodes every instruction ptasm encodes as
+that instruction: one pattern per instruction, each bit fixed, reserved
+(must be zero, or doesn't matter) or an operand's, as the file says; and
+nothing written when the file can't be decoded that way. It writes the
+emulator's translator and CPU state from the file's semantics and
+register list, so a program runs on the emulator as the semantics say,
+its exceptions, privilege and special registers from the system file,
+the emulator's board from a board file, and the registers as a debugger
+sees them from the file's `debug.gdb`.
+
+- **Refined by:** `SPEC-SIM-1`, `SPEC-SIM-2`, `SPEC-SIM-3`, `SPEC-SIM-4`, `SPEC-SIM-5`, `SPEC-SIM-6`, `SPEC-SIM-7`, `SPEC-SIM-8`, `SPEC-SIM-9`, `SPEC-SIM-10`, `SPEC-SIM-11`, `SPEC-SIM-12`, `SPEC-SIM-13`, `SPEC-SIM-14`, `SPEC-SIM-15`, `SPEC-SIM-16`, `SPEC-SIM-17`, `SPEC-SIM-18`, `SPEC-SIM-19`, `SPEC-SIM-20`, `SPEC-SIM-21`, `SPEC-SIM-22`, `SPEC-SIM-23`
+- **From:** DESIGN §1; plan 0.3:E18.T57, 0.3:E18.T58, 0.3:E18.T59, 0.3:E18.T60
+
 ## Retired requirement IDs
 
 None yet.

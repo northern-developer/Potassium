@@ -11,14 +11,14 @@
 #include "ptasm/cpu/Machine.h"
 #include "ptasm/cpu/MachineFile.h"
 
-/// The operand-count limit's valid range (cpu.json "maxOperands"). The
+/// The operand-count limit's valid range (machine file "maxOperands"). The
 /// upper bound is one ASCII digit, as the "op<N>" operand names allow; the
 /// lower bound is the historical minimum of two operand slots.
 constexpr int kMinOperandsLimit = 2;
 constexpr int kMaxOperandsLimit = 9;
 constexpr int kDefaultMaxOperands = 3;
 
-/// How a CPU's instructions are encoded: the cpu.json's fields, forms and
+/// How a CPU's instructions are encoded: the machine file's fields, forms and
 /// operand limit. Read-only once loaded; passed by const reference to
 /// everything that encodes or lists forms.
 class Cpu {
@@ -34,7 +34,7 @@ private:
 	int operandLimit = kDefaultMaxOperands;
 };
 
-/// A cpu.json, split into its two halves: the Cpu stays with the caller,
+/// A machine file, split into its two halves: the Cpu stays with the caller,
 /// the Machine moves into the Bom.
 struct LoadedCpu {
 	Cpu cpu; ///< the instruction set: stays with the caller
@@ -56,12 +56,12 @@ struct LoadedCpu {
 	nlohmann::json json;
 };
 
-/// Reads a parsed cpu.json, reporting every problem through
+/// Reads a parsed machine file, reporting every problem through
 /// `diagnostics.configError` (an error, or a warning under -w). The result
 /// is usable either way.
 LoadedCpu loadCpu(const nlohmann::json& json, Diagnostics& diagnostics);
 
-/// Reads a cpu.json file and the files it includes (readMachineFile).
+/// Reads a machine file and the files it includes (readMachineFile).
 /// Nothing only when it can't be used at all (unreadable, a directory,
 /// invalid JSON, an include cycle, a fragment), reported as configFatal.
 std::optional<LoadedCpu> loadCpuFile(const std::string& path, Diagnostics& diagnostics,

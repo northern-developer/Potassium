@@ -42,7 +42,9 @@ once, so a build from between releases never claims a released number.
 Each published release is a baseline:
 
 - **A tag**, `v<V.R.m>`, signed from 0.2.5 with the maintainer's SSH key
-  (`docs/qualification/allowed_signers`); `git tag -v` checks it.
+  (`docs/qualification/allowed_signers`); `git tag -v` checks it. From
+  0.3.1 the GitHub Release's files are signed with the same key, each
+  `.sig` beside its file (`SECURITY.md`, "Checking a download").
 - **The release's commit** carries the CHANGELOG entry with its date,
   the plan marked published, and from 0.2.5 its verification report
   (`docs/qualification/VERIFICATION-REPORT.md`), so the commit says

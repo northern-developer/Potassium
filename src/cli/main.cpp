@@ -27,7 +27,6 @@
 #include "ptasm/cpu/Cpu.h"
 #include "ptasm/cpu/SystemFile.h"
 #include "ptasm/cpu/BoardFile.h"
-#include "ptasm/cpu/MachineFiles.h"
 #include "ptasm/cpu/InstructionSet.h"
 #include "ptasm/cpu/Machine.h"
 #include "ptasm/cpu/MachineFile.h"
@@ -37,6 +36,8 @@
 #include "ptasm/writers/ListingWriter.h"
 #include "ptasm/assembler/SourceMap.h"
 #include "ptasm/assembler/Syntax.h"
+#include "ptasm/cpu/FileKind.h"
+#include "ptasm/util/Files.h"
 
 namespace {
 
@@ -274,20 +275,21 @@ int runMachineOnly(const Options& options, Diagnostics& diagnostics) {
     return options.checkSystem ? runCheckSystem(options, diagnostics) : runDumpMachine(options, diagnostics);
 }
 
-// --tidy-machine: the file, tidied, to stdout; never over the file.
-int runTidyMachine(const Options& options, Diagnostics& diagnostics) {
+// --tidy-machine, --tidy-system, --tidy-board: the file, tidied at schema
+// version 2, to stdout; never over the file.
+int runTidy(const Options& options, Diagnostics& diagnostics) {
     std::error_code error;
-    std::ifstream stream(options.tidyMachinePath);
-    if (!stream.is_open() || std::filesystem::is_directory(options.tidyMachinePath, error)) {
-        diagnostics.systemError("machine file '" + options.tidyMachinePath +
-                                "': " + ptasm::openFailureReason(options.tidyMachinePath));
+    std::string const what = ptasm::kindTitle(options.tidyKind);
+    std::ifstream stream(options.tidyPath);
+    if (!stream.is_open() || std::filesystem::is_directory(options.tidyPath, error)) {
+        diagnostics.systemError(what + " '" + options.tidyPath + "': " + ptasm::openFailureReason(options.tidyPath));
         return 1;
     }
     std::string const text{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
     std::string problem;
-    std::optional<std::string> const tidy = tidyMachine(text, problem);
+    std::optional<std::string> const tidy = ptasm::tidyFile(text, options.tidyKind, problem);
     if (!tidy) {
-        diagnostics.systemError("machine file '" + options.tidyMachinePath + "': not JSON: " + problem);
+        diagnostics.systemError(what + " '" + options.tidyPath + "': " + problem);
         return 1;
     }
     std::cout << *tidy;
@@ -431,8 +433,8 @@ int run(const Options& options, Diagnostics& diagnostics) {
     if (options.isa) {
         return runIsaMode(options, diagnostics);
     }
-    if (!options.tidyMachinePath.empty()) {
-        return runTidyMachine(options, diagnostics);
+    if (!options.tidyPath.empty()) {
+        return runTidy(options, diagnostics);
     }
     if (options.dumpMachine || options.dumpForms || options.checkSystem || !options.checkBoardPath.empty()) {
         return runMachineOnly(options, diagnostics);
@@ -445,7 +447,7 @@ int run(const Options& options, Diagnostics& diagnostics) {
         return 1;
     }
 
-    // A broken cpu.json would only produce a cascade of follow-on errors,
+    // A broken machine file would only produce a cascade of follow-on errors,
     // so stop here if it has any.
     auto const sourceMap = std::make_shared<SourceMap>();
     std::optional<LoadedCpu> loaded = loadCpuFile(options.cpuPath, diagnostics, options.model);

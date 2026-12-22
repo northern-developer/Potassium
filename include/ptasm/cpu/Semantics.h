@@ -81,4 +81,8 @@ std::optional<std::vector<SemNode>> resolveOperands(const std::vector<SemNode>& 
 /// register ("" when none).
 SemFacts workOut(const std::vector<SemNode>& statements, const SemanticsScope& scope, const std::string& link);
 
+/// Each name `node`'s `trap(name)` calls raise, appended to `traps` in the
+/// order first seen, each once.
+void collectTraps(const SemNode& node, std::vector<std::string>& traps);
+
 } // namespace ptasm

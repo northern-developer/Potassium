@@ -1,5 +1,7 @@
 #include "ptasm/cpu/MachineFile.h"
 #include "ptasm/assembler/Diagnostics.h"
+#include "ptasm/cpu/FileKind.h"
+#include "ptasm/util/Files.h"
 
 #include <nlohmann/json.hpp>
 
@@ -17,6 +19,8 @@
 
 namespace {
 
+using ptasm::openFailureReason;
+
 using Json = nlohmann::json;
 using Pointer = nlohmann::json::json_pointer;
 using Origins = std::map<std::string, std::string>;
@@ -24,20 +28,7 @@ using Origins = std::map<std::string, std::string>;
 constexpr const char* kInclude = "include";
 constexpr const char* kReplace = "replace";
 constexpr const char* kSchema = "$schema";
-constexpr const char* kFormat = "format";
 constexpr size_t kShownValueLength = 40;
-
-// Why `path` couldn't be opened for reading, for an error message.
-std::string openFailureReason(const std::string& path) {
-    std::error_code error;
-    if (!std::filesystem::exists(path, error)) {
-        return "file not found";
-    }
-    if (std::filesystem::is_directory(path, error)) {
-        return "is a directory, not a file";
-    }
-    return "could not be opened (check its permissions)";
-}
 
 // A value as a message shows it, cut short if long.
 std::string shown(const Json& value) {
@@ -189,7 +180,7 @@ private:
     void record(Merged& result, const Pointer& place, const Json& value, const std::string& shownPath,
                 const std::string& action);
     std::optional<Json> parse(const Source& source);
-    bool formatIsReadable(const Json& json, const std::string& shownPath);
+    bool versionIsReadable(const Json& json, const std::string& shownPath);
     void addIncludes(const Json& list, const Source& source, Merged& result);
     void addIncluded(Json& base, const Json& next, const Pointer& place, const Origins& nextOrigin, Merged& result,
                      const std::string& shownPath);
@@ -248,25 +239,11 @@ std::optional<Json> Merger::parse(const Source& source) {
     }
 }
 
-// A file's "format", checked before anything else in it: a later format's
-// keys would only be reported one by one as unknown.
-bool Merger::formatIsReadable(const Json& json, const std::string& shownPath) {
-    if (!json.contains(kFormat)) {
-        return true;
-    }
-    const Json& format = json.at(kFormat);
-    if (!format.is_number_integer() || format.get<long long>() < 1) {
-        diagnostics->configFatal(R"("format" must be a whole number from 1: the machine file format the file is )"
-                                 "written in, not " + shown(format),
-                                 fileOf(shownPath));
-        fatal = true;
-        return false;
-    }
-    if (format.get<long long>() > kMachineFileFormat) {
-        diagnostics->configFatal("written in machine file format " + format.dump() + "; ptasm " PTASM_VERSION
-                                 " reads format " + std::to_string(kMachineFileFormat) +
-                                     " and earlier, so it needs a later ptasm",
-                                 fileOf(shownPath));
+// A file's "kind" and "schemaVersion", checked before anything else in
+// it: a later version's keys would only be reported one by one as unknown.
+bool Merger::versionIsReadable(const Json& json, const std::string& shownPath) {
+    if (std::optional<std::string> const problem = ptasm::versionProblem(json, ptasm::FileKind::machine)) {
+        diagnostics->configFatal(*problem, fileOf(shownPath));
         fatal = true;
         return false;
     }
@@ -429,10 +406,11 @@ std::optional<Merged> Merger::merge(const Source& source) {
         problem("the top level must be an object", shownPath);
         return std::nullopt;
     }
-    if (!formatIsReadable(*parsed, shownPath)) {
+    if (!versionIsReadable(*parsed, shownPath)) {
         return std::nullopt;
     }
-    parsed->erase(kFormat); // each file's own, like "$schema"; the merged file has none
+    parsed->erase("kind"); // each file's own, like "$schema"; the merged file has neither
+    parsed->erase("schemaVersion");
     files.push_back(shownPath);
     active.push_back(canonical);
     activeShown.push_back(shownPath);

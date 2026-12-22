@@ -7,9 +7,10 @@ requested change from start to release.
 
 ## Before a pull request
 
-- **Run `scripts/verify.sh`** -- the build and tests under the `test`
-  and `asan` presets, and the golden-file check. Add `--tidy` when you
-  change C++: clang-tidy's warning counts may only go down.
+- **Run `scripts/verify.sh`** -- the repository's file checks,
+  clang-tidy on the C++ you changed (its warning counts may only go
+  down), the build and tests under the `test` and `asan` presets, and
+  the golden-file check.
 - **Keep `docs/SPEC.md` current** with any change in behavior.
 - **A change that can alter output** for a source the last release
   accepted goes under "Output changes" in `CHANGELOG.md`.

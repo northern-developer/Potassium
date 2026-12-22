@@ -2,13 +2,13 @@
 
 `ptasm` (a **P**ro**t**otype **As**se**m**bler for custom CPUs, pronounced
 "potassium") is a table-driven cross-assembler. The instruction set is not
-built in: a JSON file (a *cpu.json*) describes each target CPU's encodings,
+built in: a JSON file (a *machine file*) describes each target CPU's encodings,
 and one assembler serves every target. This document specifies ptasm's
 behavior as it stands. `plan/` tracks planned changes;
-`docs/USERS_GUIDE.md` is the shorter guide for cpu.json authors.
+`docs/USERS_GUIDE.md` is the shorter guide for machine file authors.
 
 Contents: 1 Command line · 2 Source language · 3 Operands and
-expressions · 4 Directives · 5 Sections and addresses · 6 The cpu.json
+expressions · 4 Directives · 5 Sections and addresses · 6 The machine file
 format · 7 Encoding · 8 Output formats · 9 Diagnostics · 10 Internals ·
 11 Known limitations · 12 Glossary
 
@@ -28,24 +28,25 @@ ptasm --list-machines
 | Option | Meaning | Default |
 |---|---|---|
 | [SPEC-CLI-1] `source` | Source file to assemble. | required (except `-I`) |
-| [SPEC-CLI-2] `-m`, `--machine`, `--arch` | cpu.json: a bare name is looked up as `<name>.json` (`.json` appended if missing) in `$PTASM_MACHINES`, then the installed `share/ptasm/machines` beside the binary's `bin/`, then the source tree's `machines/`; the first folder that has it wins. Anything containing `/`, or absolute, is used as a path. `ptasm-settings` names the settings file, never a machine. | required, unless the settings file gives a default (§1.1) |
+| [SPEC-CLI-2] `-m`, `--machine` | machine file: a bare name is looked up as `<name>.json` (`.json` appended if missing) in `$PTASM_MACHINES`, then the installed `share/ptasm/machines` beside the binary's `bin/`, then the source tree's `machines/`; the first folder that has it wins. Anything containing `/`, or absolute, is used as a path. `ptasm-settings` names the settings file, never a machine. | required, unless the settings file gives a default (§1.1) |
 | [SPEC-CLI-3] `--model NAME` | Apply the machine file's model `NAME` in place of its `defaultModel` (§6.1); the file's `cpuName` applies its globals alone. An instruction from a model not applied is then unknown, as with GCC's and LLVM's `-mcpu`. A name that is neither a model nor the `cpuName` is an error; `--model default` is the `defaultModel` itself. | the file's `defaultModel` |
 | [SPEC-CLI-4] `-f`, `--format` | `bin`, `hex`, `srec` or `elf` (§8). | required to assemble, unless the settings file gives a default (§1.1) |
 | [SPEC-CLI-5] `-o`, `--output` | Output file; `-` for stdout. | the source path with its extension replaced: `.bin`, `.hex`, `.srec`, or `.o` for `elf` |
 | [SPEC-CLI-6] `-l`, `--list [path]` | Also write a listing (§8.5) to `path`, or to stdout if no path is given or it is `-`. | off |
 | [SPEC-CLI-7] `--org N` | Start address (decimal or `0x` hex). Overrides every `.ORG` in the source; `--no-org` undoes a default (§1.1). | 0 |
 | [SPEC-CLI-8] `-s`, `--syntax` | `intel`, `att`, or `auto`, from the extension (§2.1). | the settings file's `syntax`; else the machine file's syntax for the source's extension (`syntaxes`, §6; plan 0.3:E7.A4); else `att` if the source ends in `.s`, `intel` otherwise |
-| [SPEC-CLI-9] `-w`, `--warn` | Downgrade cpu.json problems and "no encoding rule" errors to warnings (§9.2); what they are about is left out of the output, and the run exits 2. `--no-warn` undoes a default (§1.1). | off |
+| [SPEC-CLI-9] `-w`, `--warn` | Downgrade machine file problems and "no encoding rule" errors to warnings (§9.2); what they are about is left out of the output, and the run exits 2. `--no-warn` undoes a default (§1.1). | off |
 | [SPEC-CLI-10] `--diagnostics-format text\|json\|sarif` | How warnings and errors are written (§9.3): GCC-style text, JSON (one object per line) or one SARIF 2.1.0 log. | `text` |
 | [SPEC-CLI-11] `-v`, `--verbose` | Print the CPU header, internal trace output, a summary of the effective settings and `Done.`. Never changes what counts as an error. `--no-verbose` undoes a default (§1.1). | off |
-| [SPEC-CLI-12] `-I`, `--isa` | Print the cpu.json's CPU header and every supported mnemonic/operand combination, then each pseudo-instruction form, marked, with its alternatives' sizes (`LI reg, imm  -> becomes: 4, 4 or 8 bytes`), then exit. | — |
+| [SPEC-CLI-12] `-I`, `--isa` | Print the machine file's CPU header and every supported mnemonic/operand combination, then each pseudo-instruction form, marked, with its alternatives' sizes (`LI reg, imm  -> becomes: 4, 4 or 8 bytes`), then exit. | — |
 | [SPEC-CLI-13] `--semantics` | With `-I`: each form, then its semantics and what ptasm works out from them (§6.9), or "no semantics". | off |
 | [SPEC-CLI-14] `--origins` | With `-I`: each form with the machine file (and model) that defined its instruction, and every file that changed or removed it; then the instructions a later file or model removed (§6.1). | off |
 | [SPEC-CLI-15] `--dump-machine` | Print `-m`'s machine file as ptasm loaded and checked it: includes merged, its model applied, as JSON. Then exit; no source needed. | -- |
 | [SPEC-CLI-43] `--check-system` | Check `-m`'s system file, `<CPU>.system.json` beside the machine file, against it (§6.12, plan 0.3:E1.T1). Then exit; no source needed. | -- |
 | [SPEC-CLI-44] `--check-board BOARD` | Check a board file against its processor's machine and system files and the device catalogue, all beside it (§6.13, plan 0.3:E1.T3). A bare name is `<name>.board.json`, looked up as `-m`'s are; anything with a `/`, or ending `.json`, is a path. The board names its processor, so `-m` is an error with it. Then exit; no source needed. | -- |
 | [SPEC-CLI-16] `--dump-forms` | Print every instruction form as ptasm expanded it, as JSON: its size, each field's placement and build, its fixed values, which operand part fills each field, its semantics and delay slot; with the description, the register list and the `abi` block. What the semantics tester decodes from. Then exit; no source needed. | -- |
-| [SPEC-CLI-17] `--tidy-machine FILE` | Print the machine file `FILE` (a bare name as for `-m`, or a path) tidied, then exit; no source needed. Every operand pattern is in its standard spelling (§6.5's untidy-spelling warning), at the top level, in `replace` and in each model; keys keep their order, and each value is on one line when it fits 100 columns, else one member per line. Only `FILE` itself: its includes are neither read nor merged. The file is never changed: redirect stdout to keep the result. | -- |
+| [SPEC-CLI-17] `--tidy-machine FILE` | Print the machine file `FILE` (a bare name as for `-m`, or a path) tidied, then exit; no source needed. Every operand pattern is in its standard spelling (§6.5's untidy-spelling warning), at the top level, in `replace` and in each model; keys keep their order, and each value is on one line when it fits 100 columns, else one member per line. Only `FILE` itself: its includes are neither read nor merged. A file at schema version 1 is printed at 2 (SPEC-MF-94); another kind's file is refused, naming the option for it. The file is never changed: redirect stdout to keep the result. | -- |
+| [SPEC-CLI-45] `--tidy-system FILE`, `--tidy-board FILE` | Print a system file (a CPU's bare name, looked up as `<name>.system.json` as `-m`'s are, or a path), or a board file (a bare name as for `--check-board`, or a path) or the device catalogue (its path), at schema version 2 and laid out as `--tidy-machine` lays out a machine file, then exit; no source needed. A file at version 1 is rewritten: `"kind"` and `"schemaVersion"` for `"format"`, and each key version 2 renamed (SPEC-SYS-1, SPEC-SYS-3, SPEC-BRD-1, SPEC-BRD-3, SPEC-BRD-4, SPEC-BRD-6) in its new spelling, in the place of the old. Another kind's file is refused, naming the option for it. The file is never changed. | -- |
 | [SPEC-CLI-18] `-p`, `--pad` | `-f bin` only: zero-fill from address 0 up to the lowest section address. `--no-pad` undoes a default (§1.1). | off |
 | [SPEC-CLI-19] `-g` | `-f elf` only (with another format it is an error): add DWARF 5 source-line information (§8.4), so a debugger can map addresses to source lines. `-g0`, GCC's, undoes a default (§1.1). | off |
 | [SPEC-CLI-20] `--defsym NAME=value` | Define a constant, as `NAME .EQU value` would before the first line (§2.4). `value` is a decimal or `0x` number, optionally negative; `NAME` is spelled as in the source and can't be a register (`R<n>`, `PC`, `RIP`, or a name in the CPU's register list). Repeatable; the same name twice is an error. `--no-defsym` undoes a default (§1.1). | -- |
@@ -75,7 +76,7 @@ listing, the make rule, then `-v`'s summary.
 
 [SPEC-CLI-35] A run without `-m` takes a default for each option it leaves out from `ptasm-settings.json`, the settings file, in the first folder of `-m`'s lookup that has one (`$PTASM_MACHINES`, the installed folder, the source tree's), read whole, never merged. A run with `-m`, or `--no-settings`, reads no settings file. `-I`, `--dump-machine`, `--dump-forms` and `--check-system` take only the machine and the model; `--check-board`, `--list-machines`, `--tidy-machine`, `--show-defaults`, `--version` and `-h` read no settings.
 
-[SPEC-CLI-36] The file is JSON: `{ "format": 1, "defaults": { "machine": "RV32I", "format": "elf" } }`, checked by `machines/settings_schema.json`. A default is written as its option takes it: a string, `true` for a yes/no option, a list of strings for `defsym` and `include-dir`. The options that may have one: `machine`, `model`, `format`, `syntax`, `org`, `pad`, `pic`, `g`, `no-ident`, `warn`, `fatal-warnings`, `diagnostics-format`, `verbose`, `MD`, `defsym`, `include-dir`.
+[SPEC-CLI-36] The file is JSON: `{ "kind": "settings", "schemaVersion": 2, "defaults": { "machine": "RV32I", "format": "elf" } }`, checked by `machines/settings_schema.json`. A default is written as its option takes it: a string, `true` for a yes/no option, a list of strings for `defsym` and `include-dir`. The options that may have one: `machine`, `model`, `format`, `syntax`, `org`, `pad`, `pic`, `g`, `no-ident`, `warn`, `fatal-warnings`, `diagnostics-format`, `verbose`, `MD`, `defsym`, `include-dir`.
 
 [SPEC-CLI-37] Each default a run uses is a warning at the settings file: `ptasm-settings.json: warning: default used, as the command line has no -m: -f elf`.
 
@@ -85,7 +86,7 @@ listing, the make rule, then `-v`'s summary.
 
 [SPEC-CLI-40] `--show-defaults` prints the settings file's path, the first 16 hex digits of its SHA-256 and each default, or that no folder has one.
 
-[SPEC-CLI-41] A settings file that can't be used is a fatal problem at that file, naming the key: JSON that doesn't parse, a key written twice, an unknown key or option, a value of the wrong kind or one the option refuses, or a `format` later than this ptasm reads (1).
+[SPEC-CLI-41] A settings file that can't be used is a fatal problem at that file, naming the key: JSON that doesn't parse, a key written twice, an unknown key or option, a value of the wrong kind or one the option refuses, or a `"kind"` or `"schemaVersion"` SPEC-MF-94 refuses (a version-1 file, its `"format"`, among them).
 
 ## 2. Source language
 
@@ -98,7 +99,7 @@ file:
   (`R3`), memory operands in brackets (`[R3 + 4]`).
 - [SPEC-SRC-2] **AT&T** (`-s att`, or a `.s` file unless the machine file reads it otherwise, SPEC-MF-95): `mnemonic src, ..., dst`;
   registers `%R3`, immediates `$5`, memory `disp(%R3)`. Operands are
-  reversed into Intel order before encoding, so one cpu.json serves both.
+  reversed into Intel order before encoding, so one machine file serves both.
 
 [SPEC-SRC-3] Everything except the instruction line (directives, labels, data,
 comments) is shared by both variants.
@@ -240,7 +241,7 @@ RISC-V writes `%hi(msg)` and `%lo(msg)`, OR1K `hi(msg)`, `ha(msg)` and
 `lo(msg)`. A part is the whole number: `%lo(msg) + 4` is a syntax error
 (write `%lo(msg + 4)`), and so is a part in a directive (`.LONG
 %lo(msg)`). Which parts exist, and what each takes, is up to the
-cpu.json's forms (§6.5) and fields (§6.3); a part a mnemonic has no
+machine file's forms (§6.5) and fields (§6.3); a part a mnemonic has no
 form for is the usual "no form" error. In Intel syntax: `LUI R10,
 %hi(msg)`, `SW R11, [R10 + %lo(msg)]`. In AT&T: `$%hi(msg)`,
 `%lo(msg)(%R10)`.
@@ -262,7 +263,7 @@ GNU as and llvm-mc write it.
 ### 3.2 Intel operand forms
 
 [SPEC-EXPR-13] Each written operand's shape gives its addressing mode (§6.5), which
-is what a cpu.json encodes by. `imm` below becomes `local` or `reloc`
+is what a machine file encodes by. `imm` below becomes `local` or `reloc`
 when the expression is an address (§6.5).
 
 | Operand | Mode | Internal `ArgType` |
@@ -321,12 +322,12 @@ and the bare number would fill a field marked `"target": "call"` or
 After parsing, a line's operands are a list of `Operand`, each
 carrying its ArgType, register number, expression and *position*.
 [SPEC-EXPR-21] Positions count operands in Intel order: the first Intel operand is
-`op1` in a cpu.json, the next `op2`, and so on. In AT&T source that is
+`op1` in a machine file, the next `op2`, and so on. In AT&T source that is
 reversed: the **last** written operand is `op1`, the one before it
 `op2` (`mov 4(%R2), %R1` is `MOV R1, [R2 + 4]`: `op1` = `R1`). A
 position is not a hardware direction. A scaled-index AT&T operand is
 held as two `Operand` entries with the same position. [SPEC-EXPR-22] The
-number of written operands is limited by the cpu.json's `maxOperands`
+number of written operands is limited by the machine file's `maxOperands`
 (§6.1).
 
 ## 4. Directives
@@ -448,12 +449,12 @@ section or address range in the output. A section is either *absolute*
   already has the name, they are numbered in creation order: `ORG_0`,
   `ORG_1`, ..., `DATA_0`, ..., `BSS_0`, .... Empty sections are dropped.
 
-## 6. The cpu.json format
+## 6. The machine file format
 
-[SPEC-MF-1] A cpu.json (a machine file, in `machines/`) is a JSON object describing
+[SPEC-MF-1] A machine file (a machine file, in `machines/`) is a JSON object describing
 one CPU: what it is (`description`), its ELF settings (`elf`), and how
 its instructions are encoded (fields, formats, modes, operand
-sets, mode sets, instructions). `machines/cpu_schema.json` is its JSON
+sets, mode sets, instructions). `machines/machine_schema.json` is its JSON
 Schema, checked against every file in `machines/` by the test suite; ptasm
 itself checks everything the schema can't (every cross-reference, and
 that every instruction form fills every bit of its layout exactly
@@ -463,8 +464,8 @@ once). Unknown keys are errors.
 
 | Key | Meaning |
 |---|---|
-| [SPEC-MF-2] `$schema` | The schema an editor checks the file against (`./cpu_schema.json`, or a URL). Optional; a string. |
-| [SPEC-MF-94] `format` | The machine file format the file is written in, a whole number from 1; this ptasm reads format 1. Optional until 1.0 (plan 0.3:E7.A1). Checked before any other key: a later format is a fatal error, `written in machine file format N; ptasm V reads format 1 and earlier, so it needs a later ptasm`, and nothing else in the file is reported. Each file's own, like `$schema`: an included file's is checked at that file, and the merged file has none. |
+| [SPEC-MF-2] `$schema` | The schema an editor checks the file against (`./machine_schema.json`, or a URL). Optional; a string. |
+| [SPEC-MF-94] `kind`, `schemaVersion` | What file this is, `"machine"`, and the schema version it is written in, `2` (plan 0.3:E18.T62; every format file has the two: `"system"`, `"board"`, `"devices"`, `"settings"`). Optional until 1.0. Checked before any other key, and a problem is fatal, with nothing else in the file reported: a version-1 file (a `"format"` key, or a key version 2 renamed: the system file's `"cpu"`, the board's `"processor"`), `written in machine file version 1; ptasm V reads "kind": "machine", "schemaVersion": 2` with the keys renamed and the `--tidy-*` option that rewrites it; another `"kind"`; a `"schemaVersion"` that isn't 2; and a later one, `written in machine file version N; ptasm V reads version 2 and earlier, so it needs a later ptasm`. Each file's own, like `$schema`: an included file's is checked at that file, and the merged file has neither. |
 | [SPEC-MF-3] `cpuName` | Display name. Shown everywhere as `<cpuName> eMachine:<N>` (§6.2, `elf.eMachine`; 0 without an `elf` block). |
 | [SPEC-MF-4] `maxOperands` | Most operands an instruction may be written with, 2-9. Optional, default 3. |
 | [SPEC-MF-5] `description` | The CPU itself (§6.2). Required. |
@@ -480,6 +481,7 @@ once). Unknown keys are errors.
 | `semSets` | Shared semantics, by name (§6.9). Optional. |
 | `helpers` | Operations the semantics can't express, declared (§6.9). Optional. |
 | `abi` | The calling convention, for a compiler and a debugger (§6.10). Optional. |
+| [SPEC-MF-98] `debug` | What debuggers need: `gdb`, GDB's target description, `{"feature": its name, "registers": [...], "architecture": GDB's name for the CPU}` (`architecture` optional: `"or1k"`, `"riscv:rv32"`, which a debugger takes the CPU by), the registers in GDB's order (plan 0.3:E18.T18). Each is a name, a register-list name, a general register (`R<n>`) or `pc`; or `{"name": GDB's name, "register": the one it reads}`, which may also be a register the system file knows (§6.12), checked when the system file is: OR1K's `{"name": "npc", "register": "PC"}`. A name not known, or listed twice, is an error. `ptsim` writes the target description from it. Optional. |
 | `include` | The machine files this one builds on (below). Optional. |
 | `replace` | Changes to what the included files give (below). Optional. |
 | `models` | Named variants, each a container (below). Optional. |
@@ -514,14 +516,14 @@ file, which is then checked as a whole, as above:
 - [SPEC-MF-13] **A fragment** is a file with no `cpuName` after its includes are
   merged: it is only ever included. `-m` rejects it, and
   `--list-machines` doesn't list it.
-- [SPEC-MF-14] Each file's `$schema` and `format` are its own. A problem is reported at the file
+- [SPEC-MF-14] Each file's `$schema`, `kind` and `schemaVersion` are its own. A problem is reported at the file
   that wrote the value it is about (`lib/base.json: error: field
   'dst': ...`), or, for a check of the merged whole, at the file that
   defines the field, instruction or section it names.
 
 ```json
 {
-  "$schema": "./cpu_schema.json",
+  "$schema": "./machine_schema.json",
   "include": ["RV32I.json"],
   "replace": { "cpuName": "RV32IM", "instructions": { "FENCE.I": null } },
   "instructions": { "MUL": { ... }, "DIV": { ... } }
@@ -699,13 +701,20 @@ A format is a whole instruction layout, as an ISA manual draws one:
 ```json
 "formats": {
   "two": { "size": 2, "fields": ["opcode", "mode", "dir", "src", "dst"] },
-  "one": { "size": 2, "fields": ["opcode", "mode", "dst"], "unused": ["6-3"] }
+  "one": { "size": 2, "fields": ["opcode", "mode", "dst"], "zeros": ["6-5"], "ignored": ["4-3"] }
 }
 ```
 
-[SPEC-MF-66] `size` is in bytes; `unused` lists bit ranges, high-low, that are
-always 0 and that nothing may fill. Every bit of the format belongs to
-exactly one field (piece) or unused range -- no gaps, no overlaps.
+[SPEC-MF-66] `size` is in bytes; `zeros` and `ignored` list reserved bit ranges,
+high-low, that nothing may fill. Every bit of the format belongs to
+exactly one field (piece) or reserved range -- no gaps, no overlaps.
+
+[SPEC-MF-97] Both kinds of reserved bit are written as 0; they differ for a
+decoder, as the CPU's manual (its machine-code table) says. A `zeros` bit
+must be 0: an encoding with it set is another instruction, or none (QEMU's
+decodetree `0`, TableGen's `Inst{n} = 0`). An `ignored` bit doesn't matter:
+any value decodes the same (decodetree `-`, TableGen `?`). `unused`, the
+older key, is read as `zeros`.
 
 ### 6.5 Operand modes, `modes` and `operandSets`
 
@@ -863,7 +872,7 @@ A mode set is a family of instructions that share their encodings:
 - [SPEC-MF-86] `sem`, `semArgs` (§6.9) and `delaySlot` (§6.10) given here apply to
   every instruction of the family that doesn't give its own.
 - [SPEC-MF-87] A mode with no register or number for a field picks a format that
-  claims those bits `unused`.
+  claims those bits reserved (`zeros`).
 
 ### 6.7 `instructions`
 
@@ -878,7 +887,7 @@ A mode set is a family of instructions that share their encodings:
 | `modeSet` | The family whose patterns and encodings the instruction takes. |
 | [SPEC-MF-88] `set` | Values for `set` fields (its opcode, ...); they win over the family's and the modes'. |
 | [SPEC-MF-89] `only` / `remove` | Patterns limiting its forms; an entry that matches none of the family's forms is an error. |
-| [SPEC-MF-90] `forms` | Explicit encodings by form, which win over the family's: `format` (or an inline `size`/`fields`/`unused`), `set`, `from` (field -> operand part, `"op2.num1"`), or `bytes` (a fixed byte sequence, `"0x0F 0x05"`); and the form's own `sem`/`semArgs` (§6.9). |
+| [SPEC-MF-90] `forms` | Explicit encodings by form, which win over the family's: `format` (or an inline `size`/`fields`/`zeros`/`ignored`), `set`, `from` (field -> operand part, `"op2.num1"`), or `bytes` (a fixed byte sequence, `"0x0F 0x05"`); and the form's own `sem`/`semArgs` (§6.9). |
 | `sem`, `semArgs` | What the instruction does, and the text of its `{placeholders}` (§6.9). A mode set may also give a `sem`, a template its instructions fill. |
 | `delaySlot` | How many instructions after it run before its jump takes effect (§6.10). |
 | `operands`, `becomes` | A pseudo-instruction: its operands, each named, and the real instructions it is assembled as (§6.11). |
@@ -887,12 +896,12 @@ A mode set is a family of instructions that share their encodings:
 instruction form is built and checked: each field of its format is
 filled exactly once (its constant, a `set` value or an operand part);
 every register and number the form's operands have lands in a field;
-every value fits. [SPEC-MF-92; inspection] `scripts/migrate-cpu-json.py` converts a cpu.json
+every value fits. [SPEC-MF-92; inspection] `scripts/migrate-cpu-json.py` converts a machine file
 written in the old `rules` format (each rule becomes an explicit form).
 
 ### 6.8 Problems
 
-[SPEC-MF-93] Every problem found while loading a cpu.json is reported with the key,
+[SPEC-MF-93] Every problem found while loading a machine file is reported with the key,
 field, format, mode set or instruction (and form) it belongs to. It is
 an error unless `-w` is given, in which case assembly continues. An
 unreadable file or invalid JSON is always an error.
@@ -1174,9 +1183,13 @@ instruction wrote is kept. Entry saves each `entry.save` register from
 the state before it (the PC as the exception's `pc` says, or the jump's
 address in a delay slot; the address as its `address` says), then applies
 `entry.set`, then sets the delay-slot flag (1 in a delay slot, else 0),
-then jumps to the vector. A fixed field, a read-only register and an
-ignored address keep their value on every write. Without a system file, a
-`trap` fails the program.
+then jumps to the vector. A fixed field, a read-only field, a read-only
+register and an ignored address keep their value on every write. Of the
+registers' `effects` (SPEC-SYS-3; plan 0.3:E18.T63), the tester follows
+those that don't depend on time: `jump` (the next instruction is the
+value written), `levelStatus` (a write changes nothing) and `warl`;
+interrupts and timers are checked under QEMU (SPEC-SIM-23). Without a
+system file, a `trap` fails the program.
 
 ### 6.11 Pseudo-instructions: `becomes`
 
@@ -1302,17 +1315,19 @@ expand them:
 ### 6.12 The system file
 
 What an emulator needs beyond the instruction set is in a second file
-beside the cpu file, `<CPU>.system.json` (plan 0.3:E1.T1). ptasm
+beside the machine file, `<CPU>.system.json` (plan 0.3:E1.T1). ptasm
 assembles without it; `machines/system_schema.json` gives its structure.
 
 [SPEC-SYS-1] **The file and its check.** `ptasm -m <CPU> --check-system`
-loads the cpu file, then reads `<CPU>.system.json` from the same
-folder and checks every name in it against the cpu file, reporting each
+loads the machine file, then reads `<CPU>.system.json` from the same
+folder and checks every name in it against the machine file, reporting each
 problem as an error at the system file; it exits 0 when there is none.
-The top level holds `"cpu"` (required: the cpu file's name as `-m`
-gives it, `"OR1K"`), `"format"` (1), `exceptions`, `interrupts`,
+The top level holds `"machine"` (required: the machine file's name as `-m`
+gives it, `"OR1K"`), `"kind"` (`"system"`) and `"schemaVersion"` (2;
+SPEC-MF-94), `exceptions`, `interrupts`,
 `registers`, `privilege`, `spaces`, `entry`, `memory` and `models`; any other key is
-an error. A number may be written as a JSON number or a string, `"0x100"`.
+an error. A number may be written as a JSON number or a string, `"0x100"`,
+or a size, `"64K"`, as in the board file.
 
 [SPEC-SYS-2] **`exceptions`**: each exception by name, with its
 `number` (unique), `vector` (where it starts), `priority` (1 is taken
@@ -1323,33 +1338,54 @@ a list of what raises it: `trap` (a `trap(name)` in the semantics),
 `decode` (an encoding with no instruction), `privilege` (an access
 above the current mode), `access` (a register space's unlisted
 address), `memory` (a fault or misaligned access) and `interrupt`. Each
-`trap(name)` of the cpu file's semantics must be an exception listing
+`trap(name)` of the machine file's semantics must be an exception listing
 `trap`; each exception another part of the file names must list what
 names it there. An exception raised only by `interrupt` may have no
 `number`: each interrupt raising it then gives its own (SPEC-SYS-9).
 
-[SPEC-SYS-3] **`registers`**: a register of the cpu file by its name,
+[SPEC-SYS-3] **`registers`**: a register of the machine file by its name,
 or one only the system file knows, which gives its `space` (one the cpu
 file declares), its `index` there and, optionally, its `bits` (default
-`regBits`). A cpu file's register may not give those three. Each may
-have `fields` (each `{"bits": [hi, lo]}` inside the register, with
-optional named `values`, `readOnly`, and `fixed`, the value it always
-reads; a field named as one of the cpu file's flags must be that flag's
-bit), `effects` (what a write does, from the catalogue `modeChange`,
-`interruptRecheck`, `jump`, `zeroClears`, `levelStatus`,
-`timerControl`, `powerDown`, `tlbChange`, `cacheBlock`, `warl`),
-`access` (`{"read": mode, "write": mode}`, the lowest mode allowed),
-`readOnly` (a write leaves it unchanged) and `reset`, its value after
+`regBits`). A machine file's register may not give those three. Each may
+have `fields` (each `{"bits": width, "lsb": lowest}` inside the
+register, `lsb` 0 unless given, as a machine file's fields are written,
+with optional named `values`, `access` and `fixed`, the value it always
+reads; a field named as one of the machine file's flags must be that flag's
+bit), `effects` (what a write does, from the catalogue below),
+`privilege` (`{"read": mode, "write": mode}`, the lowest mode allowed),
+`access` (`"r"`: a write leaves it unchanged; `"rw"`, the default) and `reset`, its value after
 reset, which must fit it. `"PC": {"reset": address}` gives the reset
-vector, and nothing else about PC.
+vector, and nothing else about PC. A register the machine file's `debug.gdb`
+reads (SPEC-MF-98) that the machine file doesn't know must be one of these.
+The catalogue of effects (plan 0.3:E18.T63), each defined once for every
+writer:
+- `jump`: a write sends the next instruction to the value written, and
+  ends any delay slot (OR1K's `NPC`).
+- `modeChange` and `interruptRecheck`: the next instruction runs in the
+  mode the write leaves, and an interrupt the write lets through is
+  taken before it.
+- `levelStatus`: the register's bits are its interrupt lines' levels; a
+  write changes nothing (OR1K's `PICSR`, as the architecture manual and
+  mor1kx have it).
+- `warl`: a field with named `values` written a value it doesn't name
+  keeps its own; the rest of the write is taken.
+- `timerControl`: the register is a timer's count, or holds its fields
+  (SPEC-SYS-9's `timer`).
+- `previousPc`: the register reads the address of the instruction run
+  before (OR1K's `PPC`).
+- `zeroClears`, `powerDown`, `tlbChange` and `cacheBlock` are named but
+  not yet defined: a writer refuses them.
 
 [SPEC-SYS-4] **`privilege`**: `mode`, the register or field holding
 the current mode (`"SR.SM"`); `modes`, each mode's name and its value
-there, all different and fitting it; and `violation`, the exception an
-access above the current mode raises. A register's `access` names one
-of `modes`, and needs a `privilege` block.
+there, all different and fitting it; `violation`, the exception an
+access above the current mode raises; and, optionally,
+`interruptEnable`, each mode in which an interrupt is taken only with a
+one-bit field set (RISC-V's `{"machine": "mstatus.MIE"}`): below that
+mode one always is (plan 0.3:E18.T63). A register's `privilege` names one
+of `modes`, and needs this `privilege` block.
 
-[SPEC-SYS-5] **`spaces`**: for a space the cpu file declares, what an
+[SPEC-SYS-5] **`spaces`**: for a space the machine file declares, what an
 address with no register does: `"unlisted": "ignore"` (a write does
 nothing, a read gives 0) or `{"trap": exception}`; or
 `"accessFromAddress": "riscv"`, each register's access given by its
@@ -1367,24 +1403,25 @@ jump's address then being the PC saved.
 [SPEC-SYS-7] **`memory` and `models`**: `"memory": {"misaligned":
 "allow"}` (the default), or `{"trap": exception}` for a CPU that traps a
 misaligned access, or `{"load": ..., "store": ...}`, each of those, when
-a load and a store raise different exceptions. `models`, by the cpu file's model names, may give
+a load and a store raise different exceptions. `models`, by the machine file's model names, may give
 each model its own `reset` values (by register) and `memory`.
 
 [SPEC-SYS-8] **RISC-V's forms**: an exception's `vector` may be a
 register or field, read in place (`"mtvec.BASE"`: mtvec with its low two
 bits clear); its `number` may be one for each mode it is raised in
 (`{"user": 8, "supervisor": 9, "machine": 11}`), each a mode of
-`privilege`. `--check-system` also checks the cpu file's names the
+`privilege`. `--check-system` also checks the machine file's names the
 system file defines: each `privileged` mode, and each `R.F` its
-semantics name (SPEC-SEM-31). A `hidden` register of the cpu file may be
-listed under `registers` for its `reset`, `fields` and `readOnly`.
+semantics name (SPEC-SEM-31). A `hidden` register of the machine file may be
+listed under `registers` for its `reset`, `fields` and `access`.
 
 [SPEC-SYS-9] **`interrupts`**: the CPU's interrupt inputs by name, the
 names a board file wires devices to (plan 0.3:E1.T3). Each has `raises`,
 an exception listing `interrupt` in its `raisedBy`; `pending`, the
 register or field showing it pending; `enable`, a list of the registers
 or fields each of which must be set for it to be taken (the rule a mode
-adds, such as RISC-V's `mstatus.MIE`, is not written here); and,
+adds, such as RISC-V's `mstatus.MIE`, is `privilege.interruptEnable`'s,
+SPEC-SYS-4); and,
 optionally, `number`, the number saved for it in place of its
 exception's, unique among the interrupts (RISC-V numbers its interrupts
 apart from its exceptions: `machine_timer` is 7, with `mcause.Interrupt`
@@ -1392,6 +1429,17 @@ set); `priority`, among interrupts pending together, 1 first; and
 `lines`, an input with that many lines, as OR1K's PIC has 32. Without
 `lines`, `pending` and each `enable` are one bit; with it, a whole
 register among them has a bit for each line, line *n* at bit *n*.
+An input without `lines` may have a `timer`, a timer in the CPU raising
+it (plan 0.3:E18.T63): `{"count", "compare", "mode", "enable"}`.
+`count`, a register, counts at the board's `clockHz`; when its low bits
+(as many as `compare` has) equal `compare`, a register or field, with
+`enable`, one bit, set, the match sets `pending`. `mode` is a field whose
+named values are `disabled`, `restart` (the count starts again from 0 at
+a match), `oneShot` (it stops at a match) and `continuous` (it counts
+on); a write changing it to `disabled` stops the count, to another
+starts it. A write of 0 to `pending` clears it; a write of 1 leaves it as
+it was. OR1K's `tick` is its tick timer: `TTCR` compared with `TTMR.TP`,
+`TTMR.M` and `TTMR.IE`.
 
 ### 6.13 The board file and the device catalogue
 
@@ -1409,12 +1457,12 @@ written `"64K"`, `"128M"` or `"1G"` (powers of 1024).
 
 [SPEC-BRD-1] **The file and its check.** `ptasm --check-board BOARD`
 (SPEC-CLI-44) reads the board file, then, beside it, the machine file
-its `"processor"` names (`"RV32I"`: `RV32I.json`, loaded with the
+its `"machine"` names (`"RV32I"`: `RV32I.json`, loaded with the
 board's `"model"`, if it gives one), that file's system file and
 `devices.json`, and checks every name in the board against them,
 reporting each problem as an error at the file it is in; it exits 0
-when there is none. The top level holds `"processor"` (required),
-`"format"` (1), `"model"` (a model of the machine file), `"cpus"` (1,
+when there is none. The top level holds `"machine"` (required),
+`"kind"` (`"board"`) and `"schemaVersion"` (2; SPEC-MF-94), `"model"` (a model of the machine file), `"cpus"` (1,
 the only count this ptasm describes), `"clockHz"`, `memory`, `devices`
 (both required), `console`, `stop` and `load`; any other key is an
 error.
@@ -1426,7 +1474,7 @@ linker script's `MEMORY` takes the names.
 
 [SPEC-BRD-3] **`devices`**: each instance by name, with its `type`, one
 of the catalogue's, and its `base`; optionally its own `size` and
-`scale` (the type's otherwise), `props`, values for its type's
+`scale` (the type's otherwise), `properties`, values for its type's
 properties, overriding their defaults (a property the type hasn't is an
 error), and `byteOrder`, `"little"` or `"big"`, the order of its
 registers' bytes, the processor's otherwise. No region or device may
@@ -1434,7 +1482,7 @@ share an address with another, nor run past the end of the address
 space. A board lists the devices something uses; what it leaves out is
 absent, not an error.
 
-[SPEC-BRD-4] **Interrupts**: a device's `irq` gives where each of its
+[SPEC-BRD-4] **Interrupts**: a device's `interrupts` gives where each of its
 type's outputs goes, by the output's name, each `{"to": receiver,
 "line": n}`; a type with one output may give that object itself. The
 receiver is another device of the board, whose type receives `lines`,
@@ -1447,13 +1495,18 @@ their count; one without, none. An output left out is not connected.
 with named values `pass` and `fail`; and `"load"`, a `"ram"` region,
 the one a program is linked and loaded into. The entry point isn't the
 board's: the system file's reset vector and the program's entry give it.
+Where the system file gives no reset vector (RISC-V leaves it to the
+implementation), the board may: `"reset"`, a region's name (its base) or
+an address inside one of its regions (plan 0.3:E18.T64), as QEMU's
+boards set their CPU's. It is an error where the system file gives one:
+each CPU's reset vector has one source. `riscv-virt` resets at `ram`.
 
-[SPEC-BRD-6] **The device catalogue**: `"format"` (1) and `devices`,
+[SPEC-BRD-6] **The device catalogue**: `"kind"` (`"devices"`), `"schemaVersion"` (2; SPEC-MF-94) and `devices`,
 each type by name, with `compatible` (required), `size` (required, the
 bytes an instance takes by default), `scale` (the distance between
 registers one offset apart, 1 by default), `registers`, `outputs` (its
 interrupt outputs, each named once), `lines` (the interrupt lines it
-receives, numbered from 0) and `props` (each property's default value).
+receives, numbered from 0) and `properties` (each property's default value).
 A register has its `offset`, `bits` (8, 16, 32 or 64), `access` (`"r"`,
 `"w"` or `"rw"`), optionally `count` and `stride` (an array, `stride`
 bytes apart, before the scale) and `values`, named values that fit it.
@@ -1567,7 +1620,7 @@ relocation field, as well as the section bytes), of the class
 `elf.elfClass` gives (32 or 64 bits; one writer, `ElfWriter`,
 which plans the layout once and writes it with that class's
 structures in that byte order), `e_machine` and `e_flags` from
-the cpu.json (§6.2: `elf.eMachine`, `elf.flags`). Relocation sections are `SHT_RELA` (`.rela<name>`)
+the machine file (§6.2: `elf.eMachine`, `elf.flags`). Relocation sections are `SHT_RELA` (`.rela<name>`)
 or, with `elf.relocationFormat: "rel"`, `SHT_REL` (`.rel<name>`), each
 flagged `SHF_INFO_LINK` (its `sh_info` names the section it relocates),
 as GNU as and llvm-mc flag them (plan 0.2:E4.A12).
@@ -1806,14 +1859,14 @@ file:line[:column]: fatal error|error|warning|note: message
 ```
 
 [SPEC-DIAG-2] A line of a file `.include` read (§4.3) is named by that file and its
-own line. [SPEC-DIAG-3] Problems in the cpu.json use the cpu.json's path (or `-m name (path)`)
+own line. [SPEC-DIAG-3] Problems in the machine file use the machine file's path (or `-m name (path)`)
 with no line; problems with no file use `ptasm`. [SPEC-DIAG-4] Assembly continues
 after an error so a run reports everything, with no limit on how many, then prints
 `ptasm: N error(s)[, M warning(s)]; no output written.` and exits 1
 without creating any output file.
 
 [SPEC-DIAG-5] Messages are printed together once the run ends (or fails), sorted:
-those with no source line -- the cpu.json's and `ptasm`'s -- first, in
+those with no source line -- the machine file's and `ptasm`'s -- first, in
 the order they were found, then the source's by line and column; two on
 the same line and column keep the order they were found in.
 
@@ -1823,9 +1876,9 @@ the same line and column keep the order they were found in.
 |---|---|---|
 | `syntax` | the source doesn't parse | error |
 | `source` | any other problem in the source | error |
-| `encoding` | a line the cpu.json can't encode | error; warning with `-w` |
-| `config` | a problem in the cpu.json | error; warning with `-w` |
-| `fatal` | a cpu.json or settings file that can't be used at all (unreadable, not valid JSON) | fatal |
+| `encoding` | a line the machine file can't encode | error; warning with `-w` |
+| `config` | a problem in the machine file | error; warning with `-w` |
+| `fatal` | a machine file or settings file that can't be used at all (unreadable, not valid JSON) | fatal |
 | `system` | not tied to either file's content (a file that can't be read or written) | fatal |
 | `advice` | output is still right, but may not be what's wanted (the PIE warning) | warning |
 | `configAdvice` | a machine file's warning (an untidily spelled pattern, no `eMachine`) | warning |
@@ -1888,7 +1941,7 @@ AoU-9).
 
 [SPEC-DIAG-8] Errors, or warnings under `-w`:
 
-- every cpu.json problem (§6.8), including a missing relocation type;
+- every machine file problem (§6.8), including a missing relocation type;
 - a line whose form the instruction doesn't have (`MOV has no 'imm,
   reg' form`, then a note, `MOV accepts: ...`, with the accepted forms
   folded into the `|` shorthand, §9.1), or an unknown mnemonic (`'ZZZ' isn't an instruction
@@ -1910,7 +1963,7 @@ left out.
 
 - [SPEC-DIAG-11] **`json`**: one object per line, as each message is printed:
   `{"file":"a.asm","line":3,"column":5,"severity":"error","message":"..."}`.
-  `file` is the source, the cpu.json's path, or absent for a message
+  `file` is the source, the machine file's path, or absent for a message
   about neither; `line` and `column` are absent when not known;
   `severity` is `fatal`, `error`, `warning` or `notice` (a note), and
   `syslog` its RFC 5424 number (§9.1): `{..., "severity": "error", "syslog": 3, ...}`.
@@ -1964,7 +2017,7 @@ One concept, one word, in this document, the code and the messages.
 | **addressing mode**, **mode** | The shape of one operand: `reg`, `imm`, `[reg + imm]`, `[[pc + local]]`, ... (§3.2, §6.5). |
 | **BOM** | The finished build every writer reads: the machine, sections, lines, relocations and symbols (`docs/BOM.md`). |
 | **build kind** | How a field's bits are filled: `con`, `set`, `reg`, `imm`, `addr`, `pcrel`, `scl` (§6.3). |
-| **cpu.json** | The file describing one target CPU (§6); a machine file. |
+| **machine file** | The file describing one target CPU (§6); a machine file. |
 | **description** | A machine file's block saying what the CPU is: registers, address width, byte order, PC rule (§6.2); `Description` in the code. |
 | **data slot** | One value of a `.WORD`/`.LONG`/`.QUAD`/`.ADDR` line, of that directive's width (§4). |
 | **directive** | A source line that tells the assembler something (`.ORG`, `.EQU`, `.SECTION`, ...) rather than being an instruction (§4). |
@@ -1993,7 +2046,7 @@ One concept, one word, in this document, the code and the messages.
 | **term** | One added or subtracted part of an expression: a number or a name (§3.1). |
 | **writer** | The code producing one output format from the BOM (§8). |
 | **fact** | What ptasm works out from a form's semantics: registers used and defined, operand roles, control flow, loads and stores, side effects (§6.9). |
-| **layer** | One of the machine file's levels: the cpu file today; the system and board files planned (§6.1). |
+| **layer** | One of the machine file's levels: the machine file today; the system and board files planned (§6.1). |
 | **model** | A named variant of a CPU inside its machine file, chosen by `defaultModel` or `--model` (§6.1). |
 | **pseudo-instruction** | A mnemonic the machine file defines as the instructions it becomes (`becomes`, §6.11). |
 | **register list** | A machine file's `registers`: names for its registers, their widths, roles and spaces (§6.1). |

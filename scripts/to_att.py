@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the AT&T-syntax twin of an Intel-syntax example.
 
-usage: to_att.py <in.asm> <out.s> --ptasm <ptasm> --config <cpu.json>
+usage: to_att.py <in.asm> <out.s> --ptasm <ptasm> --config <machine file>
 
 tests/cmake/att_twins.cmake requires the twin to assemble to the same bytes. Two
 cases the converter cannot spell:

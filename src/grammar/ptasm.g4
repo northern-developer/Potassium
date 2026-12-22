@@ -7,7 +7,7 @@ options {
 
 // Two top-level entry rules, not one -- ROADMAP.md's Ticket 4 "whole-file
 // grammar dispatch mechanism": which one gets called is decided once per
-// run, before parsing starts (by the resolved cpu.json's declared syntax),
+// run, before parsing starts (by the resolved machine file's declared syntax),
 // not per line. `intelLine`/`attLine` both reference the *same*
 // `directive`/`dataDirective`/`label` rules, unchanged -- those are
 // already shared between conventions; only `instruction` (the mnemonic +
@@ -204,7 +204,7 @@ scaledTerm
 
 // An operand's number, or one part of an address written PART(expr):
 // %hi(msg) and %lo(msg) (RISC-V), hi(msg), ha(msg) and lo(msg) (OR1K).
-// Which parts exist is up to the cpu.json's forms.
+// Which parts exist is up to the machine file's forms.
 // sym@PLT, sym@GOTPCREL: an address part written after the symbol
 // (plan 0.2:E2.T1, decision 6), kept as "@plt"; which exist is up to the
 // machine file's forms, as for %hi.

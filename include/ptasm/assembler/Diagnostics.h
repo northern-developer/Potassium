@@ -14,12 +14,12 @@
 enum class Category : std::uint8_t {
     syntax, ///< the source doesn't parse
     source, ///< any other problem in the source (an undefined symbol, a value out of range)
-    encoding, ///< a source line the cpu.json can't encode
-    config, ///< a problem in the cpu.json
-    fatal, ///< a cpu.json that can't be used at all (unreadable, invalid JSON)
+    encoding, ///< a source line the machine file can't encode
+    config, ///< a problem in the machine file
+    fatal, ///< a machine file that can't be used at all (unreadable, invalid JSON)
     system, ///< not tied to either input file (an output file that can't be opened)
     advice, ///< always a warning: output is still written
-    configAdvice, ///< a cpu.json's warning (an untidily spelled pattern); never an error
+    configAdvice, ///< a machine file's warning (an untidily spelled pattern); never an error
     settings, ///< a default the settings file gave the run; always a warning
 };
 
@@ -28,6 +28,9 @@ struct SourceMap;
 /// --diagnostics-format: GCC-style text; JSON, one object per line; or
 /// one SARIF 2.1.0 log, written when the run ends.
 enum class DiagnosticsFormat : std::uint8_t { text, json, sarif };
+
+/// --diagnostics-format's value by its name: "json", "sarif", else text.
+[[nodiscard]] DiagnosticsFormat diagnosticsFormatOf(const std::string& name);
 
 /// A message's level (plan 0.3:E7.A3), each with its Syslog protocol
 /// severity (RFC 5424): fatal 2, error 3, warning 4; a note, 5 (Notice),
@@ -48,7 +51,7 @@ struct Note {
 /// One message: its category, where it is, and its text.
 struct Diagnostic {
     Category category = Category::source; ///< decides its severity
-    size_t line = 0; ///< 1-based; 0 for none (cpu.json and system messages)
+    size_t line = 0; ///< 1-based; 0 for none (machine file and system messages)
     size_t column = 0; ///< 1-based; 0 for none
     std::string message; ///< the text, without its file and line
 
@@ -63,7 +66,7 @@ struct Diagnostic {
 
 /// Collects every warning and error and prints them GCC style
 /// ("file:line:col: error: message"): those with no source line (the
-/// cpu.json's, the system's) first, in the order reported, then the
+/// machine file's, the system's) first, in the order reported, then the
 /// source's by line and column. Assembly keeps going after an error so one
 /// run reports them all; the caller checks errorCount() before writing any
 /// output. Messages are held until flush() -- called by
@@ -88,13 +91,13 @@ public:
     /// .include (plan 0.2:E2.A7): a source line's file and line there, for
     /// each message about one; numbered as assembled until then.
     void setSourceMap(std::shared_ptr<const SourceMap> map) { sourceMap = std::move(map); }
-    /// How text names the cpu.json ("-m SAP-1 (path)"), and its path, for
+    /// How text names the machine file ("-m SAP-1 (path)"), and its path, for
     /// JSON and SARIF.
     void setConfigName(std::string name, std::string path = "") {
         configName = std::move(name);
         configPath = std::move(path);
     }
-    /// -w/--warn: encoding and cpu.json problems become warnings.
+    /// -w/--warn: encoding and machine file problems become warnings.
     void setWarnOnly(bool value) { warnOnly = value; }
     /// --fatal-warnings: every warning is an error.
     void setFatalWarnings(bool value) { fatalWarnings = value; }
@@ -173,7 +176,7 @@ private:
     std::string tool;
     std::string sourceName = "<source>";
     std::shared_ptr<const SourceMap> sourceMap;
-    std::string configName = "<cpu.json>";
+    std::string configName = "<machine file>";
     std::string configPath;
     DiagnosticsFormat format = DiagnosticsFormat::text;
     bool warnOnly = false;

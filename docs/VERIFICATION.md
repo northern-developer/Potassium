@@ -25,8 +25,8 @@ any SPEC requirement whose tests didn't run on the release's machine.
 | Tier | When | What must pass |
 |---|---|---|
 | **Loop** | while changing code | the affected tests (`ctest --preset test -R <name>`) |
-| **Commit** | every change | `scripts/verify.sh`: every test under the `test` preset and under `asan` (AddressSanitizer and UndefinedBehaviorSanitizer); no golden file changed unless the change means to; when a public header (`include/ptasm/`) changed, the API documentation built with every declaration documented; and, when C++ changed, `--tidy`: clang-tidy's warnings may only go down |
-| **Release** | every release | `scripts/verify.sh --release`: the commit tier; clang-tidy on everything, no more warnings than the baseline (`scripts/clang-tidy-baseline.txt`, empty); an `-O2` build's tests, with every example under Valgrind, determinism and ELF lint, and the randomized and round-trip tests with a fresh seed; coverage; clang's static analyzer on `src/`, no findings; fuzzing, no findings. Then the verification report. |
+| **Commit** | every change | `scripts/verify.sh`, cheapest first, so a failure shows within minutes: the repository's file checks (the plan, the trace, the change record, the generated files: ctest's `static` label, no build); clang-tidy on the C++ files changed against `HEAD` (or `--base REV`), its warnings no more than the baseline; when a public header (`include/ptasm/`) changed, the API documentation built with every declaration documented; every test under the `test` preset; the tests under `asan` (AddressSanitizer and UndefinedBehaviorSanitizer): every one by default, or one label's (`--asan-label doctest`, the unit suites, for a setup that chooses it); no golden file changed unless the change means to |
+| **Release** | every release | `scripts/verify.sh --release`: the commit tier, with every `asan` test; clang-tidy on everything, no more warnings than the baseline (`scripts/clang-tidy-baseline.txt`, empty); an `-O2` build's tests, with every example under Valgrind, determinism and ELF lint, and the randomized and round-trip tests with a fresh seed; coverage; clang's static analyzer on `src/`, no findings; fuzzing, no findings. Then the verification report. |
 
 The public repository also runs a **public check** on every push to a
 branch, every pull request and every release tag
@@ -43,8 +43,9 @@ A release is published only from a tree that passed the release tier
 ## 3. Tools
 
 - **Sanitizers**: AddressSanitizer and UndefinedBehaviorSanitizer on
-  every commit (the `asan` preset); Valgrind's memcheck on every example
-  at release.
+  every commit (the `asan` preset: every test, or at least the unit
+  suites) and on every test at release; Valgrind's memcheck on every
+  example at release.
 - **References**: GNU as and llvm-mc for encodings and objects; GNU
   objdump and llvm-objdump for round trips; GNU ld and lld for linking;
   QEMU and Renode to run and debug; LLDB; GCC and clang for compiler
@@ -53,9 +54,13 @@ A release is published only from a tree that passed the release tier
   checks which.
 - **Coverage**: clang's source-based coverage of `src/` by the test
   suite, reported at each release with no gate: it aims new tests.
-- **Static analysis**: clang-tidy with ptasm's checks on every release,
-  and on every change to C++ (`verify.sh --tidy`); clang's static
-  analyzer on `src/` at release.
+- **Static analysis**: clang-tidy with ptasm's checks on every file at
+  each release (`verify.sh --tidy`), and on the C++ files each change
+  touches, before any build of the tests (`verify.sh`); clang's static
+  analyzer on `src/` at release; and CodeQL's `security-extended`
+  queries on the public repository, on each push to `main`, each pull
+  request and weekly (`.github/workflows/codeql.yml`), its findings in
+  the repository's code scanning.
 - **Fuzzing**: libFuzzer harnesses for the source parser and the
   machine-file loader (`tests/fuzz/`), with every kept input replayed
   first; a finding becomes a regression input.

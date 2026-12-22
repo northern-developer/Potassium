@@ -7,6 +7,7 @@
 #include "ptasm/cpu/Problems.h"
 #include "ptasm/cpu/Semantics.h"
 #include "ptasm/cpu/Abi.h"
+#include "ptasm/util/Text.h"
 
 #include <nlohmann/json.hpp>
 
@@ -28,6 +29,8 @@
 #include <vector>
 
 namespace {
+
+using ptasm::upper;
 
 constexpr int kMaxAddressBits = 64; // widest description.addressBits (int64_t addresses)
 constexpr int kElfClass32 = 32;     // elf.elfClass values
@@ -367,11 +370,6 @@ bool isRegisterName(const std::string& name) {
            });
 }
 
-std::string upperCase(std::string text) {
-    std::ranges::transform(text, text.begin(), [](unsigned char letter) { return std::toupper(letter); });
-    return text;
-}
-
 // R<n>: every CPU's general register n, by number (decision 1).
 bool isNumberedName(const std::string& name) {
     return name.size() > 1 && (name.front() == 'R' || name.front() == 'r') &&
@@ -504,7 +502,7 @@ void checkRegister(const Register& entry, const Description& description, const 
                !(entry.number && std::to_string(*entry.number) == entry.name.substr(1) && entry.alias.empty())) {
         problems.push_back(context + ": R<n> already names general register n on every CPU; an entry named R<n> "
                                      "may only describe register n");
-    } else if (upperCase(entry.name) == "PC" && entry.role != "pc" && entry.alias.empty()) {
+    } else if (upper(entry.name) == "PC" && entry.role != "pc" && entry.alias.empty()) {
         problems.push_back(context + R"(: "PC" is the program counter on every CPU; give it "role": "pc")");
     }
     if (!entry.alias.empty()) {
@@ -551,7 +549,7 @@ void checkFlagNames(const std::vector<Register>& registers, const std::map<std::
         }
         ProblemsAt const scope(problems, (nlohmann::json::json_pointer() / "registers" / entry.name).to_string());
         for (const auto& [flag, bit] : entry.flags) {
-            std::string const key = upperCase(flag);
+            std::string const key = upper(flag);
             std::string message = "register '" + entry.name;
             message += "': flag '";
             message += flag;
@@ -572,12 +570,12 @@ void linkRegisters(std::vector<Register>& registers, Problems& problems) {
     };
     for (size_t index = 0; index < registers.size(); ++index) {
         ProblemsAt const scope(problems, scopeOf(registers[index]));
-        if (!byName.emplace(upperCase(registers[index].name), index).second) {
+        if (!byName.emplace(upper(registers[index].name), index).second) {
             problems.push_back("register '" + registers[index].name + "': named twice (names are case-insensitive)");
         }
     }
     auto const find = [&](const std::string& name) -> Register* {
-        auto const found = byName.find(upperCase(name));
+        auto const found = byName.find(upper(name));
         return found == byName.end() ? nullptr : &registers[found->second];
     };
     for (Register& entry : registers) {
@@ -695,6 +693,89 @@ void readRegisters(const nlohmann::json& json, Machine& machine, Problems& probl
         if (!entry.dwarf && entry.number && entry.space.empty() && entry.parent.empty() && whole) {
             entry.dwarf = entry.number;
         }
+    }
+}
+
+// Whether `name` is a register the machine file knows: one of its list,
+// the PC, or general register n (R<n>, below regCount).
+bool knownRegister(const Machine& machine, const std::string& name) {
+    std::string const wanted = upper(name);
+    if (wanted == "PC") {
+        return true;
+    }
+    if (isNumberedName(name)) {
+        return name.size() < 4 && std::stoi(name.substr(1)) < machine.description.regCount;
+    }
+    return std::ranges::any_of(machine.registers,
+                               [&](const Register& entry) { return upper(entry.name) == wanted; });
+}
+
+// One of "gdb"'s registers: a name, or {"name": GDB's, "register": what it reads}.
+std::optional<GdbRegister> readGdbRegister(const nlohmann::json& value, const Machine& machine, size_t index,
+                                           Problems& problems) {
+    ProblemsAt const scope(problems, "/debug/gdb/registers/" + std::to_string(index));
+    if (value.is_string()) {
+        auto const name = value.get<std::string>();
+        if (!knownRegister(machine, name)) {
+            problems.push_back(R"("gdb": ")" + name +
+                               R"(" isn't a register of the list, a general register or "pc": give it as {"name": ")" +
+                               name + R"(", "register": ...})");
+            return std::nullopt;
+        }
+        return GdbRegister{.name = name, .reg = name};
+    }
+    if (!value.is_object() || value.size() != 2 || !value.contains("name") || !value.at("name").is_string() ||
+        !value.contains("register") || !value.at("register").is_string() ||
+        value.at("name").get<std::string>().empty() || value.at("register").get<std::string>().empty()) {
+        problems.emplace_back(R"("gdb": each register is a name, or {"name": GDB's name, "register": the one it reads})");
+        return std::nullopt;
+    }
+    // A register the list doesn't name may be the system file's: checked there.
+    return GdbRegister{.name = value.at("name").get<std::string>(), .reg = value.at("register").get<std::string>()};
+}
+
+// "debug": what debuggers need; "gdb", GDB's target-description feature and
+// its registers in GDB's order (plan 0.3:E18.T18).
+void readDebug(const nlohmann::json& json, Machine& machine, Problems& problems) {
+    if (!json.contains("debug")) {
+        return;
+    }
+    ProblemsAt const scope(problems, "/debug");
+    const nlohmann::json& debug = json.at("debug");
+    if (!debug.is_object() || debug.size() != 1 || !debug.contains("gdb")) {
+        problems.emplace_back(R"("debug" must be an object holding "gdb")");
+        return;
+    }
+    const nlohmann::json& gdb = debug.at("gdb");
+    ProblemsAt const inner(problems, "/debug/gdb");
+    bool const named = gdb.is_object() && gdb.contains("architecture");
+    if (!gdb.is_object() || gdb.size() != (named ? 3U : 2U) || !gdb.contains("feature") ||
+        !gdb.at("feature").is_string() || gdb.at("feature").get<std::string>().empty() || !gdb.contains("registers") ||
+        !gdb.at("registers").is_array() || gdb.at("registers").empty() ||
+        (named && (!gdb.at("architecture").is_string() || gdb.at("architecture").get<std::string>().empty()))) {
+        problems.emplace_back(R"("gdb" must be {"feature": its target-description feature, "registers": GDB's )"
+                              R"(registers, in its order}, and optionally "architecture", GDB's name for the CPU)");
+        return;
+    }
+    DebugInfo info{.feature = gdb.at("feature").get<std::string>(),
+                   .registers = {},
+                   .architecture = named ? gdb.at("architecture").get<std::string>() : ""};
+    std::set<std::string> names;
+    bool good = true;
+    for (size_t index = 0; index < gdb.at("registers").size(); ++index) {
+        auto entry = readGdbRegister(gdb.at("registers").at(index), machine, index, problems);
+        if (!entry) {
+            good = false;
+            continue;
+        }
+        if (!names.insert(entry->name).second) {
+            problems.push_back(R"("gdb": ")" + entry->name + R"(" is listed twice)");
+            good = false;
+        }
+        info.registers.push_back(std::move(*entry));
+    }
+    if (good) {
+        machine.gdb = std::move(info);
     }
 }
 
@@ -915,13 +996,14 @@ void readSyntaxes(const nlohmann::json& json, Machine& machine, Problems& proble
 
 // The top-level keys: cpuName and maxOperands; the rest are read by
 // readDescription, readElf and InstructionSet::load. "$schema" points an
-// editor at machines/cpu_schema.json; ptasm only checks it's a string.
+// editor at machines/machine_schema.json; ptasm only checks it's a string.
 void readHeader(const nlohmann::json& json, Machine& machine, int& maxOperands, Problems& problems) {
     static const std::set<std::string> kKnownKeys = {"$schema",  "cpuName",     "maxOperands", "description",
                                                      "elf",      "registers",   "fields",      "formats",
                                                      "modes",    "operandSets", "modeSets",    "instructions",
                                                      "semSets",  "helpers",     "abi",
-                                                     "operandSemantics", "syntaxes", "nops", "spaces"};
+                                                     "operandSemantics", "syntaxes", "nops", "spaces",
+                                                     "debug"};
     for (const auto& [key, value] : json.items()) {
         if (!kKnownKeys.contains(key)) {
             ProblemsAt const scope(problems, (nlohmann::json::json_pointer() / key).to_string());
@@ -937,7 +1019,7 @@ void readHeader(const nlohmann::json& json, Machine& machine, int& maxOperands, 
         problems.emplace_back(R"(missing or non-string "cpuName")");
     }
     if (json.contains("maxOperands")) {
-        readInt(json, "maxOperands", maxOperands, "cpu.json", problems);
+        readInt(json, "maxOperands", maxOperands, "machine file", problems);
     }
     if (maxOperands < kMinOperandsLimit || maxOperands > kMaxOperandsLimit) {
         std::string problem = R"("maxOperands" must be between )" + std::to_string(kMinOperandsLimit) + " and ";
@@ -967,6 +1049,7 @@ struct CpuLoader {
         readHelpers(json, loaded.machine, problems);
         readSyntaxes(json, loaded.machine, problems);
         readNops(json, loaded.machine, problems);
+        readDebug(json, loaded.machine, problems);
         std::string link;
         if (json.contains("abi") && json.at("abi").is_object() && json.at("abi").contains("link") &&
             json.at("abi").at("link").is_string()) {
@@ -1083,7 +1166,7 @@ std::optional<int> familyNumber(const Machine& machine, const Register& entry) {
     const Register* current = &entry;
     for (size_t depth = 0; depth < machine.registers.size() && !current->parent.empty(); ++depth) {
         auto const parent = std::ranges::find_if(machine.registers, [&](const Register& other) {
-            return upperCase(other.name) == upperCase(current->parent);
+            return upper(other.name) == upper(current->parent);
         });
         if (parent == machine.registers.end()) {
             break;
@@ -1095,7 +1178,7 @@ std::optional<int> familyNumber(const Machine& machine, const Register& entry) {
 
 std::string joined(std::vector<std::string> names) {
     std::ranges::sort(names, [](const std::string& left, const std::string& right) {
-        return upperCase(left) < upperCase(right);
+        return upper(left) < upper(right);
     });
     std::string text;
     for (const std::string& name : names) {
@@ -1139,7 +1222,7 @@ std::string registerDisplay(const Machine& machine) {
     std::map<std::string, std::map<int, std::vector<std::string>>> spaced;
     for (const Register& entry : machine.registers) {
         if (entry.role == "pc" && !entry.number) {
-            if (upperCase(entry.name) != "PC") {
+            if (upper(entry.name) != "PC") {
                 counter.push_back(entry.name);
             }
         } else if (!entry.space.empty()) {

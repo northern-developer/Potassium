@@ -166,11 +166,31 @@ with no CSR is an illegal instruction. Its interrupt inputs
 (0.3:E1.T3) are the machine and supervisor software, timer and external
 interrupts, causes 3, 7, 11 and 1, 5, 9, with `mcause.Interrupt` set,
 taken in the spec's order (MEI, MSI, MTI, SEI, SSI, STI), each enabled
-in `mie` and pending in `mip`; `mtvec`'s vectored mode isn't described
-yet. `riscv-virt.board.json` (SPEC §6.13) describes QEMU's riscv `virt`
+in `mie` and pending in `mip`, whose `MSIP`, `MTIP` and `MEIP` are
+read-only (the devices set them, as the privileged spec has it); an
+interrupt is taken below machine mode always, and in it with
+`mstatus.MIE` set (`privilege.interruptEnable`, plan 0.3:E18.T63).
+`mstatus.MPP` and `mtvec.MODE` are WARL: written a value they don't
+name, they keep their own (QEMU drops the whole `mtvec` write instead:
+`tests/semantics/rv32i-known/`). `mtvec`'s vectored mode isn't described
+yet. The file gives no reset address, which RISC-V leaves to the
+implementation: the board gives it (`"reset"`, plan 0.3:E18.T64), and
+`riscv-virt` resets at `ram`, `0x80000000`. QEMU's own `virt` resets at
+`0x1000`, a ROM that jumps there with `a0` the hart (0), `a1` the device
+tree and `a2` a firmware-information pointer; `riscv32a` starts at
+`0x80000000` directly, so `a1` and `a2` are 0 there, and a debugger's
+first stop is `0x80000000`. ptbsp's start-up code reads none of them. `riscv-virt.board.json` (SPEC §6.13) describes QEMU's riscv `virt`
 machine in part, with the `bare-metal` model: RAM at `0x80000000`, the
 test device at `0x100000`, the CLINT (timer and software interrupts),
-the PLIC, and a 16550 at `0x10000000` on PLIC line 10. GNU as needs
+the PLIC, and a 16550 at `0x10000000` on PLIC line 10. Its `debug.gdb` is GDB's
+`org.gnu.gdb.riscv.cpu` (`zero` to `t6`, then `pc`, as QEMU's
+`riscv-32bit-cpu.xml`), architecture `riscv:rv32` (plan 0.3:E18.T18).
+`ptsim` writes RV32I
+as QEMU's `riscv32a`, checked beside QEMU's `riscv32` run as `-cpu
+rv32i,zicsr=true,zifencei=true,s=true,u=true,pmp=true,priv_spec=v1.12.0`,
+the bare RV32I with only what the system file describes (plan
+0.3:E18.T24); the CLINT and PLIC are left out of its board until the
+CPU has interrupt inputs. GNU as needs
 `-march=..._zifencei` for `fence.i`; llvm-mc `-mattr=+zifencei`; both
 take the privileged ones with no flag.
 

@@ -1,6 +1,7 @@
 {
-  "$schema": "./cpu_schema.json",
-  "format": 1,
+  "$schema": "./machine_schema.json",
+  "kind": "machine",
+  "schemaVersion": 2,
   "cpuName": "MSP430 (minimal, for ELFCLASS32: MOV, AND/CMP #imm16, PUSH/POP, INC &abs, JNE, CALL #addr16, RET)",
   "maxOperands": 2,
   "description": {
@@ -146,7 +147,7 @@
             "rr_src",
             "dst"
           ],
-          "unused": [
+          "zeros": [
             "7-4"
           ],
           "from": {

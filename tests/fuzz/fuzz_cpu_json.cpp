@@ -1,4 +1,4 @@
-// libFuzzer harness: the input is a cpu.json. It is parsed and loaded the
+// libFuzzer harness: the input is a machine file. It is parsed and loaded the
 // way the CLI does (invalid JSON is a reported problem); if it loads, a
 // small fixed source is assembled against it. Any diagnostic is fine; a
 // crash, a sanitizer report, a hang or an uncaught exception -- including

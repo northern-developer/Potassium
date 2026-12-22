@@ -70,7 +70,7 @@ std::any AsmParser::visitInstruction(ptasmParser::InstructionContext* ctx)  {
     std::vector<std::uint8_t> const data;
     std::vector<Operand> args;
 
-    // Up to maxOperands comma-separated operands (the active cpu.json's
+    // Up to maxOperands comma-separated operands (the active machine file's
     // maxOperands). The grammar places no upper bound, so this is where
     // the ceiling is enforced: a count over maxOperands is an explicit error,
     // not a silent truncation, checked before any operand is read.

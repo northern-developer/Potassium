@@ -88,7 +88,7 @@ struct Operand{
 	std::vector<Term> terms;
 
 	// Which written operand this came from, counted from 0 in Intel order
-	// (a cpu.json's "op1" is 0; AT&T's last operand is 0). A scaled-index
+	// (a machine file's "op1" is 0; AT&T's last operand is 0). A scaled-index
 	// operand is two Operand entries with the same position
 	// (base+displacement, index+scale).
 	size_t operand{};
@@ -123,7 +123,7 @@ struct Operand{
 // encoder, the only part that knows which bytes a field landed in; each
 // writer's check decides whether its format can hold it. `type` is the
 // ELF relocation type from elf.relocations (a plain int, so this
-// header needn't pull in <elf.h>), empty when the cpu.json has none for
+// header needn't pull in <elf.h>), empty when the machine file has none for
 // `kind`. `addend` is 0 for an absolute reference and typically -size for
 // a PC-relative one, whose base is the address after the field.
 //
@@ -142,7 +142,7 @@ struct Relocation {
 	// The field is whole bytes, byte-aligned; ELF can't relocate one that
 	// isn't.
 	bool aligned = true;
-	// Set when the field names its own type (cpu.json "relocation"): the
+	// Set when the field names its own type (machine file "relocation"): the
 	// relocation is then the whole instruction (`offset` 0, `size` its
 	// bytes), and these are the field's bits in it, in the stored byte
 	// order. A RELA object clears them and keeps the rest.
@@ -203,7 +203,7 @@ struct Statement {
 	// Operands naming more than one address, like "a + b": no single
 	// relocation can hold them.
 	std::vector<std::string> unrelocatableExpressions;
-	// For one instruction of a pseudo-instruction's expansion (cpu.json
+	// For one instruction of a pseudo-instruction's expansion (machine file
 	// "becomes", plan 0.2:E5.T1): which it came from and its part, k of
 	// n, so a listing prints the source once and a disassembler can name
 	// the pseudo-instruction.

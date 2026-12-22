@@ -64,14 +64,14 @@ inline std::string spaceOf(const Mode& mode, size_t word) {
 /// is looked up by. Empty for no operands.
 using Form = std::vector<Mode>;
 
-/// A form as a cpu.json writes it, one alternative ("reg, [pc + local]",
+/// A form as a machine file writes it, one alternative ("reg, [pc + local]",
 /// "reg, [reg + %lo(local)]");
 /// nothing if it isn't one.
 /// `spaces`: the register spaces' names (plan 0.2:E1.A5), each a word.
 std::optional<Form> parseForm(std::string_view text, const std::set<std::string>& spaces = {});
-/// The text a cpu.json would write, for messages: "reg, [pc + local]".
+/// The text a machine file would write, for messages: "reg, [pc + local]".
 std::string formText(const Form& form);
-/// The text a cpu.json would write for one operand's mode: "[reg + imm]".
+/// The text a machine file would write for one operand's mode: "[reg + imm]".
 std::string modeText(const Mode& mode);
 
 /// Every `from` word in the form becomes `to` (the "local" -> "reloc"

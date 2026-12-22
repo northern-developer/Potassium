@@ -15,7 +15,7 @@
 #include "ptasm/cpu/Problems.h"
 #include "ptasm/cpu/Form.h"
 
-/// The cpu.json instruction encoding format of E2.T2: fields, formats,
+/// The machine file instruction encoding format of E2.T2: fields, formats,
 /// modes, operand sets, families (modeSets) and instructions. Loading
 /// expands every instruction's forms in memory so each one can be checked
 /// exhaustively; the file itself never lists them.
@@ -41,26 +41,26 @@ struct FieldDef {
     Build build = Build::con; ///< how its bits are filled
     uint64_t value{}; ///< con only
 
-    /// What a pcrel field's operand is (cpu.json "target"): data (the
+    /// What a pcrel field's operand is (machine file "target"): data (the
     /// default), a call's target or a jump's. Picks the relocation type
     /// and, for a .GLOBAL label in the same section, whether it relocates.
     Target target = Target::data;
     bool targetWritten = false; ///< "target" given, not defaulted
 
-    /// An imm or addr field the CPU sign-extends (cpu.json "signed"): its
+    /// An imm or addr field the CPU sign-extends (machine file "signed"): its
     /// value must fit as two's complement, and an addr field's relocation
     /// is looked up as "addr<W>:signed" (e.g. R_X86_64_32S), never the
     /// zero-extending "addr<W>".
     bool isSigned = false;
-    /// A high address part whose low part is sign-extended (cpu.json
+    /// A high address part whose low part is sign-extended (machine file
     /// "round"): half of its lowest taken bit's unit is added first, as
     /// RISC-V's %hi and OR1K's ha do.
     bool round = false;
-    /// The ELF relocation type (cpu.json "relocation"), for when the
+    /// The ELF relocation type (machine file "relocation"), for when the
     /// "relocations" lookup by kind and width can't tell this field's
     /// layout from another's. It relocates the whole instruction.
     std::optional<int> relocation;
-    /// An address part this field takes that relocates differently (cpu.json
+    /// An address part this field takes that relocates differently (machine file
     /// "parts", plan 0.2:E3.T1): its own ELF type, and the parts it may be
     /// paired with (RISC-V's %pcrel_lo names the label of the instruction
     /// that holds the matching %pcrel_hi or %got_pcrel_hi).
@@ -70,18 +70,18 @@ struct FieldDef {
     };
     std::map<std::string, Part> parts; ///< each address part it takes that relocates differently, by name
 
-    /// A marker (cpu.json "marker", plan 0.2:E3.A11): an addr field with no
+    /// A marker (machine file "marker", plan 0.2:E3.A11): an addr field with no
     /// bits, its operand only relocated, by the field's own type (RISC-V's
     /// %tprel_add on add, which names the symbol for the linker).
     bool marker = false;
     /// A pcrel field whose constant operand is the distance itself, not a
-    /// target address (cpu.json "distance", plan 0.2:E2.A5): OR1K's
+    /// target address (machine file "distance", plan 0.2:E2.A5): OR1K's
     /// `l.jal 8`, as its GNU as reads it. A label is still its distance.
     bool distance = false;
     std::vector<FieldPiece> pieces; ///< where its bits go, lowest value bits first
 
     /// A "con" field whose byte is left out when every other bit of that
-    /// byte is 0, unless a register operand requires it (cpu.json
+    /// byte is 0, unless a register operand requires it (machine file
     /// "optional", plan 0.2:E1.T2: x86's REX prefix).
     bool optional = false;
 };
@@ -90,7 +90,8 @@ struct FieldDef {
 struct Format {
     int size{}; ///< its size in bytes
     std::vector<std::string> fields; ///< its fields' names
-    std::vector<std::pair<int, int>> unused; ///< inclusive [low, high] bit ranges
+    std::vector<std::pair<int, int>> zeros; ///< reserved bits that must be 0 ("zeros", or "unused"), inclusive [low, high]
+    std::vector<std::pair<int, int>> ignored; ///< reserved bits that don't matter ("ignored"), inclusive [low, high]
 };
 
 /// One register or number of an operand: position 0 is op1; part is
@@ -159,7 +160,7 @@ struct Encoding {
     std::shared_ptr<const Encoding> withoutOptional; ///< this encoding without the optional field's byte; null when it has none
 };
 
-/// A pseudo-instruction (cpu.json "becomes", plan 0.2:E5.T1): its named
+/// A pseudo-instruction (machine file "becomes", plan 0.2:E5.T1): its named
 /// operands, the forms it accepts, and its expansions, tried in order.
 /// Each expansion is compiled when the file loads into a macro (plan
 /// 0.2:E5.T4): real instructions whose operands are bound to the line's,
@@ -265,11 +266,11 @@ public:
     /// Whether any form names a width (plan 0.2:E1.T2: reg32, imm8,
     /// [reg + imm]:32); only then is a line's form matched by them.
     [[nodiscard]] bool usesWidths() const { return anyWidths; }
-    /// The same, for a form written as a cpu.json writes it.
+    /// The same, for a form written as a machine file writes it.
     [[nodiscard]] const Encoding* find(const std::string& mnemonic, std::string_view form) const;
     /// Whether the machine file has the mnemonic.
     [[nodiscard]] bool hasMnemonic(const std::string& mnemonic) const;
-    /// Its forms as a cpu.json writes them, in text order.
+    /// Its forms as a machine file writes them, in text order.
     [[nodiscard]] std::vector<std::string> formsOf(const std::string& mnemonic) const;
     /// Every mnemonic, in name order.
     [[nodiscard]] std::vector<std::string> mnemonics() const;

@@ -1,7 +1,8 @@
 {
   "$schema": "./board_schema.json",
-  "format": 1,
-  "processor": "RV32I",
+  "kind": "board",
+  "schemaVersion": 2,
+  "machine": "RV32I",
   "model": "bare-metal",
   "cpus": 1,
   "memory": {
@@ -11,15 +12,16 @@
     "test": { "type": "sifive_test", "base": "0x100000", "size": "0x1000" },
     "clint": {
       "type": "clint", "base": "0x2000000",
-      "irq": { "software": { "to": "cpu.machine_software" }, "timer": { "to": "cpu.machine_timer" } }
+      "interrupts": { "software": { "to": "cpu.machine_software" }, "timer": { "to": "cpu.machine_timer" } }
     },
     "plic": {
       "type": "plic", "base": "0xC000000", "size": "0x600000",
-      "irq": { "machine": { "to": "cpu.machine_external" }, "supervisor": { "to": "cpu.supervisor_external" } }
+      "interrupts": { "machine": { "to": "cpu.machine_external" }, "supervisor": { "to": "cpu.supervisor_external" } }
     },
-    "uart0": { "type": "ns16550a", "base": "0x10000000", "size": "0x100", "irq": { "to": "plic", "line": 10 } }
+    "uart0": { "type": "ns16550a", "base": "0x10000000", "size": "0x100", "interrupts": { "to": "plic", "line": 10 } }
   },
   "console": "uart0",
   "stop": "test",
-  "load": "ram"
+  "load": "ram",
+  "reset": "ram"
 }

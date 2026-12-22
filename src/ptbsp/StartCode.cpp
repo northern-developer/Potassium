@@ -18,12 +18,13 @@
 #include "ptasm/cpu/BoardFile.h"
 #include "ptasm/cpu/Machine.h"
 #include "ptasm/cpu/SystemFile.h"
+#include "ptasm/util/Text.h"
 
 namespace ptbsp {
 
-namespace {
+using ptasm::hex;
 
-std::string hex(uint64_t value) { return std::format("0x{:X}", value); }
+namespace {
 
 std::string constant(const std::string& name, uint64_t value) {
 	return std::format(".EQU PTBSP_{}, {}\n", name, hex(value));

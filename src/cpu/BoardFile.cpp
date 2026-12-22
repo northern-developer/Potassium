@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <filesystem>
 #include <format>
 #include <initializer_list>
@@ -20,8 +19,10 @@
 #include "ptasm/cpu/Cpu.h"
 #include "ptasm/cpu/MachineFiles.h"
 #include "ptasm/cpu/Machine.h"
+#include "ptasm/cpu/FileKind.h"
 #include "ptasm/cpu/Problems.h"
 #include "ptasm/cpu/SystemFile.h"
+#include "Reading.h"
 
 namespace ptasm {
 
@@ -29,68 +30,9 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr int kBoardFormat = 1;
 constexpr int kMaxAddressBits = 64;
 constexpr int kBitsPerByte = 8;
-constexpr uint64_t kKibi = 1024;
 const std::set<uint64_t> kRegisterBits = {8, 16, 32, 64}; // NOLINT(cert-err58-cpp) -- a constant set, built once
-
-std::string pointer(std::initializer_list<std::string> parts) {
-	Json::json_pointer path;
-	for (const std::string& part : parts) {
-		path /= part;
-	}
-	return path.to_string();
-}
-
-void unknownKeys(const Json& object, const std::set<std::string>& known, const std::string& context,
-                 Problems& problems) {
-	for (const auto& [key, value] : object.items()) {
-		if (!known.contains(key)) {
-			problems.push_back(std::format("{}: unknown key \"{}\"", context, key));
-		}
-	}
-}
-
-// A whole number from 0, written as one or as a string: "0x100", "256", or
-// a size, "64K", "128M", "1G".
-std::optional<uint64_t> amountOf(const Json& value) {
-	if (value.is_number_unsigned()) {
-		return value.get<uint64_t>();
-	}
-	if (value.is_number_integer()) {
-		return value.get<int64_t>() >= 0 ? std::optional(static_cast<uint64_t>(value.get<int64_t>())) : std::nullopt;
-	}
-	if (!value.is_string() || value.get<std::string>().empty()) {
-		return std::nullopt;
-	}
-	std::string text = value.get<std::string>();
-	uint64_t unit = 1;
-	if (std::string const suffixes = "KMG"; suffixes.find(text.back()) != std::string::npos) {
-		for (size_t power = 0; power <= suffixes.find(text.back()); ++power) {
-			unit *= kKibi;
-		}
-		text.pop_back();
-		if (text.starts_with("0x") || text.starts_with("0X")) {
-			return std::nullopt; // a size is written in decimal
-		}
-	}
-	try {
-		size_t used = 0;
-		constexpr int kAnyBase = 0;
-		uint64_t const number = std::stoull(text, &used, kAnyBase);
-		if (used != text.size() || text.starts_with('-') || number > UINT64_MAX / unit) {
-			return std::nullopt;
-		}
-		return number * unit;
-	} catch (const std::exception&) {
-		return std::nullopt;
-	}
-}
-
-std::optional<uint64_t> amountAt(const Json& object, const std::string& key) {
-	return object.contains(key) ? amountOf(object.at(key)) : std::nullopt;
-}
 
 // One past the last address of `bits` address bits.
 uint64_t addressLimit(int bits) {
@@ -108,10 +50,11 @@ public:
 			problem("the top level must be an object");
 			return catalogue;
 		}
-		unknownKeys(json, {"$schema", "format", "devices"}, "device catalogue", *problems);
-		if (json.contains("format") && json.at("format") != kBoardFormat) {
-			problem(R"("format": this ptasm reads device catalogue format 1)");
+		if (std::optional<std::string> const problem = versionProblem(json, FileKind::devices)) {
+			problems->push_back(*problem);
+			return catalogue;
 		}
+		unknownKeys(json, {"$schema", "kind", "schemaVersion", "devices"}, "device catalogue", *problems);
 		const Json& devices = json.value("devices", Json());
 		if (!devices.is_object()) {
 			problem(R"("devices" must be an object: each type of device by its name)");
@@ -136,7 +79,7 @@ private:
 	void problem(std::string message) { problems->push_back(std::move(message)); }
 
 	DeviceType oneType(const Json& value, const std::string& context) {
-		unknownKeys(value, {"compatible", "size", "scale", "registers", "outputs", "lines", "props"}, context,
+		unknownKeys(value, {"compatible", "size", "scale", "registers", "outputs", "lines", "properties"}, context,
 		            *problems);
 		DeviceType type{.compatible = value.value("compatible", "")};
 		if (!value.contains("compatible") || !value.at("compatible").is_string() || type.compatible.empty()) {
@@ -153,8 +96,8 @@ private:
 		if (value.contains("outputs")) {
 			type.outputs = outputs(value.at("outputs"), context);
 		}
-		if (value.contains("props")) {
-			type.props = props(value.at("props"), context);
+		if (value.contains("properties")) {
+			type.props = props(value.at("properties"), context);
 		}
 		if (value.contains("registers")) {
 			registers(value.at("registers"), type, context);
@@ -191,7 +134,7 @@ private:
 	std::map<std::string, int64_t> props(const Json& json, const std::string& context) {
 		std::map<std::string, int64_t> result;
 		if (!json.is_object()) {
-			problem(context + R"(: "props" must be an object: each property by its default)");
+			problem(context + R"(: "properties" must be an object: each property by its default)");
 			return result;
 		}
 		for (const auto& [name, value] : json.items()) {
@@ -305,9 +248,13 @@ public:
 			problem("the top level must be an object");
 			return board;
 		}
+		if (std::optional<std::string> const problem = versionProblem(json, FileKind::board)) {
+			problems->push_back(*problem);
+			return board;
+		}
 		unknownKeys(json,
-		            {"$schema", "format", "processor", "model", "cpus", "clockHz", "memory", "devices", "console",
-		             "stop", "load"},
+		            {"$schema", "kind", "schemaVersion", "machine", "model", "cpus", "clockHz", "memory", "devices", "console",
+		             "stop", "load", "reset"},
 		            "board file", *problems);
 		header(json, name);
 		part(json, "memory", &BoardReader::memory);
@@ -315,6 +262,7 @@ public:
 		wiring();
 		overlaps();
 		roles(json);
+		reset(json);
 		return board;
 	}
 
@@ -337,14 +285,11 @@ private:
 	}
 
 	void header(const Json& json, const std::string& name) {
-		if (json.contains("format") && json.at("format") != kBoardFormat) {
-			problem(R"("format": this ptasm reads board file format 1)");
-		}
-		if (!json.contains("processor") || !json.at("processor").is_string()) {
-			problem(std::format(R"("processor" must name its cpu file, as "processor": "{}")", name));
-		} else if (json.at("processor").get<std::string>() != name) {
-			problem(std::format(R"("processor" is "{}", but it was read against {})",
-			                    json.at("processor").get<std::string>(), name));
+		if (!json.contains("machine") || !json.at("machine").is_string()) {
+			problem(std::format(R"("machine" must name its machine file, as "machine": "{}")", name));
+		} else if (json.at("machine").get<std::string>() != name) {
+			problem(std::format(R"("machine" is "{}", but it was read against {})",
+			                    json.at("machine").get<std::string>(), name));
 		}
 		board.processor = name;
 		board.model = json.value("model", "");
@@ -410,7 +355,7 @@ private:
 				problem(context + ": must be an object");
 				continue;
 			}
-			unknownKeys(value, {"type", "base", "size", "scale", "irq", "props", "byteOrder"}, context, *problems);
+			unknownKeys(value, {"type", "base", "size", "scale", "interrupts", "properties", "byteOrder"}, context, *problems);
 			std::string const typeName = value.value("type", "");
 			auto const type = catalogue->types.find(typeName);
 			if (type == catalogue->types.end()) {
@@ -439,22 +384,22 @@ private:
 			}
 			device.scale = static_cast<int>(scale.value_or(1));
 		}
-		if (value.contains("props")) {
-			overrideProps(value.at("props"), device, context);
+		if (value.contains("properties")) {
+			overrideProps(value.at("properties"), device, context);
 		}
 		device.byteOrder = value.value("byteOrder", cpu->machine.description.byteOrder == ByteOrder::big ? "big" : "little");
 		if (device.byteOrder != "big" && device.byteOrder != "little") {
 			problem(context + R"(: "byteOrder" must be "little" or "big")");
 		}
-		if (value.contains("irq")) {
-			device.irq = irq(value.at("irq"), type, context);
+		if (value.contains("interrupts")) {
+			device.irq = irq(value.at("interrupts"), type, context);
 		}
 		return device;
 	}
 
 	void overrideProps(const Json& json, BoardDevice& device, const std::string& context) {
 		if (!json.is_object()) {
-			problem(context + R"(: "props" must be an object: each property of its type by its value)");
+			problem(context + R"(: "properties" must be an object: each property of its type by its value)");
 			return;
 		}
 		for (const auto& [name, value] : json.items()) {
@@ -474,19 +419,19 @@ private:
 		std::map<std::string, BoardIrq> result;
 		if (json.is_object() && json.contains("to")) {
 			if (type.outputs.size() != 1) {
-				problem(context + R"(: "irq": its type has more than one output, so each is named)");
+				problem(context + R"(: "interrupts": its type has more than one output, so each is named)");
 			} else if (std::optional<BoardIrq> one = oneIrq(json, context)) {
 				result[type.outputs.front()] = *one;
 			}
 			return result;
 		}
 		if (!json.is_object()) {
-			problem(context + R"(: "irq" must be {"to": ..., "line": ...}, or one of those for each output)");
+			problem(context + R"(: "interrupts" must be {"to": ..., "line": ...}, or one of those for each output)");
 			return result;
 		}
 		for (const auto& [output, value] : json.items()) {
 			if (std::ranges::find(type.outputs, output) == type.outputs.end()) {
-				problem(std::format("{}: \"irq\": its type has no output '{}'", context, output));
+				problem(std::format("{}: \"interrupts\": its type has no output '{}'", context, output));
 			} else if (std::optional<BoardIrq> one = oneIrq(value, context)) {
 				result[output] = *one;
 			}
@@ -496,15 +441,15 @@ private:
 
 	std::optional<BoardIrq> oneIrq(const Json& value, const std::string& context) {
 		if (!value.is_object() || !value.contains("to") || !value.at("to").is_string()) {
-			problem(context + R"(: "irq": each output is {"to": device or "cpu.<input>", "line": n})");
+			problem(context + R"(: "interrupts": each output is {"to": device or "cpu.<input>", "line": n})");
 			return std::nullopt;
 		}
-		unknownKeys(value, {"to", "line"}, context + R"(: "irq")", *problems);
+		unknownKeys(value, {"to", "line"}, context + R"(: "interrupts")", *problems);
 		BoardIrq result{.to = value.at("to").get<std::string>()};
 		if (value.contains("line")) {
 			std::optional<uint64_t> const line = amountAt(value, "line");
 			if (!line || *line > INT32_MAX) {
-				problem(context + R"(: "irq": "line" must be a whole number from 0)");
+				problem(context + R"(: "interrupts": "line" must be a whole number from 0)");
 			} else {
 				result.line = static_cast<int>(*line);
 			}
@@ -516,7 +461,7 @@ private:
 	// an input of the system file's "interrupts".
 	void wiring() {
 		for (const auto& [name, device] : board.devices) {
-			ProblemsAt const scope(*problems, pointer({"devices", name, "irq"}));
+			ProblemsAt const scope(*problems, pointer({"devices", name, "interrupts"}));
 			for (const auto& [output, irq] : device.irq) {
 				std::string const context = std::format("device '{}': output '{}'", name, output);
 				if (irq.to.starts_with("cpu.")) {
@@ -616,6 +561,33 @@ private:
 		}
 	}
 
+	// "reset": the CPU's reset address, a region's base or an address in
+	// one, where the system file leaves it to the implementation (RISC-V).
+	void reset(const Json& json) {
+		if (!json.contains("reset")) {
+			return;
+		}
+		ProblemsAt const scope(*problems, "/reset");
+		const Json& value = json.at("reset");
+		std::optional<uint64_t> address;
+		if (value.is_string() && board.memory.contains(value.get<std::string>())) {
+			address = board.memory.at(value.get<std::string>()).base;
+		} else if (std::optional<uint64_t> const number = amountOf(value);
+		           number && std::ranges::any_of(board.memory, [&](const auto& item) {
+			           return *number >= item.second.base && *number - item.second.base < item.second.size;
+		           })) {
+			address = number;
+		}
+		if (!address) {
+			problem(R"("reset" must name a region of "memory", or be an address in one)");
+		} else if (system->hasResetPc) {
+			problem(std::format(R"("reset": the system file gives the reset vector, {:#x}, the only source of it)",
+			                    system->resetPc));
+		} else {
+			board.reset = address;
+		}
+	}
+
 	std::string role(const Json& json, const std::string& key, const std::string& what) {
 		if (!json.contains(key)) {
 			return "";
@@ -652,16 +624,16 @@ void reportAt(const Problems& problems, const std::string& path, Diagnostics& di
 	}
 }
 
-// The board's "processor" and "model", which say which machine file to load.
-std::optional<std::pair<std::string, std::optional<std::string>>> processorOf(const Json& board) {
-	if (!board.is_object() || !board.contains("processor") || !board.at("processor").is_string()) {
+// The board's "machine" and "model", which say which machine file to load.
+std::optional<std::pair<std::string, std::optional<std::string>>> machineOf(const Json& board) {
+	if (!board.is_object() || !board.contains("machine") || !board.at("machine").is_string()) {
 		return std::nullopt;
 	}
 	std::optional<std::string> model;
 	if (board.contains("model") && board.at("model").is_string()) {
 		model = board.at("model").get<std::string>();
 	}
-	return std::pair(board.at("processor").get<std::string>(), model);
+	return std::pair(board.at("machine").get<std::string>(), model);
 }
 
 } // namespace
@@ -671,9 +643,13 @@ std::optional<BoardFiles> loadBoardFiles(const std::string& path, Diagnostics& d
 	if (!board) {
 		return std::nullopt;
 	}
-	auto const processor = processorOf(*board);
+	if (std::optional<std::string> const problem = versionProblem(*board, FileKind::board)) {
+		diagnostics.configError(*problem, path);
+		return std::nullopt;
+	}
+	auto const processor = machineOf(*board);
 	if (!processor) {
-		diagnostics.configError(R"("processor" must name its cpu file, as "processor": "RV32I")", path);
+		diagnostics.configError(R"("machine" must name its machine file, as "machine": "RV32I")", path);
 		return std::nullopt;
 	}
 	std::string const cpuPath = (std::filesystem::path(path).parent_path() / (processor->first + ".json")).string();

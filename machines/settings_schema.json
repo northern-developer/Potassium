@@ -9,11 +9,10 @@
       "type": "string",
       "description": "The schema an editor checks this file against: settings_schema.json, by path or URL."
     },
-    "format": {
-      "type": "integer",
-      "minimum": 1,
-      "maximum": 1,
-      "description": "The settings file format this file is written in."
+    "kind": { "const": "settings", "description": "What file this is: a settings file." },
+    "schemaVersion": {
+      "const": 2,
+      "description": "The schema version it is written in; ptasm refuses a version-1 file."
     },
     "defaults": {
       "type": "object",

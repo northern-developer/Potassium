@@ -296,7 +296,7 @@ TEST_CASE("Cli: --list-machines needs no source; every folder is listed, the sou
     auto const tree = text.find("source tree: ");
     REQUIRE(tree != std::string::npos);
     CHECK(text.find("\n  RV32I", tree) != std::string::npos);
-    CHECK(text.find("cpu_schema") == std::string::npos); // not a machine file
+    CHECK(text.find("machine_schema") == std::string::npos); // not a machine file
 }
 
 namespace {
@@ -376,7 +376,7 @@ TEST_CASE("Settings: no machine and no format is an error, not a silent guess") 
 // SPEC-CLI-35, SPEC-CLI-37
 TEST_CASE("Settings: the defaults apply only without -m, each one reported") {
     SettingsFolder const folder;
-    folder.write(R"({"format": 1, "defaults": {"machine": "RV32I", "format": "elf", "pic": true, "defsym": ["A=1"]}})");
+    folder.write(R"({"kind": "settings", "schemaVersion": 2, "defaults": {"machine": "RV32I", "format": "elf", "pic": true, "defsym": ["A=1"]}})");
     Options const used = optionsOf(parse(std::array{"prog.asm"}));
     CHECK(used.cpuPath.ends_with("/machines/RV32I.json"));
     CHECK(used.format == findFormat("elf"));
@@ -487,7 +487,9 @@ TEST_CASE("Settings: a file that can't be used stops the run, naming the key") {
          {std::pair{R"({"defaults": {"format": "coff"}})", R"("defaults": "format": )"},
           std::pair{R"({"defaults": {"colour": "on"}})", R"(unknown option "colour")"},
           std::pair{R"({"defaults": {"pic": "yes"}})", R"("pic" must be true)"},
-          std::pair{R"({"format": 2})", "written in settings file format 2"},
+          std::pair{R"({"schemaVersion": 3})", "written in settings file version 3"},
+          std::pair{R"({"format": 1})", R"(written in settings file version 1; ptasm )"},
+          std::pair{R"({"kind": "machine"})", R"("kind" is "machine", but this is read as a settings file)"},
           std::pair{R"({"defaults": {"format": "bin", "format": "elf"}})", R"("format" is written twice)"},
           std::pair{R"({"default": {}})", R"(unknown key "default")"}, std::pair{"{", "invalid JSON"}}) {
         CAPTURE(text);
@@ -542,9 +544,9 @@ TEST_CASE("A machine file's source extensions (plan 0.3:E7.A4): -s, then setting
     // A machine without the key keeps today's rule.
     CHECK(syntaxOf(optionsOf(parse(std::array{"prog.s", "-m", "AMD64", "-f", "elf"})), amd64) == Syntax::att);
     // The settings file's syntax beats the machine's (its defaults apply only without -m).
-    folder.write(R"({"format": 1, "defaults": {"machine": "RV32I", "format": "elf", "syntax": "att"}})");
+    folder.write(R"({"kind": "settings", "schemaVersion": 2, "defaults": {"machine": "RV32I", "format": "elf", "syntax": "att"}})");
     CHECK(syntaxOf(optionsOf(parse(std::array{"prog.s"})), rv32i) == Syntax::att);
-    folder.write(R"({"format": 1, "defaults": {"machine": "RV32I", "format": "elf", "syntax": "auto"}})");
+    folder.write(R"({"kind": "settings", "schemaVersion": 2, "defaults": {"machine": "RV32I", "format": "elf", "syntax": "auto"}})");
     CHECK(syntaxOf(optionsOf(parse(std::array{"prog.s"})), rv32i) == Syntax::intel);
 }
 

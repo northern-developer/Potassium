@@ -101,7 +101,7 @@ def page(spec):
     out += [
         ".fi",
         ".SH DESCRIPTION",
-        "ptasm assembles a source file for the CPU a machine file (a cpu.json) describes, in Intel or AT&T",
+        "ptasm assembles a source file for the CPU a machine file (a machine file) describes, in Intel or AT&T",
         "syntax, into a flat binary, Intel HEX, Motorola S-records or an ELF relocatable object.",
         "The machine file, not the assembler, gives the instructions, their encodings and their semantics.",
         ".SH OPTIONS",
@@ -139,7 +139,7 @@ def page(spec):
         "\\fIptasm-settings.json\\fR",
         "The settings file, in the first machines folder that has one (SETTINGS).",
         ".SH SEE ALSO",
-        "\\fIdocs/SPEC.md\\fR (the specification: the source language, the cpu.json format and each output),",
+        "\\fIdocs/SPEC.md\\fR (the specification: the source language, the machine file format and each output),",
         "\\fIdocs/USERS_GUIDE.md\\fR, in the source distribution.",
         "References above to SPEC \\(scN are its sections.",
     ]

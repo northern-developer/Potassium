@@ -9,19 +9,20 @@ files exactly as `ptasm` checks them. Its requirements are numbered
 
 ## 1. Command line
 
-[SPEC-BSP-1] `ptbsp BOARD -o DIR`. `BOARD` is a board file: a bare name
+[SPEC-BSP-1] `ptbsp --board BOARD -o DIR`. `BOARD` is a board file: a bare name
 is `<name>.board.json`, looked up in the folders a bare `-m` name is
 (`$PTASM_MACHINES`, the installed folder, the source tree's); anything
 with a `/`, or ending `.json`, is a path. The board is checked first, as
 `ptasm --check-board` checks it (its processor's machine and system files
 and `devices.json`, all beside it), and each problem is reported at the
-file it is in, as `ptbsp`'s; with any error nothing is written and the
-run exits 1. Otherwise `DIR` is made if it isn't there, each file `ptbsp`
+file it is in, as `ptbsp`'s; with any error (a warning too, with
+`--fatal-warnings`) nothing is written and the run exits 1. Otherwise `DIR` is made if it isn't there, each file `ptbsp`
 writes goes into it under a fixed name, and the run exits 0.
 
 [SPEC-BSP-2] `--version` prints `ptbsp` and its version, the same as
-`ptasm`'s, and `-h`/`--help` the usage; each then exits 0. `BOARD` and
-`-o` are both required.
+`ptasm`'s, and `-h`/`--help` the usage; each then exits 0. `--board` and
+`-o` are both required. `--diagnostics-format` and `--fatal-warnings` are
+`ptasm`'s (SPEC-CLI-42, and §9's formats; plan 0.3:E18.T62's N9).
 
 ## 2. The linker script
 
@@ -52,7 +53,10 @@ the reset address (the system file's reset PC), and each exception's
 where its address is above `.vectors`' start (code that outgrows its slot
 moves the location counter backwards, which the linkers refuse); with a
 register, `_start`
-is in `.text.start`, at the load region's base. `.data` and `.bss` are
+is in `.text.start`, at the load region's base, so the CPU must reset
+there: a board whose reset address (the system file's reset PC, else
+the board's `reset`) is anywhere else is an error at the board file, and
+nothing is written (plan 0.3:E18.T62's F2). `.data` and `.bss` are
 8-byte aligned at both ends.
 
 [SPEC-BSP-5] **Symbols**, each `PROVIDE`d, so a program may define its

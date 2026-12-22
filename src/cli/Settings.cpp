@@ -1,6 +1,7 @@
 #include "ptasm/cli/Settings.h"
 #include "ptasm/cli/Cli.h"
 #include "ptasm/cli/Identity.h"
+#include "ptasm/cpu/FileKind.h"
 #include "ptasm/cpu/TidyMachine.h"
 
 #include <algorithm>
@@ -19,7 +20,6 @@ namespace {
 using Json = nlohmann::ordered_json;
 
 constexpr const char* kDefaults = "defaults";
-constexpr const char* kFormat = "format";
 
 // Each object's keys, to find one written twice: JSON allows it, and the
 // parser would keep the last silently.
@@ -54,21 +54,6 @@ bool isOfKind(const SettingSpec& spec, const Json& value) {
     return false;
 }
 
-// A file's "format": a problem when it isn't one this ptasm reads.
-std::optional<std::string> formatProblem(const Json& json) {
-    if (!json.contains(kFormat)) {
-        return std::nullopt;
-    }
-    const Json& format = json.at(kFormat);
-    if (!format.is_number_integer() || format.get<long long>() < 1) {
-        return R"("format" must be a whole number from 1: the settings file format)";
-    }
-    if (format.get<long long>() > kSettingsFormat) {
-        return "written in settings file format " + format.dump() + "; ptasm " PTASM_VERSION " reads format " +
-               std::to_string(kSettingsFormat) + " and earlier, so it needs a later ptasm";
-    }
-    return std::nullopt;
-}
 
 std::string kindText(SettingKind kind);
 
@@ -172,7 +157,7 @@ std::optional<SettingsFile> readSettings(const std::string& path, std::vector<st
         problems.emplace_back("the top level must be an object");
         return std::nullopt;
     }
-    if (auto const problem = formatProblem(json)) {
+    if (auto const problem = ptasm::versionProblem(nlohmann::json(json), ptasm::FileKind::settings)) {
         problems.push_back(*problem);
         return std::nullopt;
     }
@@ -180,7 +165,7 @@ std::optional<SettingsFile> readSettings(const std::string& path, std::vector<st
         problems.push_back(R"(")" + key + R"(" is written twice)");
     }
     for (const auto& [key, value] : json.items()) {
-        if (key != "$schema" && key != kFormat && key != kDefaults) {
+        if (key != "$schema" && key != "kind" && key != "schemaVersion" && key != kDefaults) {
             problems.push_back(R"(unknown key ")" + key + R"(")");
         }
     }
@@ -203,7 +188,10 @@ std::optional<SettingsFile> readSettings(const std::string& path, std::vector<st
 }
 
 std::string settingsText(const nlohmann::ordered_json& defaults) {
-    Json const json = {{"$schema", "./settings_schema.json"}, {kFormat, kSettingsFormat}, {kDefaults, defaults}};
+    Json const json = {{"$schema", "./settings_schema.json"},
+                       {"kind", "settings"},
+                       {"schemaVersion", ptasm::kSchemaVersion},
+                       {kDefaults, defaults}};
     std::string error;
     std::optional<std::string> const tidy = tidyMachine(json.dump(), error);
     return tidy.value_or(json.dump(2) + "\n");

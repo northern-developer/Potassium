@@ -17,7 +17,7 @@ function(run)
     endif()
 endfunction()
 
-run("${PTBSP}" ${BOARD} -o "${WORK}")
+run("${PTBSP}" --board ${BOARD} -o "${WORK}")
 run("${PTASM}" "${WORK}/start.asm" -m ${CPU} --include-dir "${WORK}" -f elf -o "${WORK}/start.o")
 if(COMPILE)
     run(${COMPILE} -nostdlib -c "${MAIN}" -o "${WORK}/main.o")

@@ -4,6 +4,7 @@
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/cpu/Machine.h"
 #include "ptasm/writers/Dwarf.h"
+#include "ptasm/writers/Labels.h"
 
 #include <array>
 #include <bit>
@@ -24,6 +25,9 @@
 #include <vector>
 
 namespace {
+
+using ptasm::isAssemblerLocal;
+using ptasm::isHiddenLabel;
 
 constexpr unsigned kBitsPerByte = 8;
 constexpr unsigned kByteMask = 0xFF;
@@ -146,13 +150,6 @@ std::optional<size_t> targetSection(const std::string& symbol) {
     }
     return static_cast<size_t>(std::stoull(symbol.substr(1)));
 }
-
-// GAS's local labels: never in .symtab unless a relocation needs one.
-bool isAssemblerLocal(const std::string& name) { return name.starts_with(".L"); }
-
-// A label ptasm made, no source's (a numbered label's ".L1@2", a
-// "becomes" step's): named in .symtab as llvm-mc names its own, .Ltmp0 on.
-bool isHiddenLabel(const std::string& name) { return isAssemblerLocal(name) && name.find('@') != std::string::npos; }
 
 // Each section's relocations, as llvm-mc writes them (plan 0.2:E2.T1): one
 // against a symbol defined here and not global is against its section,

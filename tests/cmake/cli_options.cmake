@@ -75,29 +75,60 @@ if(at EQUAL -1)
     message(FATAL_ERROR "--check-system -m SAP-1: expected the missing system file named:\n${err}")
 endif()
 file(COPY "${MACHINES}/OR1K.json" DESTINATION "${WORK}")
-file(WRITE "${WORK}/OR1K.system.json" "{ \"cpu\": \"OR1K\", \"colour\": 1 }")
+file(WRITE "${WORK}/OR1K.system.json" "{ \"machine\": \"OR1K\", \"colour\": 1 }")
 ptasm(1 --check-system -m "${WORK}/OR1K.json")
 string(FIND "${err}" "OR1K.system.json: error: system file: unknown key \"colour\"" at)
 if(at EQUAL -1)
     message(FATAL_ERROR "--check-system: expected the system file's problem at the system file:\n${err}")
 endif()
 
+# SPEC-CLI-2: -m's one long name is --machine; --arch is gone (plan
+# 0.3:E18.T62's N8).
+ptasm(109 --arch SAP-1 -f bin "${source}" -o "${WORK}/arch.bin")
+string(FIND "${err}" "--arch" at)
+if(at EQUAL -1)
+    message(FATAL_ERROR "--arch: expected it refused:\n${err}")
+endif()
+
+# SPEC-MF-94, SPEC-CLI-45: a version-1 file is refused, naming the option that
+# rewrites it; --tidy-system and --tidy-board print it at version 2.
+file(WRITE "${WORK}/OR1K.system.json" "{ \"format\": 1, \"cpu\": \"OR1K\",
+  \"registers\": { \"SR\": { \"fields\": { \"F\": { \"bits\": [9, 9], \"readOnly\": true } } } } }")
+ptasm(1 --check-system -m "${WORK}/OR1K.json")
+string(FIND "${err}" "OR1K.system.json: error: written in system file version 1; " at)
+string(FIND "${err}" "ptasm --tidy-system FILE rewrites it" rewrites)
+if(at EQUAL -1 OR rewrites EQUAL -1)
+    message(FATAL_ERROR "--check-system: expected a version-1 file refused:\n${err}")
+endif()
+ptasm(0 --tidy-system "${WORK}/OR1K.system.json")
+shows("\"kind\": \"system\",\n  \"schemaVersion\": 2,\n  \"machine\": \"OR1K\"," "--tidy-system")
+shows("\"F\": { \"bits\": 1, \"lsb\": 9, \"access\": \"r\" }" "--tidy-system")
+ptasm(1 --tidy-board "${WORK}/OR1K.system.json")
+string(FIND "${err}" "this is a system file: --tidy-system rewrites it" at)
+if(at EQUAL -1)
+    message(FATAL_ERROR "--tidy-board on a system file: expected it named:\n${err}")
+endif()
+file(WRITE "${WORK}/old.board.json" "{ \"format\": 1, \"processor\": \"OR1K\", \"devices\": { \"uart0\": { \"irq\": { \"to\": \"cpu.external\" } } } }")
+ptasm(0 --tidy-board "${WORK}/old.board.json")
+shows("\"machine\": \"OR1K\"" "--tidy-board")
+shows("\"interrupts\": { \"to\": \"cpu.external\" }" "--tidy-board")
+
 # SPEC-CLI-44, SPEC-BRD-1: --check-board reads a board file and, beside it,
 # its processor's machine and system files and the device catalogue.
 file(MAKE_DIRECTORY "${WORK}/board")
 file(COPY "${MACHINES}/OR1K.json" "${MACHINES}/OR1K.system.json" "${MACHINES}/devices.json"
      DESTINATION "${WORK}/board")
-file(WRITE "${WORK}/board/small.board.json" "{ \"processor\": \"OR1K\",
+file(WRITE "${WORK}/board/small.board.json" "{ \"machine\": \"OR1K\",
   \"memory\": { \"ram\": { \"base\": 0, \"size\": \"32M\", \"kind\": \"ram\" } },
   \"devices\": { \"uart0\": { \"type\": \"ns16550a\", \"base\": \"0x90000000\",
-                              \"irq\": { \"to\": \"cpu.external\", \"line\": 2 } } },
+                              \"interrupts\": { \"to\": \"cpu.external\", \"line\": 2 } } },
   \"console\": \"uart0\", \"load\": \"ram\" }")
 ptasm(0 --check-board "${WORK}/board/small.board.json")
 if(NOT out STREQUAL "" OR NOT err STREQUAL "")
     message(FATAL_ERROR "--check-board: expected no output:\n${out}${err}")
 endif()
-file(WRITE "${WORK}/board/bad.board.json" "{ \"processor\": \"OR1K\", \"memory\": {},
-  \"devices\": { \"uart0\": { \"type\": \"ns16550a\", \"base\": 0, \"irq\": { \"to\": \"cpu.tick\", \"line\": 2 } } } }")
+file(WRITE "${WORK}/board/bad.board.json" "{ \"machine\": \"OR1K\", \"memory\": {},
+  \"devices\": { \"uart0\": { \"type\": \"ns16550a\", \"base\": 0, \"interrupts\": { \"to\": \"cpu.tick\", \"line\": 2 } } } }")
 ptasm(1 --check-board "${WORK}/board/bad.board.json")
 string(FIND "${err}" "bad.board.json: error: device 'uart0': output 'irq': the CPU's 'tick' has no lines" at)
 if(at EQUAL -1)
@@ -144,7 +175,7 @@ endif()
 set(settings "${WORK}/settings")
 file(REMOVE_RECURSE "${settings}")
 file(MAKE_DIRECTORY "${settings}")
-file(WRITE "${settings}/ptasm-settings.json" "{\"format\": 1, \"defaults\": {\"machine\": \"SAP-1\", \"format\": \"bin\"}}\n")
+file(WRITE "${settings}/ptasm-settings.json" "{\"kind\": \"settings\", \"schemaVersion\": 2, \"defaults\": {\"machine\": \"SAP-1\", \"format\": \"bin\"}}\n")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PTASM_MACHINES=${settings}" "${PTASM}" "${source}" -o "${WORK}/settings.bin"
                 RESULT_VARIABLE result ERROR_VARIABLE err)
 if(NOT result EQUAL 0)
@@ -169,7 +200,7 @@ endif()
 
 # SPEC-DIAG-15: a default used is a warning, so --fatal-warnings stops a
 # run that relies on one: exit 1, nothing written.
-file(WRITE "${settings}/ptasm-settings.json" "{\"format\": 1, \"defaults\": {\"machine\": \"SAP-1\", \"format\": \"bin\"}}\n")
+file(WRITE "${settings}/ptasm-settings.json" "{\"kind\": \"settings\", \"schemaVersion\": 2, \"defaults\": {\"machine\": \"SAP-1\", \"format\": \"bin\"}}\n")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PTASM_MACHINES=${settings}" "${PTASM}" "${source}" --fatal-warnings
                         -o "${WORK}/strict.bin"
                 RESULT_VARIABLE result ERROR_VARIABLE err)

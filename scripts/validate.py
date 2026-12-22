@@ -23,7 +23,8 @@ in their own setup, and writes a report for a tool qualification
      (tests/ptbsp/programs/<CPU>-timer.asm) assembled by ptasm and linked
      with link.ld by the user's linker: every loaded section inside the
      board's load region; with fixed vectors, code at the reset address
-     and at each exception's vector; else _start at the region's base;
+     and at each exception's vector; else _start at the board's reset
+     address, or the region's base where the board gives none;
    - run: for a board QEMU models (riscv-virt, or1k-virt), that program
      run from reset: start-up, main, a timer interrupt, exit 0.
    A check whose tool or CPU isn't covered is reported "not available",
@@ -354,9 +355,15 @@ def check_layout(elf, board, system):
         if empty:
             return "FAIL", f"no code at: {', '.join(empty)}"
         return "pass", f"every section in {base:#x}-{end:#x}; code at the reset address and {len(vectors)} vectors"
-    if symbols.get("_start") != base:
-        return "FAIL", f"_start at {symbols.get('_start', 0):#x}, not the load region's base {base:#x}"
-    return "pass", f"every section in {base:#x}-{end:#x}; _start at its base"
+    # Reset is the board's where the system file leaves it (plan 0.3:E18.T64):
+    # a region's base or an address; else the load region's base.
+    reset = board.get("reset")
+    start = number(board["memory"][reset]["base"]) if reset in board["memory"] else \
+        number(reset) if reset is not None else base
+    where = "the board's reset address" if reset is not None else "the load region's base"
+    if symbols.get("_start") != start:
+        return "FAIL", f"_start at {symbols.get('_start', 0):#x}, not {where} {start:#x}"
+    return "pass", f"every section in {base:#x}-{end:#x}; _start at {where}"
 
 
 def check_board(spec, ptasm, ptbsp, cache, work):
@@ -368,7 +375,7 @@ def check_board(spec, ptasm, ptbsp, cache, work):
     written = []
     for attempt in (1, 2):
         out = folder / f"ptbsp-{attempt}"
-        result = run([ptbsp, str(path), "-o", str(out)])
+        result = run([ptbsp, "--board", str(path), "-o", str(out)])
         if result.returncode != 0:
             return name, [("ptbsp", "FAIL", result.stderr.strip()[:500])]
         written.append(out)
@@ -379,7 +386,7 @@ def check_board(spec, ptasm, ptbsp, cache, work):
                    f"differ: {', '.join(differ)}" if differ else f"two runs, {', '.join(BOARD_FILES)} byte for byte"))
 
     board_json = json.loads(path.read_text(encoding="utf-8"))
-    cpu = board_json["processor"]
+    cpu = board_json["machine"]
     system = json.loads((path.parent / f"{cpu}.system.json").read_text(encoding="utf-8"))
     program = ROOT / "tests" / "ptbsp" / "programs" / f"{cpu}-timer.asm"
     linkers = [(linker_given, [])] if linker_given else \

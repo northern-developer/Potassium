@@ -1,6 +1,7 @@
 {
   "$schema": "./devices_schema.json",
-  "format": 1,
+  "kind": "devices",
+  "schemaVersion": 2,
   "devices": {
     "ns16550a": {
       "compatible": "ns16550a",
@@ -18,7 +19,7 @@
         "SCR": { "offset": 7, "bits": 8, "access": "rw" }
       },
       "outputs": ["irq"],
-      "props": { "clockHz": 3686400 }
+      "properties": { "clockHz": 3686400 }
     },
     "sifive_test": {
       "compatible": "sifive,test0",
@@ -36,7 +37,7 @@
         "mtime": { "offset": "0xBFF8", "bits": 64, "access": "rw" }
       },
       "outputs": ["software", "timer"],
-      "props": { "timebaseHz": 10000000 }
+      "properties": { "timebaseHz": 10000000 }
     },
     "plic": {
       "compatible": "sifive,plic-1.0.0",

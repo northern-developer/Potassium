@@ -7,7 +7,7 @@ ASan and UBSan) and run by `scripts/fuzz.sh` and `scripts/verify.sh
 | Harness | Input | Seeds |
 |---|---|---|
 | `fuzz_source` | assembly source, assembled against AMD64 and RV32I in both syntaxes, through every output format | `examples/`, `tests/fixtures/*.asm` |
-| `fuzz_cpu_json` | a cpu.json, parsed and loaded as the CLI does; if it loads, a small source is assembled against it | `machines/`, `tests/fixtures/*.json` |
+| `fuzz_cpu_json` | a machine file, parsed and loaded as the CLI does; if it loads, a small source is assembled against it | `machines/`, `tests/fixtures/*.json` |
 
 A finding is a crash, a sanitizer report, a hang or an uncaught
 exception; any diagnostic, however bad the input, is fine.

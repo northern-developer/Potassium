@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate every machines/*.json CPU config against machines/cpu_schema.json, and each
+"""Validate every machines/*.json CPU config against machines/machine_schema.json, and each
 <CPU>.system.json against machines/system_schema.json, each <board>.board.json against
 machines/board_schema.json and devices.json against machines/devices_schema.json (structure only;
 ptasm checks cross-references when it loads a file).
@@ -13,11 +13,11 @@ import sys
 try:
     import jsonschema
 except ImportError:
-    print("jsonschema not installed -- skipping cpu.json schema check")
+    print("jsonschema not installed -- skipping machine file schema check")
     sys.exit(77)
 
 MACHINES = pathlib.Path(__file__).resolve().parent.parent / "machines"
-SCHEMA = MACHINES / "cpu_schema.json"
+SCHEMA = MACHINES / "machine_schema.json"
 SYSTEM_SCHEMA = MACHINES / "system_schema.json"  # for <CPU>.system.json (plan 0.3:E1.T1)
 BOARD_SCHEMA = MACHINES / "board_schema.json"  # for <board>.board.json (plan 0.3:E1.T3)
 DEVICES_SCHEMA = MACHINES / "devices_schema.json"  # for devices.json

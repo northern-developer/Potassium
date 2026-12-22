@@ -11,7 +11,9 @@ how it is verified, `docs/VERIFICATION.md`.
 1. **Reported.** A defect is reported as a GitHub issue; a vulnerability
    through GitHub's private vulnerability reporting (`SECURITY.md`,
    which says what a report needs). Problems found while building are
-   logged as they are found.
+   logged as they are found, and so are CodeQL's findings in the
+   repository's code scanning (`.github/workflows/codeql.yml`); one that
+   isn't a problem is dismissed there with its reason.
 2. **Logged.** Each problem goes into its release's issue log, with a
    running number: what was seen, the cause, the fix, and the release
    that ships it. The log is
@@ -64,6 +66,11 @@ release by release, with its requirements, its tests and whether it
 changed output. `ctest` checks every closed item fills it, and that
 each requirement and test it names exists. Items before 0.2.5 were
 back-filled, and their requirements predate requirement IDs.
+
+**An action update** comes from Dependabot (`.github/dependabot.yml`:
+the workflows' pinned actions, weekly) as a pull request, and is
+reviewed like any change: the action's release notes read, the new
+commit hash checked against its release tag, and CI passing.
 
 A request that isn't taken is closed on GitHub with the reason; a plan
 item dropped keeps its reason in its status. Work not yet placed in a

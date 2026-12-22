@@ -5,8 +5,9 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "$schema": { "type": "string", "description": "The schema an editor checks this file against: cpu_schema.json, by path or URL." },
-    "format": { "type": "integer", "minimum": 1, "maximum": 1, "description": "The machine file format this file is written in; ptasm refuses a later one than it reads. Optional until 1.0." },
+    "$schema": { "type": "string", "description": "The schema an editor checks this file against: machine_schema.json, by path or URL." },
+    "kind": { "const": "machine", "description": "What file this is: a machine file." },
+    "schemaVersion": { "const": 2, "description": "The schema version it is written in; ptasm refuses a version-1 file, which ptasm's tidy options rewrite." },
     "include": {
       "type": "array", "items": { "type": "string" },
       "description": "The machine files this one builds on, merged first, in order, each relative to this file's folder."
@@ -153,6 +154,43 @@
               "size": { "enum": [1, 2, 4, 8, 16] }, "align": { "type": "integer", "minimum": 1 }, "signed": { "type": "boolean" } } } },
           "properties": { "sizeT": { "type": "string" }, "wcharT": { "type": "string" } } },
         "breakpoint": { "type": "string", "description": "The instruction a debugger writes for a software breakpoint." }
+      }
+    },
+    "debug": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gdb"],
+      "description": "What debuggers need (plan 0.3:E18.T18).",
+      "properties": {
+        "gdb": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["feature", "registers"],
+          "description": "GDB's target description: its feature, and its registers in GDB's order.",
+          "properties": {
+            "feature": { "type": "string", "minLength": 1, "description": "The feature's name, as GDB knows it: \"org.gnu.gdb.or1k.group0\"." },
+            "architecture": { "type": "string", "minLength": 1, "description": "GDB's name for the CPU's architecture, which a debugger takes it by: \"riscv:rv32\"." },
+            "registers": {
+              "type": "array",
+              "minItems": 1,
+              "description": "GDB's registers, in its order: each a register-list name, a general register (R<n>) or \"pc\"; or {\"name\": GDB's name, \"register\": the one it reads}, which may be a register the system file knows.",
+              "items": {
+                "oneOf": [
+                  { "type": "string", "minLength": 1 },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["name", "register"],
+                    "properties": {
+                      "name": { "type": "string", "minLength": 1 },
+                      "register": { "type": "string", "minLength": 1 }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
       }
     },
     "helpers": {
@@ -349,7 +387,9 @@
       "properties": {
         "size": { "type": "integer", "minimum": 1 },
         "fields": { "type": "array", "items": { "type": "string" } },
-        "unused": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$" } }
+        "zeros": { "type": "array", "description": "Reserved bit ranges that must be 0: a decoder rejects an encoding with one set.", "items": { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$" } },
+        "ignored": { "type": "array", "description": "Reserved bit ranges any value of which decodes the same; written as 0.", "items": { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$" } },
+        "unused": { "type": "array", "description": "The older name of zeros.", "items": { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$" } }
       }
     },
     "formatMap": { "type": "object", "additionalProperties": { "type": "string" } },
@@ -394,7 +434,9 @@
         "format": { "type": "string" },
         "size": { "type": "integer", "minimum": 1 },
         "fields": { "type": "array", "items": { "type": "string" } },
-        "unused": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$" } },
+        "zeros": { "type": "array", "description": "Reserved bit ranges that must be 0: a decoder rejects an encoding with one set.", "items": { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$" } },
+        "ignored": { "type": "array", "description": "Reserved bit ranges any value of which decodes the same; written as 0.", "items": { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$" } },
+        "unused": { "type": "array", "description": "The older name of zeros.", "items": { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$" } },
         "set": { "$ref": "#/$defs/setValues" },
         "from": {
           "type": "object",

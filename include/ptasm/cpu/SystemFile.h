@@ -11,12 +11,12 @@
 #include "ptasm/cpu/Cpu.h"
 #include "ptasm/cpu/Problems.h"
 
-/// The system file, `<CPU>.system.json` beside the cpu file (plan
+/// The system file, `<CPU>.system.json` beside the machine file (plan
 /// 0.3:E1.T1): what an emulator needs beyond the instruction set. Its
 /// special registers' fields, access and reset values, its exceptions and
 /// how one is taken, its interrupt inputs, privilege, and misaligned
 /// memory. ptasm assembles without it; `--check-system` checks it against
-/// its cpu file.
+/// its machine file.
 namespace ptasm {
 
 /// A register's field: bits hi to lo.
@@ -28,12 +28,12 @@ struct SystemField {
 	std::optional<int64_t> fixed; ///< it always reads this value
 };
 
-/// A register as the system file describes it: one of the cpu file's,
+/// A register as the system file describes it: one of the machine file's,
 /// or one only the system file knows, in a space at an index.
 struct SystemRegister {
 	std::string space; ///< a register only the system file knows: its space
 	int64_t index{}; ///< and its index there
-	bool systemOnly = false; ///< not in the cpu file's register list
+	bool systemOnly = false; ///< not in the machine file's register list
 	int bits{}; ///< its width
 	std::map<std::string, SystemField> fields; ///< by name
 	std::vector<std::string> effects; ///< what a write does, from the catalogue
@@ -65,6 +65,15 @@ struct ExceptionKind {
 	bool fromInterrupt = false; ///< no number of its own: each interrupt raising it gives one
 };
 
+/// A timer in the CPU raising an interrupt input: its count matches
+/// `compare`, then its `mode` field's named value says what it does next.
+struct SystemTimer {
+	std::string count; ///< the register counting at the board's clock
+	std::string compare; ///< the register or field its count is compared with
+	std::string mode; ///< the field whose named values are disabled, restart, oneShot, continuous
+	std::string enable; ///< the bit that lets a match set the input's pending bit
+};
+
 /// One of the CPU's interrupt inputs, the names a board wires devices to.
 struct SystemInterrupt {
 	std::string raises; ///< the exception taking it raises
@@ -73,6 +82,7 @@ struct SystemInterrupt {
 	std::vector<std::string> enable; ///< each register or field must be set for it to be taken
 	std::string pending; ///< the register or field showing it pending
 	int lines{}; ///< 0 for one input, else its lines: a bit each in a whole register
+	std::optional<SystemTimer> timer; ///< a timer in the CPU raising it
 };
 
 /// What taking any exception does.
@@ -90,6 +100,7 @@ struct Privilege {
 	std::string mode; ///< a register, or "REG.FIELD"
 	std::map<std::string, int64_t> modes; ///< name -> its value there
 	std::string violation; ///< the exception a lower mode's access raises
+	std::map<std::string, std::string> interruptEnable; ///< mode -> the field an interrupt needs set in it
 };
 
 /// What a misaligned load and store do: "allow", or an exception's name.
@@ -107,22 +118,23 @@ struct SystemModel {
 /// The system file, checked.
 struct System {
 	std::map<std::string, SystemRegister> registers; ///< by name, as written
-	std::map<std::string, SystemSpace> spaces; ///< by the cpu file's space name
+	std::map<std::string, SystemSpace> spaces; ///< by the machine file's space name
 	std::map<std::string, ExceptionKind> exceptions; ///< by name
 	std::map<std::string, SystemInterrupt> interrupts; ///< by name
 	ExceptionEntry entry; ///< taking any exception
 	Privilege privilege; ///< the modes
 	Misaligned misaligned; ///< what a misaligned access does
-	std::map<std::string, SystemModel> models; ///< by the cpu file's model names
+	std::map<std::string, SystemModel> models; ///< by the machine file's model names
 	int64_t resetPc{}; ///< PC after reset: "registers": {"PC": {"reset": ...}}
+	bool hasResetPc{}; ///< whether the file gives it; RISC-V leaves it to the implementation
 };
 
-/// The system file's path for a cpu file: "machines/OR1K.json" ->
+/// The system file's path for a machine file: "machines/OR1K.json" ->
 /// "machines/OR1K.system.json".
 [[nodiscard]] std::string systemPathFor(const std::string& cpuPath);
 
-/// The system file read against its cpu file; `name` is how -m names the
-/// cpu file ("OR1K"), which its "cpu" must say. Every problem goes to
+/// The system file read against its machine file; `name` is how -m names the
+/// machine file ("OR1K"), which its "cpu" must say. Every problem goes to
 /// `problems`.
 [[nodiscard]] System loadSystem(const nlohmann::json& json, const LoadedCpu& cpu, const std::string& name,
                                 Problems& problems);

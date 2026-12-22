@@ -1,6 +1,7 @@
 {
-  "$schema": "./cpu_schema.json",
-  "format": 1,
+  "$schema": "./machine_schema.json",
+  "kind": "machine",
+  "schemaVersion": 2,
   "cpuName": "RV32I",
   "maxOperands": 4,
   "description": {
@@ -98,6 +99,17 @@
     "t5": { "alias": "x30" },
     "t6": { "alias": "x31" },
     "fp": { "alias": "x8" }
+  },
+  "debug": {
+    "gdb": {
+      "feature": "org.gnu.gdb.riscv.cpu",
+      "architecture": "riscv:rv32",
+      "registers": [
+        "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "fp", "s1", "a0", "a1", "a2", "a3", "a4",
+        "a5", "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4",
+        "t5", "t6", "pc"
+      ]
+    }
   },
   "abi": {
     "stack": { "register": "R2", "grows": "down", "align": 16, "redZone": 0 },
@@ -278,6 +290,17 @@
       "build": "con",
       "value": 0,
       "bits": 12,
+      "lsb": 20
+    },
+    "funct12": {
+      "build": "set",
+      "bits": 12,
+      "lsb": 20
+    },
+    "fence_all": {
+      "build": "con",
+      "value": "0xff",
+      "bits": 8,
       "lsb": 20
     },
     "fence_succ": {
@@ -933,23 +956,38 @@
       "sem": "fence()",
       "forms": {
         "": {
-          "bytes": "0x0F 0x00 0xF0 0x0F"
+          "size": 4,
+          "fields": [
+            "fence_all",
+            "funct3",
+            "opcode"
+          ],
+          "ignored": [
+            "31-28",
+            "19-15",
+            "11-7"
+          ],
+          "set": {
+            "opcode": "0x0f",
+            "funct3": 0
+          }
         },
         "imm, imm": {
           "size": 4,
           "fields": [
-            "fence_fm",
             "fence_pred",
             "fence_succ",
-            "rs1_zero",
             "funct3",
-            "rd_zero",
             "opcode"
+          ],
+          "ignored": [
+            "31-28",
+            "19-15",
+            "11-7"
           ],
           "set": {
             "opcode": "0x0f",
-            "funct3": 0,
-            "fence_fm": 0
+            "funct3": 0
           },
           "from": {
             "fence_pred": "op1.num1",
@@ -962,7 +1000,19 @@
       "sem": "trap(syscall)",
       "forms": {
         "": {
-          "bytes": "0x73 0x00 0x00 0x00"
+          "size": 4,
+          "fields": [
+            "funct12",
+            "rs1_zero",
+            "funct3",
+            "rd_zero",
+            "opcode"
+          ],
+          "set": {
+            "funct12": 0,
+            "funct3": 0,
+            "opcode": "0x73"
+          }
         }
       }
     },
@@ -970,7 +1020,19 @@
       "sem": "trap(breakpoint)",
       "forms": {
         "": {
-          "bytes": "0x73 0x00 0x10 0x00"
+          "size": 4,
+          "fields": [
+            "funct12",
+            "rs1_zero",
+            "funct3",
+            "rd_zero",
+            "opcode"
+          ],
+          "set": {
+            "funct12": 1,
+            "funct3": 0,
+            "opcode": "0x73"
+          }
         }
       }
     },
@@ -1280,15 +1342,15 @@
           "sem": "if(setcc(mstatus.MPP, 3, ne), set(mstatus.MPRV, 0)); set(PC, mepc); set(priv, mstatus.MPP); set(mstatus.MIE, mstatus.MPIE); set(mstatus.MPIE, 1); set(mstatus.MPP, 0)",
           "privileged": "machine",
           "flow": "eret",
-          "forms": { "": { "bytes": "0x73 0x00 0x20 0x30" } }
+          "forms": { "": { "size": 4, "fields": ["funct12", "rs1_zero", "funct3", "rd_zero", "opcode"], "set": { "funct12": "0x302", "funct3": 0, "opcode": "0x73" } } }
         },
         "SRET": {
           "sem": "if(and(mstatus.TSR, setcc(priv, 1, eq)), trap(illegal_instruction)); set(PC, sepc); set(priv, mstatus.SPP); set(mstatus.SIE, mstatus.SPIE); set(mstatus.SPIE, 1); set(mstatus.SPP, 0); set(mstatus.MPRV, 0)",
           "privileged": "supervisor",
           "flow": "eret",
-          "forms": { "": { "bytes": "0x73 0x00 0x20 0x10" } }
+          "forms": { "": { "size": 4, "fields": ["funct12", "rs1_zero", "funct3", "rd_zero", "opcode"], "set": { "funct12": "0x102", "funct3": 0, "opcode": "0x73" } } }
         },
-        "WFI": { "sem": "helper(wfi)", "forms": { "": { "bytes": "0x73 0x00 0x50 0x10" } } }
+        "WFI": { "sem": "helper(wfi)", "forms": { "": { "size": 4, "fields": ["funct12", "rs1_zero", "funct3", "rd_zero", "opcode"], "set": { "funct12": "0x105", "funct3": 0, "opcode": "0x73" } } } }
       }
     },
     "zifencei": {
@@ -1296,7 +1358,7 @@
         "fence_i": { "uses": [], "defs": [], "sideEffects": true }
       },
       "instructions": {
-        "FENCE.I": { "sem": "helper(fence_i)", "forms": { "": { "bytes": "0x0F 0x10 0x00 0x00" } } }
+        "FENCE.I": { "sem": "helper(fence_i)", "forms": { "": { "size": 4, "fields": ["funct3", "opcode"], "ignored": ["31-15", "11-7"], "set": { "funct3": 1, "opcode": "0x0f" } } } }
       }
     },
     "bare-metal": { "base": ["zicsr", "zifencei", "priv"] }

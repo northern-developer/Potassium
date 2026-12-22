@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ptasm system file: what an emulator needs beyond the instruction set",
-  "description": "<CPU>.system.json, beside its cpu file (plan 0.3:E1.T1). Structure only: ptasm -m <CPU> --check-system checks every name against the cpu file.",
+  "description": "<CPU>.system.json, beside its machine file (plan 0.3:E1.T1). Structure only: ptasm -m <CPU> --check-system checks every name against the machine file.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["cpu"],
+  "required": ["machine"],
   "$defs": {
-    "number": { "oneOf": [ { "type": "integer", "minimum": 0 }, { "type": "string", "pattern": "^(0[xX][0-9A-Fa-f]+|[0-9]+)$" } ] },
+    "number": { "oneOf": [ { "type": "integer", "minimum": 0 }, { "type": "string", "pattern": "^(0[xX][0-9A-Fa-f]+|[0-9]+[KMG]?)$" } ] },
     "mode": { "type": "string", "description": "A mode named in \"privilege\".\"modes\"." },
     "trap": {
       "type": "object", "additionalProperties": false, "required": ["trap"],
@@ -28,17 +28,19 @@
     "field": {
       "type": "object", "additionalProperties": false, "required": ["bits"],
       "properties": {
-        "bits": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 63 }, "minItems": 2, "maxItems": 2, "description": "[hi, lo]" },
+        "bits": { "type": "integer", "minimum": 1, "maximum": 64, "description": "Its width." },
+        "lsb": { "type": "integer", "minimum": 0, "maximum": 63, "description": "Its lowest bit; 0 unless given." },
         "values": { "type": "object", "additionalProperties": { "$ref": "#/$defs/number" } },
-        "readOnly": { "type": "boolean", "description": "A write leaves it unchanged." },
+        "access": { "enum": ["r", "rw"], "description": "\"r\": a write leaves it unchanged; \"rw\" unless given." },
         "fixed": { "$ref": "#/$defs/number", "description": "It always reads this value." }
       }
     }
   },
   "properties": {
     "$schema": { "type": "string" },
-    "format": { "const": 1 },
-    "cpu": { "type": "string", "description": "The cpu file it describes, as -m names it." },
+    "kind": { "const": "system", "description": "What file this is: a system file." },
+    "schemaVersion": { "const": 2, "description": "The schema version it is written in; ptasm refuses a version-1 file, which ptasm's tidy options rewrite." },
+    "machine": { "type": "string", "description": "The machine file it describes, as -m names it." },
     "exceptions": {
       "type": "object",
       "additionalProperties": {
@@ -66,7 +68,17 @@
           "priority": { "type": "integer", "minimum": 1, "description": "Among interrupts taken together, 1 first." },
           "enable": { "type": "array", "items": { "type": "string" }, "description": "Registers or fields, each set for it to be taken." },
           "pending": { "type": "string", "description": "The register or field showing it pending." },
-          "lines": { "type": "integer", "minimum": 1, "description": "Its lines: \"pending\" and each whole register of \"enable\" have a bit for each." }
+          "lines": { "type": "integer", "minimum": 1, "description": "Its lines: \"pending\" and each whole register of \"enable\" have a bit for each." },
+          "timer": {
+            "type": "object", "additionalProperties": false, "required": ["count", "compare", "mode", "enable"],
+            "description": "A timer in the CPU raising it: \"count\" counts at the board's clock; on a match with \"compare\", with \"enable\" set, it sets \"pending\"; \"mode\"'s named values say what follows.",
+            "properties": {
+              "count": { "type": "string", "description": "A register." },
+              "compare": { "type": "string", "description": "A register or field." },
+              "mode": { "type": "string", "description": "A field whose values are named disabled, restart, oneShot or continuous." },
+              "enable": { "type": "string", "description": "A one-bit field." }
+            }
+          }
         }
       }
     },
@@ -75,16 +87,16 @@
       "additionalProperties": {
         "type": "object", "additionalProperties": false,
         "properties": {
-          "space": { "type": "string", "description": "A register only the system file knows: a space the cpu file declares." },
+          "space": { "type": "string", "description": "A register only the system file knows: a space the machine file declares." },
           "index": { "$ref": "#/$defs/number" },
           "bits": { "type": "integer", "minimum": 1, "maximum": 64 },
           "fields": { "type": "object", "additionalProperties": { "$ref": "#/$defs/field" } },
-          "effects": { "type": "array", "items": { "enum": ["modeChange", "interruptRecheck", "jump", "zeroClears", "levelStatus", "timerControl", "powerDown", "tlbChange", "cacheBlock", "warl"] } },
-          "access": {
-            "type": "object", "additionalProperties": false,
+          "effects": { "type": "array", "items": { "enum": ["modeChange", "interruptRecheck", "jump", "zeroClears", "levelStatus", "timerControl", "powerDown", "tlbChange", "cacheBlock", "warl", "previousPc"] } },
+          "access": { "enum": ["r", "rw"], "description": "\"r\": a write leaves it unchanged; \"rw\" unless given." },
+          "privilege": {
+            "type": "object", "additionalProperties": false, "description": "The lowest mode that may read it, and write it.",
             "properties": { "read": { "$ref": "#/$defs/mode" }, "write": { "$ref": "#/$defs/mode" } }
           },
-          "readOnly": { "type": "boolean" },
           "reset": { "$ref": "#/$defs/number" }
         }
       }
@@ -94,7 +106,11 @@
       "properties": {
         "mode": { "type": "string", "description": "A register, or a register's field: \"SR.SM\"." },
         "modes": { "type": "object", "minProperties": 1, "additionalProperties": { "$ref": "#/$defs/number" } },
-        "violation": { "type": "string" }
+        "violation": { "type": "string" },
+        "interruptEnable": {
+          "type": "object", "additionalProperties": { "type": "string" },
+          "description": "A mode, and the one-bit field that must be set for an interrupt to be taken in it; below that mode one always is."
+        }
       }
     },
     "spaces": {

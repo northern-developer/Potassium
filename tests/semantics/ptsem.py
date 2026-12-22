@@ -174,6 +174,7 @@ class System:
 class Machine:
     def __init__(self, tables, system=None):
         self.tables = tables
+        self.jump_to = None  # a write to a `jump` register: where the next instruction is
         description = tables["description"]
         self.width = description["regBits"] or 32
         self.little = description["byteOrder"] == "little"
@@ -233,7 +234,11 @@ class Machine:
 
     def write_register(self, key, value):
         """A write as the CPU does it: constants, read-only registers and
-        ignored addresses keep their value, fixed fields theirs."""
+        ignored addresses keep their value, read-only fields theirs, fixed
+        fields theirs; then the register's effects (plan 0.3:E18.T63): a
+        `levelStatus` register keeps its value (its bits are its lines'), a
+        `warl` field written a value it doesn't name keeps its own, and a
+        write to a `jump` register sends the next instruction there."""
         if key in self.constants:
             return
         system = self.system
@@ -241,12 +246,20 @@ class Machine:
             if ":" in key and key.split(":")[0] in system.ignored:
                 return
             entry = system.registers.get(key, {})
-            if entry.get("readOnly"):
+            effects = entry.get("effects", [])
+            if entry.get("access") == "r" or "levelStatus" in effects:
                 return
+            old = self.registers.get(key, 0)
             for field in entry.get("fields", {}).values():
+                low = field.get("lsb", 0)
+                bits = mask(field["bits"]) << low
+                legal = [number(named) for named in field.get("values", {}).values()]
+                if field.get("access") == "r" or ("warl" in effects and legal and ((value & bits) >> low) not in legal):
+                    value = (value & ~bits) | (old & bits)
                 if "fixed" in field:
-                    high, low = field["bits"]
-                    value = (value & ~(mask(high - low + 1) << low)) | (number(field["fixed"]) << low)
+                    value = (value & ~bits) | (number(field["fixed"]) << low)
+            if "jump" in effects:
+                self.jump_to = value & mask(self.width)
         self.registers[key] = value & mask(self.width_of(key))
 
     def target(self, text):
@@ -255,8 +268,9 @@ class Machine:
         key = self.key_of(name)
         if not field:
             return key, self.width_of(key) - 1, 0
-        high, low = self.system.registers[key]["fields"][field]["bits"]
-        return key, high, low
+        place = self.system.registers[key]["fields"][field]
+        low = place.get("lsb", 0)
+        return key, low + place["bits"] - 1, low
 
     def read_target(self, text):
         key, high, low = self.target(text)
@@ -286,7 +300,7 @@ class Machine:
             if self.mode() < (address >> 8) & 3 or (write and (address >> 10) & 3 == 3):
                 raise Raised(violation)
             return
-        needed = system.registers.get(key, {}).get("access", {}).get("write" if write else "read")
+        needed = system.registers.get(key, {}).get("privilege", {}).get("write" if write else "read")
         if needed and self.mode() < number(system.privilege["modes"][needed]):
             raise Raised(violation)
 
@@ -832,6 +846,9 @@ def run(ptasm, machine_path, tables, program, steps, org=None, state=None, syste
         step.commit()
         if step.halted:
             break
+        if machine.jump_to is not None:  # a write to a `jump` register
+            machine.pc, machine.jump_to, jump = machine.jump_to, None, None
+            continue
         after = (machine.pc + entry["size"]) & mask(machine.width)
         if jump is not None:
             target, left, source = jump

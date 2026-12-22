@@ -1,4 +1,4 @@
-// Errors and warnings a source or cpu.json causes, and what -w does.
+// Errors and warnings a source or machine file causes, and what -w does.
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
@@ -141,7 +141,7 @@ TEST_CASE("The \"elf\" block needs elfClass and relocations; an old \"machine\" 
 }
 
 // SPEC-MF-1, SPEC-MF-48, SPEC-MF-93, SPEC-DIAG-3
-TEST_CASE("cpu.json problems are collected with the key or field they belong to") {
+TEST_CASE("machine file problems are collected with the key or field they belong to") {
     const nlohmann::json cpuJson = nlohmann::json::parse(R"({
         "cpuName": "bad", "CpuName": "old key", "maxOperands": 12,
         "description": { "regCount": 8, "byteOrder": "middle" },
@@ -321,7 +321,7 @@ TEST_CASE("Source that isn't valid UTF-8 is a syntax error at its line and colum
 }
 
 // SPEC-MF-93, SPEC-DIAG-3
-TEST_CASE("A cpu.json number too large for a double is invalid JSON, named by its file (issue 38)") {
+TEST_CASE("A machine file number too large for a double is invalid JSON, named by its file (issue 38)") {
     const std::string base = PTASM_SOURCE_DIR;
     std::ostringstream text;
     Diagnostics diagnostics(text);
@@ -335,7 +335,7 @@ TEST_CASE("A cpu.json number too large for a double is invalid JSON, named by it
 // SPEC-MF-2
 TEST_CASE("A machine file may name its schema with \"$schema\", a string (E2.A8)") {
     nlohmann::json cpu = elf32Cpu();
-    cpu["$schema"] = "./cpu_schema.json";
+    cpu["$schema"] = "./machine_schema.json";
     CHECK(loadProblems(cpu).empty());
     cpu["$schema"] = 1;
     CHECK(loadProblems(cpu) ==

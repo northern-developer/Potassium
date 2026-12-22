@@ -42,7 +42,7 @@ main
 ```
 
 Each stage reads the previous one's result and nothing earlier: the
-writers never see source text or the cpu.json's encodings, and the
+writers never see source text or the machine file's encodings, and the
 encoder never sees the command line.
 
 ## 2. Folders
@@ -50,21 +50,23 @@ encoder never sees the command line.
 | Folder | Holds |
 |---|---|
 | `src/ptbsp/` | `ptbsp`'s `main`; `LinkerScript` (`link.ld`); `StartCode` (`start.asm` from the processor's templates, with its trap entry; `board.inc`). |
+| `src/ptsim/` | `ptsim`'s `main`; `DecodeTree` (`insns.decode`, QEMU's decodetree); `QemuTarget`, `Translate` (`translate.c`), `CpuFiles` (the CPU state, helpers and build files), `SystemParts` (what the system file gives them: exceptions, reset, access), `InterruptParts` (the interrupt inputs and the timer), `BoardFiles` (QEMU's configuration, the board) and `DeviceFiles` (the board's own device models). |
 | `src/cli/` | `main`, `Cli` (command line -> `Options`), `Formats` (the `-f` table: name, extension, writer), `Settings` (the settings file: found, read, checked, written), `Identity` (the identity string, with its SHA-256). |
-| `src/cpu/` | `Cpu` and `Machine` (`loadCpuFile`, `loadCpu`); `MachineFile` (`include`, `replace`, models: the files merged into one before it is read); `InstructionSet` (fields, formats, modes, mode sets, instructions, `becomes`; every form built and checked at load), `Form`; `Semantics` (each form's micro-ops, checked, and the facts worked out from them), `Abi`; `MachineGrammar` (the small languages' parser); `FormsJson` (`--dump-forms`), `TidyMachine` (`--tidy-machine`). |
+| `src/cpu/` | `Cpu` and `Machine` (`loadCpuFile`, `loadCpu`); `MachineFile` (`include`, `replace`, models: the files merged into one before it is read); `InstructionSet` (fields, formats, modes, mode sets, instructions, `becomes`; every form built and checked at load), `Form`; `Semantics` (each form's micro-ops, checked, and the facts worked out from them), `Abi`; `MachineGrammar` (the small languages' parser); `FormsJson` (`--dump-forms`), `TidyMachine` (`--tidy-machine`, `--tidy-system`, `--tidy-board`); `FileKind` (each format file's `kind` and `schemaVersion`, checked, and a version-1 file rewritten); `Reading` (what the system and board readers share: unknown keys, numbers). |
+| `src/util/` | What every tool shares, each once: `Text` (`upper`, `lower`, `hex`, `ident`, `fill`), `Files` (opening and writing files), the header-only `Bits.h` (`mask`, the address-space check) and `DiagnosticsOptions.h` (`--diagnostics-format` and `--fatal-warnings` for ptbsp and ptsim); `include/ptasm/writers/Labels.h`, which labels the writers hide. |
 | `src/assembler/` | `AsmParser`, `GasDirectives` (the directives compilers write, §4.3 of SPEC), `Includes` (`.include`), `Assembler`, `SymbolTable`, `Layout`, `OperandClassifier`, `Encoder`, `Diagnostics`, and the data types (`Bom.h`, `SourceStatement.h`, `SourceMap.h`). |
 | `src/writers/` | `ObjectWriter` and one writer per format: `BinWriter`, `RecordWriter` (`IntelHexWriter`, `SRecordWriter`), `ElfWriter` (with `-g`, the DWARF sections `DwarfWriter`'s `buildDwarf` makes, and `.cfi_*`'s frames `buildFrames` makes, `Dwarf.h`), `ListingWriter`. |
 | `src/grammar/` | `ptasm.g4` (the source language) and `ptasmMachine.g4` (the small languages inside a machine file's strings: operand patterns, semantics, conditions, `becomes` text), with their committed generated parsers (`generated/`, rebuilt by the `regen-parser` target). |
 | `include/ptasm/` | Headers, mirroring `src/`. |
-| `machines/` | The cpu.json files `-m` loads, and `cpu_schema.json`; a CPU's system file, `<CPU>.system.json`, and `system_schema.json`; the boards, `<board>.board.json`, the device catalogue, `devices.json`, and their schemas; `ptbsp`'s templates, `<CPU>.start.asm` and `<CPU>.trap.asm`; `settings_schema.json`. |
-| `tests/` | doctest suites, `tests/cmake/` scripted checks, `fixtures/`, `golden/`, `link/`, `compiler/` (compiler output and its reference comparison), `semantics/`, `abi/`, `debug/` (LLDB sessions), `fuzz/`, `perf/`, `ptbsp/` (its command line, its files linked and run on QEMU from reset). |
+| `machines/` | The machine files `-m` loads, and `machine_schema.json`; a CPU's system file, `<CPU>.system.json`, and `system_schema.json`; the boards, `<board>.board.json`, the device catalogue, `devices.json`, and their schemas; `ptbsp`'s templates, `<CPU>.start.asm` and `<CPU>.trap.asm`; `settings_schema.json`. |
+| `tests/` | doctest suites, `tests/cmake/` scripted checks, `fixtures/`, `golden/`, `link/`, `compiler/` (compiler output and its reference comparison), `semantics/`, `abi/`, `debug/` (LLDB sessions), `fuzz/`, `perf/`, `ptbsp/` (its command line, its files linked and run on QEMU from reset), `ptsim/` (its command line, its decoder against QEMU's, the three-way check of its target built in QEMU). |
 | `scripts/` | `verify.sh` (the test tiers), `trace.py` (the requirement, architecture, assumption and defect IDs against the documents and tests), `validate.py` (the validation kit), `verification-report.py` (each release's verification report), `records.py` (the change record), `compliance.py` (the compliance map), `gen-sbom.py`, `gen-man.py`, `update-tracker.py`, `fuzz.sh`; helpers for writing machine files and tests: `gen-amd64.py`, `migrate-cpu-json.py`, `to_att.py`. |
 
 Two static libraries. **`libptasm`** (the CMake target `ptasm-lib`) is
 what reads and checks the machine file: `src/cpu/` (with
-`MachineGrammar`, over `ptasmMachine.g4`'s parser) and `Diagnostics`.
+`MachineGrammar`, over `ptasmMachine.g4`'s parser), `src/util/` and `Diagnostics`.
 It depends on nothing else here, so the other tools link it alone:
-`ptbsp` does, and the planned `ptsim` and `ptllvm` will. `ptasm-core` is the assembler, the
+`ptbsp` and `ptsim` do, and the planned `ptllvm` will. `ptasm-core` is the assembler, the
 writers and the command line, on top of it; the `ptasm` executable is
 `main` over both.
 
@@ -91,7 +93,7 @@ The types every stage shares, from source to output.
 - **`Form`** (`Form.h`): one `Mode` per operand (bracket depth and its
   `Word`s: `reg`, `imm`, `local`, `reloc`, `pc`, `scale`). Encodings are
   looked up by `(mnemonic, Form)`; the text `"reg, [reg + imm]"` exists
-  only in cpu.json files and messages.
+  only in machine files and messages.
 - **`Cpu`** (the instruction set with its forms' semantics,
   `maxOperands`) and **`Machine`** (`cpuName`, `Description`, optional
   `Elf`, the register list, `syntaxes`, `nops`, helpers, the `abi`):
@@ -139,7 +141,7 @@ Invariants every change must keep:
 
 - A run with any error writes no output file (`-o` or `-l`).
 - Every bit of an instruction form is filled exactly once (checked when
-  the cpu.json loads, not per line).
+  the machine file loads, not per line).
 - A value that doesn't fit its field is an error, never truncated.
 - Every golden file is byte-identical unless the change means to alter
   output, and then it's regenerated through the real CLI.
@@ -158,7 +160,7 @@ Invariants every change must keep:
   severity (`docs/SPEC.md` §9); assembly continues so a run reports
   everything. Messages are sorted and printed once, at the end.
 - **CPU knowledge** lives only in `machines/`. No C++ names a target
-  CPU; a CPU-specific need becomes a cpu.json construct.
+  CPU; a CPU-specific need becomes a machine file construct.
 
 ## 6. Where to make a change
 
@@ -166,7 +168,7 @@ Invariants every change must keep:
 |---|---|
 | A new target CPU | A `machines/<CPU>.json`, an example pair in `examples/`, `docs/cpus/<CPU>.md`; no C++. Add a link or ISA check if real tools exist for it. |
 | A new directive | `ptasm.g4` (then `regen-parser`), a `SourceStatement` kind or `Statement` data, `AsmParser`, the `Assembler`'s statement run; `docs/SPEC.md` §4. |
-| A new field build kind | `Build` in `InstructionSet.h`, its load-time checks, `Encoder`, `cpu_schema.json`, `docs/SPEC.md` §6.3. |
+| A new field build kind | `Build` in `InstructionSet.h`, its load-time checks, `Encoder`, `machine_schema.json`, `docs/SPEC.md` §6.3. |
 | A new addressing mode | `Word`/`Mode` (`Form.h`), the grammar's operand rules, `AsmParser`, `OperandClassifier`; `docs/SPEC.md` §3 and §6.5. |
 | A new output format | An `ObjectWriter` subclass (`checkMachine`, `check`, `write`) and one row in `outputFormats()`; `docs/SPEC.md` §8. |
 | A new message | `Diagnostics` with the right category; a test in `test_errors.cpp` or `test_diagnostics.cpp`. |
@@ -203,9 +205,9 @@ the writers are 0.3-0.5's, `ptbsp` starting in 0.3): they link `libptasm`, load 
 | Debugging | DWARF line information checked; programs debugged with LLDB under QEMU and Renode | `tests/debug/` |
 | Semantics | Programs run from a machine file's micro-ops, and the same under QEMU; each `abi` block against GCC | `tests/semantics/` (`ptsem.py`, `qemu_check.py`), `tests/abi/check-abi.py` |
 | Performance | The assembler's cost grows linearly with its source (release tier) | `tests/perf/scaling.py` |
-| Repo | Every cpu.json against the schema; each release's table against its plan files; every SPEC requirement ID cited by a test, every AoU and KD cited defined; the change record; the compliance map; the SBOM; the man page; the validation kit | `tests/check-cpu-json.py`, `scripts/update-tracker.py`, `scripts/trace.py`, `scripts/records.py`, `scripts/compliance.py`, `scripts/gen-sbom.py`, `scripts/validate.py` |
+| Repo | Every machine file against the schema; each release's table against its plan files; every SPEC requirement ID cited by a test, every AoU and KD cited defined; the change record; the compliance map; the SBOM; the man page; the validation kit | `tests/check-cpu-json.py`, `scripts/update-tracker.py`, `scripts/trace.py`, `scripts/records.py`, `scripts/compliance.py`, `scripts/gen-sbom.py`, `scripts/validate.py` |
 | Overlay | A private CPU's examples against its golden files, when `prototype/` is linked in | `tests/cmake/prototype_golden.cmake` |
-| Tiers | Standard on every change; release-level before a release, then the verification report | `scripts/verify.sh` (`--tidy`, `--release`), `docs/VERIFICATION.md` |
+| Tiers | Standard on every change; release-level before a release, then the verification report | `scripts/verify.sh` (`--base`, `--asan-label`, `--tidy`, `--release`), `docs/VERIFICATION.md` |
 
 `ctest -L standalone` runs the tests that need nothing beyond the
 build, and `ctest -L <cpu>` (`rv32i`, `amd64`, ...) one CPU's. The
@@ -231,8 +233,8 @@ those checks, coverage, clang's static analyzer and fuzzing
 
 | Decision | Why | Record |
 |---|---|---|
-| Instructions as data, every form built and checked at load | One assembler for every CPU; a broken cpu.json fails before any source is read | 0.1:E2.T2 |
-| Modes and forms independent of the CPU | A cpu.json never parses source; Intel and AT&T share every encoding | 0.1:E3.T1, 0.1:E2.T2, 0.1:E6.T7 |
+| Instructions as data, every form built and checked at load | One assembler for every CPU; a broken machine file fails before any source is read | 0.1:E2.T2 |
+| Modes and forms independent of the CPU | A machine file never parses source; Intel and AT&T share every encoding | 0.1:E3.T1, 0.1:E2.T2, 0.1:E6.T7 |
 | One source grammar, two entry rules | Directives, labels and data are shared; only instruction lines differ | 0.1:E3.T1 |
 | Field kinds (`addr`, `pcrel`, ...) instead of rules per CPU | Relocations and range checks follow from the kind, for every CPU | 0.1:E2.T3 |
 | The BOM as the only writer input | Every format agrees; writers are testable alone | 0.1:E4.T1 |
@@ -272,7 +274,9 @@ picks the writer from the format table, runs the pipeline
 
 [ARCH-2] Collects every problem with its file, line and category,
 decides each one's severity, sorts them and prints them once, as text,
-JSON or SARIF.
+JSON or SARIF. It is libptasm's, under `assembler/` only for its history:
+ptbsp and ptsim include it too, and moving it would change every include
+for a name (plan 0.3:E18.T62's F5).
 
 - **Implements:** `DIAG`
 - **Source:** `src/assembler/Diagnostics.cpp`, `include/ptasm/assembler/Diagnostics.h`
@@ -331,6 +335,28 @@ folders, and reads a JSON file whole, for every tool that reads them
 - **Implements:** `CLI`, `BSP`
 - **Source:** `src/cpu/MachineFiles.cpp`, `include/ptasm/cpu/MachineFiles.h`
 
+#### ARCH-24: Shared helpers
+
+[ARCH-24] What more than one part needs, written once (plan 0.3:E18.T62's
+F6): text (capitals, hex as C writes it, C identifiers, a template's
+`@KEY@` markers), files (why one won't open; writing one), bits (masks,
+the address-space check), and what the system and board readers share
+(unknown keys; numbers, written the same way in every format file).
+
+- **Implements:** `SYS`, `BRD`, `SIM`, `BSP`
+- **Source:** `src/util/Text.cpp`, `src/util/Files.cpp`, `include/ptasm/writers/Labels.h`, `include/ptasm/util/Text.h`, `include/ptasm/util/Files.h`, `include/ptasm/util/Bits.h`, `include/ptasm/util/DiagnosticsOptions.h`, `src/cpu/Reading.cpp`, `src/cpu/Reading.h`
+
+#### ARCH-25: Format file versions
+
+[ARCH-25] Every format file's `"kind"` and `"schemaVersion"`, checked
+by each reader before anything else in the file, so a version-1 file
+or another kind's is refused with one message; and the rewriting of a
+version-1 file at version 2 that the tidy options print (plan
+0.3:E18.T62's F4).
+
+- **Implements:** `MF`, `SYS`, `BRD`, `CLI`
+- **Source:** `src/cpu/FileKind.cpp`, `include/ptasm/cpu/FileKind.h`
+
 #### ARCH-22: ptbsp
 
 [ARCH-22] `ptbsp`'s command line and its writers: from a checked board,
@@ -338,6 +364,23 @@ the files a program needs to start on it (plan 0.3:E6).
 
 - **Implements:** `BSP`
 - **Source:** `src/ptbsp/main.cpp`, `src/ptbsp/LinkerScript.cpp`, `src/ptbsp/LinkerScript.h`, `src/ptbsp/StartCode.cpp`, `src/ptbsp/StartCode.h`
+
+#### ARCH-23: ptsim
+
+[ARCH-23] `ptsim`'s command line and its writers: from a checked machine
+file, a QEMU target's files: its decoder, `insns.decode` (plan
+0.3:E18.T57); its translator, `translate.c`, from each decoded form's
+semantics, and its CPU state and helpers (plan 0.3:E18.T58); QEMU's
+configuration of it, and a board from a board file (plan 0.3:E18.T60);
+with the system file, its exceptions, privilege and special registers
+(plan 0.3:E18.T59); its interrupt inputs and timer, and the board's own
+device models that QEMU's don't fit, a CLINT and a PLIC (plan
+0.3:E18.T63).
+`QemuTarget` is what the writers share: the registers, flags, spaces and
+exceptions, and the decoder's instructions.
+
+- **Implements:** `SIM`
+- **Source:** `src/ptsim/main.cpp`, `src/ptsim/Problem.h`, `src/ptsim/DecodeTree.cpp`, `src/ptsim/DecodeTree.h`, `src/ptsim/QemuTarget.cpp`, `src/ptsim/QemuTarget.h`, `src/ptsim/Translate.cpp`, `src/ptsim/CpuFiles.cpp`, `src/ptsim/SystemParts.cpp`, `src/ptsim/InterruptParts.cpp`, `src/ptsim/BoardFiles.cpp`, `src/ptsim/DeviceFiles.cpp`
 
 #### ARCH-6: Machine views
 

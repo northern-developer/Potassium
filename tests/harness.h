@@ -1,6 +1,6 @@
 #pragma once
 // The one harness the pipeline tests share: assemble source text against
-// a cpu.json as the CLI does (assembleText), the two goldens' wrappers
+// a machine file as the CLI does (assembleText), the two goldens' wrappers
 // around it (runPipeline: the -v trace; runWriter: one writer's output),
 // and the small helpers and test CPUs (tests/fixtures/) they use.
 #include <doctest/doctest.h>
@@ -82,7 +82,7 @@ inline std::string readStream(std::istream& stream) {
     return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
 
-// Loads a cpu.json as main does, keeping its problems out of the test's
+// Loads a machine file as main does, keeping its problems out of the test's
 // own diagnostics; tests that check them use loadProblems.
 inline LoadedCpu loadQuietly(const nlohmann::json& json) {
     std::ostringstream ignored;
@@ -91,7 +91,7 @@ inline LoadedCpu loadQuietly(const nlohmann::json& json) {
 }
 
 // The loader's problems, one message each, without the
-// "<cpu.json>: error: " in front.
+// "<machine file>: error: " in front.
 inline std::vector<std::string> loadProblems(const nlohmann::json& json) {
     std::ostringstream text;
     Diagnostics diagnostics(text);
@@ -118,13 +118,13 @@ struct AssembleOptions {
     std::string format;                // non-empty: also run that format's check
     bool verbose = false;              // -v: the trace, with the CLI's CPU line and "Done."
     std::string sourceName = "test.asm";
-    bool reportCpuProblems = false;    // the cpu.json's problems in the diagnostics too, as the CLI
+    bool reportCpuProblems = false;    // the machine file's problems in the diagnostics too, as the CLI
     std::string* trace = nullptr;      // where stdout goes (discarded if null)
     std::vector<std::pair<std::string, int64_t>> defsyms; // --defsym, as main defines them
     bool pic = false;                  // --pic
 };
 
-// The harness: assembles `source` against a cpu.json as the CLI does and
+// The harness: assembles `source` against a machine file as the CLI does and
 // returns the Bom; every warning and error lands in `diagnosticsText`.
 inline Bom assembleText(const std::string& source, // NOLINT(bugprone-easily-swappable-parameters) -- test helper
                  const nlohmann::json& cpuConfigJson, std::string& diagnosticsText,

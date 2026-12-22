@@ -2,6 +2,7 @@
 
 #include "ptasm/cpu/InstructionSet.h"
 #include "ptasm/cpu/Machine.h"
+#include "ptasm/util/Text.h"
 
 #include <algorithm>
 #include <array>
@@ -85,12 +86,6 @@ const std::set<std::string, std::less<>>& conditions() {
 	return kConditions;
 }
 
-std::string upperCase(std::string_view text) {
-	std::string result(text);
-	std::ranges::transform(result, result.begin(), [](unsigned char letter) { return std::toupper(letter); });
-	return result;
-}
-
 bool allDigits(std::string_view text) {
 	return !text.empty() && std::ranges::all_of(text, [](unsigned char digit) { return std::isdigit(digit) != 0; });
 }
@@ -125,7 +120,7 @@ bool writesRegisterAt(const SemNode& node) {
 
 bool writesPc(const SemNode& node) {
 	return node.kind == SemNode::Kind::call && node.name == "set" && node.args.size() == 2 &&
-	       node.args[0].kind == SemNode::Kind::name && upperCase(node.args[0].name) == "PC";
+	       node.args[0].kind == SemNode::Kind::name && upper(node.args[0].name) == "PC";
 }
 
 class Checker {
@@ -153,9 +148,9 @@ private:
 		if (scope->registers == nullptr) {
 			return nullptr;
 		}
-		std::string const upper = upperCase(name);
+		std::string const wanted = upper(name);
 		for (const Register& entry : *scope->registers) {
-			if (upperCase(entry.name) == upper) {
+			if (upper(entry.name) == wanted) {
 				return &entry;
 			}
 		}
@@ -166,9 +161,9 @@ private:
 		if (scope->registers == nullptr) {
 			return false;
 		}
-		std::string const upper = upperCase(name);
+		std::string const wanted = upper(name);
 		return std::ranges::any_of(*scope->registers, [&](const Register& entry) {
-			return std::ranges::any_of(entry.flags, [&](const auto& flag) { return upperCase(flag.first) == upper; });
+			return std::ranges::any_of(entry.flags, [&](const auto& flag) { return upper(flag.first) == wanted; });
 		});
 	}
 
@@ -187,7 +182,7 @@ private:
 		if (size_t const dot = name.find('.'); dot != std::string_view::npos && name != "pc.next") {
 			return dot + 1 < name.size() && registerNamed(name.substr(0, dot)) != nullptr;
 		}
-		return registerNamed(name) != nullptr || isFlag(name) || isNumberedRegister(name) || upperCase(name) == "PC";
+		return registerNamed(name) != nullptr || isFlag(name) || isNumberedRegister(name) || upper(name) == "PC";
 	}
 
 	[[nodiscard]] bool known(std::string_view name) const {
@@ -463,7 +458,7 @@ private:
 			}
 			return;
 		}
-		std::string const key = scope->fields.contains(name) ? name : upperCase(name);
+		std::string const key = scope->fields.contains(name) ? name : upper(name);
 		if (!guarded && !written.insert(key).second) {
 			report(target, "'" + name + "' is written twice");
 		}
@@ -632,31 +627,31 @@ private:
 	[[nodiscard]] std::string stateName(const std::string& text) const {
 		std::string const name = text.substr(0, text == "pc.next" ? std::string::npos : text.find('.'));
 		if (scope->registers == nullptr) {
-			return upperCase(name);
+			return upper(name);
 		}
-		std::string upper = upperCase(name);
+		std::string wanted = upper(name);
 		for (const Register& entry : *scope->registers) {
-			if (upperCase(entry.name) == upper) {
+			if (upper(entry.name) == wanted) {
 				return entry.number && entry.space.empty() ? "R" + std::to_string(*entry.number) : entry.name;
 			}
 			for (const auto& [flag, bit] : entry.flags) {
-				if (upperCase(flag) == upper) {
+				if (upper(flag) == wanted) {
 					return flag;
 				}
 			}
 		}
-		return upper;
+		return wanted;
 	}
 
 	[[nodiscard]] bool isHidden(const std::string& name) const {
 		return scope->registers != nullptr && std::ranges::any_of(*scope->registers, [&](const Register& entry) {
-			       return entry.hidden && upperCase(entry.name) == upperCase(name);
+			       return entry.hidden && upper(entry.name) == upper(name);
 		       });
 	}
 
 	[[nodiscard]] bool inSpace(const std::string& name) const {
 		return scope->registers != nullptr && std::ranges::any_of(*scope->registers, [&](const Register& entry) {
-			       return !entry.space.empty() && upperCase(entry.name) == upperCase(name);
+			       return !entry.space.empty() && upper(entry.name) == upper(name);
 		       });
 	}
 
@@ -689,7 +684,7 @@ private:
 	}
 
 	void readName(const std::string& name, const std::string& role) {
-		if (name == "pc.next" || upperCase(name) == "PC" || isTemporary(name)) {
+		if (name == "pc.next" || upper(name) == "PC" || isTemporary(name)) {
 			return;
 		}
 		if (auto const field = scope->fields.find(name); field != scope->fields.end()) {
@@ -711,7 +706,7 @@ private:
 			return;
 		}
 		const std::string& name = target.name;
-		if (upperCase(name) == "PC") {
+		if (upper(name) == "PC") {
 			pcWritten = true;
 			pcConditional = pcConditional || guarded;
 			pcValue = &value;
@@ -722,7 +717,7 @@ private:
 		if (isTemporary(name) && !scope->fields.contains(name)) {
 			return;
 		}
-		bool const linking = value.kind == SemNode::Kind::name && (value.name == "pc.next" || upperCase(value.name) == "PC");
+		bool const linking = value.kind == SemNode::Kind::name && (value.name == "pc.next" || upper(value.name) == "PC");
 		if (linking && facts.link.empty()) {
 			facts.link = scope->fields.contains(name) ? name : stateName(name);
 		}
@@ -836,7 +831,7 @@ private:
 			if (field != scope->fields.end()) {
 				return field->second == Build::reg;
 			}
-			return node.name != "pc.next" && upperCase(node.name) != "PC" && node.name.find('.') == std::string::npos;
+			return node.name != "pc.next" && upper(node.name) != "PC" && node.name.find('.') == std::string::npos;
 		}
 		return std::ranges::any_of(node.args, [&](const SemNode& arg) { return mentionsRegister(arg); });
 	}
@@ -1009,6 +1004,20 @@ std::optional<std::vector<SemNode>> resolveOperands(const std::vector<SemNode>& 
 
 SemFacts workOut(const std::vector<SemNode>& statements, const SemanticsScope& scope, const std::string& link) {
 	return FactFinder(scope, link).run(statements);
+}
+
+// NOLINTNEXTLINE(misc-no-recursion): nodes nest.
+void collectTraps(const SemNode& node, std::vector<std::string>& traps) {
+	if (node.kind != SemNode::Kind::call) {
+		return;
+	}
+	if (node.name == "trap" && !node.args.empty() && node.args[0].kind == SemNode::Kind::name &&
+	    std::ranges::find(traps, node.args[0].name) == traps.end()) {
+		traps.push_back(node.args[0].name);
+	}
+	for (const SemNode& argument : node.args) {
+		collectTraps(argument, traps);
+	}
 }
 
 } // namespace ptasm

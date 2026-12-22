@@ -66,6 +66,22 @@ in `PICSR`. Their SPR numbers and `TTMR`'s fields are the same in the
 manual, QEMU and mor1kx. The manual lets user mode read `TTCR` when
 `SR.SUMRA` is set; the file gives it, like `VR`, supervisor access.
 
+**Interrupts and the SPRs' effects** (plan 0.3:E18.T63): `tick` has a
+`timer`: `TTCR` counts at the board's `clockHz` (20 MHz on `or1k-virt`,
+as QEMU), compared with `TTMR.TP`, enabled by `TTMR.IE`, `TTMR.M`'s
+`restart`, `oneShot` and `continuous` as the manual and QEMU have them.
+With both pending, `tick` is taken first (`priority` 1, `external` 2),
+as QEMU does; the manual gives both priority 12. A write to `NPC` jumps
+there (`jump`); `PICSR`'s bits are the PIC's lines' levels, and a write
+changes nothing (`levelStatus`); `PPC` reads the previous instruction's
+address (`previousPc`).
+
+**Debugging** (`debug.gdb`, plan 0.3:E18.T18): GDB's `org.gnu.gdb.or1k.group0`,
+`r0`-`r31`, `ppc`, `npc` and `sr`, as GDB's `or1k-tdep.c` requires and
+QEMU's `or1k-core.xml` has them; `ppc` and `npc` are SPRs the system file
+knows, and GDB takes `npc` as the PC, so the file maps it to `PC`. GDB's
+architecture is `or1k`.
+
 `or1k-virt.board.json` (SPEC §6.13) describes QEMU's or1k `virt` machine
 in part: RAM at 0, a 16550 at `0x90000000` on the PIC's line 2, and the
 test device at `0x96000000`, whose `pass` and `fail` writes end a run.
@@ -78,12 +94,20 @@ architecture manual (1.4), checked against QEMU and the mor1kx RTL:
 | Entry clears `SR.OVE` | no (§6.3 lists DME, IME, SM, IEE, TEE) | no | yes | no |
 | A misaligned load or store | alignment exception | never traps | traps | `alignment` |
 | An SPR access in user mode | "supervisor mode only", no exception named | `illegal`, EPCR the next instruction | none: reads work, an `SR` write is ignored | `illegal`, EPCR this one |
-| `EEAR` on `illegal` | the instruction (Table 6-3; §6.3's list omits it) | the instruction | the last load/store address | the instruction |
+| `EEAR` on `illegal` | the instruction (Table 6-3; §6.3's list omits it) | the instruction for a word that doesn't decode; the next instruction for a refused SPR access | the last load/store address | the instruction |
+| `l.sub`'s `SR.OV` | set on a signed overflow | never set | | set (the semantics' `ssubo`) |
 | `l.rfe` in user mode | "Exceptions: None" | `illegal` | runs | runs: not `privileged` (0.3:E1.T2) |
+| A write to `PICSR` (level-triggered lines) | no effect (§14.3) | a 1 clears the bit until its line next rises | no effect (`LEVEL`, the default) | no effect: `levelStatus` (0.3:E18.T63) |
+| `tick` and `external` pending together | both priority 12 | `tick` first | `external` first | `tick` first (the user, 2026-12-21) |
 
 An SPR access in user mode is in effect implementation-defined.
 `l.rfe` is `"flow": "eret"`, a return from an exception (SPEC-SEM-32). The
-programs the semantics tests run in QEMU avoid each case that differs.
+programs the semantics tests run in QEMU avoid each case that differs;
+`tests/semantics/or1k-known/` holds one program for each case QEMU's
+`or1k` departs on: `l.sub`'s overflow, a refused SPR access, and a
+misaligned load and store (plan 0.3:E18.T19). `ptsim-qemu-model` checks
+that `or1k` departs in exactly the listed registers and `or1ka` not at
+all.
 
 ELF: `ELFCLASS32`, `ELFDATA2MSB`, `e_machine` 92 (`EM_OPENRISC`),
 `e_flags` 0, or `EF_OR1K_NODELAY` (1) when the source writes GNU as's
@@ -210,8 +234,10 @@ aren't there: GCC writes them only for `-mcmodel=large`.
   The tester takes exceptions from `OR1K.system.json` (SPEC-SEM-30):
   `exceptions.asm` runs `l.sys`, one in a delay slot, `l.rfe`, user
   mode, a privileged SPR read and a word that is no instruction, its
-  handlers at their vectors. `semantics-qemu-or1k` runs the same
-  programs in QEMU, which must agree.
+  handlers at their vectors; `privilege.asm` an `l.mtspr` refused in
+  user mode, SR's fixed `FO` bit and a write to the read-only VR.
+  `semantics-qemu-or1k` runs the same programs in QEMU, which must
+  agree; `ptsim-qemu-model` runs them on `or1ka` too (plan 0.3:E18.T59).
 - `ctest`'s `abi-or1k`: the `abi` block against `or1k-elf-gcc`.
 
 `isa-or1k` needs `or1k-elf-as` and `or1k-elf-objcopy`. The link test

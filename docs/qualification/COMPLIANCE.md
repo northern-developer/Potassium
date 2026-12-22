@@ -94,7 +94,7 @@ source groups them. Check each against the standard.
 |---|---|---|---|
 | SWE.4.BP1 | Specify software unit verification measures | `docs/VERIFICATION.md` §1, §3; `tests/test_*.cpp` | |
 | SWE.4.BP2 | Select software unit verification measures | `docs/VERIFICATION.md` §2 (the tiers) | |
-| SWE.4.BP3 | Verify software units | `scripts/verify.sh`: every change, under `test` and `asan` | |
+| SWE.4.BP3 | Verify software units | `scripts/verify.sh`: every change, under `test` and `asan` (at least the unit suites); every test under both at each release | |
 | SWE.4.BP4 | Ensure consistency and establish bidirectional traceability | Tests cite the SPEC requirements they check (`docs/qualification/TRACE.md`) | |
 | SWE.4.BP5 | Summarize and communicate results | Each release's verification report | |
 

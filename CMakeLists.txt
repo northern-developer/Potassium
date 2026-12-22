@@ -7,8 +7,34 @@ include(${cpp-library_SOURCE_DIR}/cpp-library.cmake)
 
 cpp_library_enable_dependency_tracking()
 # The release version, set here; ptasm --version reports it.
-set(PTASM_VERSION 0.3.2)
+set(PTASM_VERSION 0.3.3)
 project(ptasm-core VERSION ${PTASM_VERSION} LANGUAGES CXX)
+
+# ptasm writes with std::format, which a compiler's library has from GCC 13
+# and Clang 17 (plan 0.3:E25.T72): checked here, before anything is fetched,
+# so an older one stops with that, not with a compile error midway.
+include(CheckCXXSourceCompiles)
+# C++20 for the check alone, as the targets ask for it; nothing else is changed.
+set(ptasm_standard_set FALSE)
+if(DEFINED CMAKE_CXX_STANDARD)
+    set(ptasm_standard_set TRUE)
+    set(ptasm_standard_before "${CMAKE_CXX_STANDARD}")
+endif()
+set(CMAKE_CXX_STANDARD 20)
+check_cxx_source_compiles([=[
+#include <format>
+int main() { return std::format("{}", 1).size() == 1 ? 0 : 1; }
+]=] PTASM_HAS_STD_FORMAT)
+if(ptasm_standard_set)
+    set(CMAKE_CXX_STANDARD "${ptasm_standard_before}")
+else()
+    unset(CMAKE_CXX_STANDARD)
+endif()
+if(NOT PTASM_HAS_STD_FORMAT)
+    message(FATAL_ERROR "ptasm needs std::format, which ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} "
+                        "doesn't have: GCC 13 or newer, or Clang 17 or newer, is needed (tested: GCC 13 and 15, "
+                        "Clang 21)")
+endif()
 # cpp-library otherwise takes its version from the latest git tag.
 set(CPP_LIBRARY_VERSION ${PTASM_VERSION})
 include(CTest)
@@ -47,7 +73,15 @@ cpp_library_setup(
     # interface the other tools link; every declaration documented, or the
     # docs build fails (WARN_AS_ERROR, from cpp-library's template).
     DOCS_OPTIONS
-        "INPUT = ${CMAKE_CURRENT_SOURCE_DIR}/include/ptasm/cpu ${CMAKE_CURRENT_SOURCE_DIR}/include/ptasm/assembler/Diagnostics.h"
+        # The headers the tools share (plan 0.3:E07.T73), with docs/API.md as
+        # the front page; paths shown from the source tree, not this machine.
+        "INPUT = ${CMAKE_CURRENT_SOURCE_DIR}/docs/API.md ${CMAKE_CURRENT_SOURCE_DIR}/include/ptasm/cpu ${CMAKE_CURRENT_SOURCE_DIR}/include/ptasm/util ${CMAKE_CURRENT_SOURCE_DIR}/include/ptasm/writers/Labels.h ${CMAKE_CURRENT_SOURCE_DIR}/include/ptasm/assembler/Diagnostics.h"
+        "USE_MDFILE_AS_MAINPAGE = ${CMAKE_CURRENT_SOURCE_DIR}/docs/API.md"
+        "PROJECT_NAME = libptasm"
+        "PROJECT_BRIEF = \"The machine, system and board files, read and checked, for ptasm's tools\""
+        "FULL_PATH_NAMES = YES"
+        "STRIP_FROM_PATH = ${CMAKE_CURRENT_SOURCE_DIR}"
+        "STRIP_FROM_INC_PATH = ${CMAKE_CURRENT_SOURCE_DIR}/include"
         # Written into docs/doxygen/ (git-ignored); docs/index.html opens it.
         "OUTPUT_DIRECTORY = ${CMAKE_CURRENT_SOURCE_DIR}/docs/doxygen"
         "HTML_OUTPUT = ."
@@ -71,6 +105,7 @@ CPMAddPackage(
 add_library(ptasm-lib STATIC src/cpu/Cpu.cpp src/cpu/Form.cpp src/cpu/InstructionSet.cpp src/cpu/MachineFile.cpp
                              src/cpu/MachineGrammar.cpp src/cpu/Semantics.cpp src/cpu/Abi.cpp src/cpu/FormsJson.cpp src/cpu/TidyMachine.cpp src/cpu/SystemFile.cpp
                              src/cpu/BoardFile.cpp src/cpu/MachineFiles.cpp
+                             src/cpu/Reading.cpp src/cpu/FileKind.cpp src/util/Text.cpp src/util/Files.cpp
                              src/assembler/Diagnostics.cpp)
 add_library(ptasm::lib ALIAS ptasm-lib)
 set_target_properties(ptasm-lib PROPERTIES OUTPUT_NAME ptasm)
@@ -145,6 +180,9 @@ find_program(PTASM_LLVM_DWARFDUMP NAMES llvm-dwarfdump)
 find_program(PTASM_READELF NAMES readelf)
 # E8.T1's release tier: the example checks on every example.
 option(PTASM_RELEASE_TESTS "Register the release-level tests (every example under Valgrind, determinism and ELF lint)" OFF)
+# The three-way check, ctest -L qemu-model (plan 0.3:E18.T60), builds QEMU:
+# registered with the release tests, or on its own with this.
+option(PTASM_QEMU_MODEL "Register the three-way check: QEMU built with ptsim's target beside its own" OFF)
 # QEMU's user-mode emulators run the RISC targets' linked programs. Set
 # PTASM_QEMU_DIR to a QEMU build's folder (locally, e.g. in
 # CMakeUserPresets.json); PATH is the fallback.
@@ -152,6 +190,10 @@ set(PTASM_QEMU_DIR "" CACHE PATH "Folder holding qemu-riscv32 and qemu-or1k (a Q
 find_program(PTASM_QEMU_RISCV32 NAMES qemu-riscv32 HINTS ${PTASM_QEMU_DIR})
 find_program(PTASM_QEMU_OR1K NAMES qemu-or1k HINTS ${PTASM_QEMU_DIR})
 find_program(PTASM_OR1K_GCC NAMES or1k-elf-gcc)
+find_program(PTASM_OR1K_GDB NAMES or1k-elf-gdb)
+# A GDB that takes RISC-V (plan 0.3:E18.T62's F13): the three-way check's
+# and the debug tests' GDB sessions on RV32I.
+find_program(PTASM_GDB NAMES gdb-multiarch riscv64-unknown-elf-gdb riscv32-unknown-elf-gdb)
 find_program(PTASM_OR1K_LD NAMES or1k-elf-ld)
 find_program(PTASM_OR1K_AS NAMES or1k-elf-as)
 find_program(PTASM_OR1K_OBJCOPY NAMES or1k-elf-objcopy)
@@ -170,6 +212,14 @@ find_program(PTASM_RISCV_OBJDUMP NAMES riscv64-unknown-elf-objdump riscv32-unkno
 # 0.2:E2.T1's reference for clang's output: llvm-mc.
 find_program(PTASM_LLVM_MC NAMES llvm-mc llvm-mc-21)
 find_package(Python3 COMPONENTS Interpreter)
+# ptsim's decoder checks (plan 0.3:E18.T57): QEMU's source tree, for its
+# scripts/decodetree.py and its own OR1K decoder. PTASM_QEMU_DIR's parent
+# is tried, a build folder being inside its source tree.
+set(PTASM_QEMU_SOURCE_DIR "" CACHE PATH "A QEMU source tree, for ptsim's decoder checks; PTASM_QEMU_DIR's parent is tried")
+find_file(PTASM_QEMU_DECODETREE decodetree.py
+          PATHS ${PTASM_QEMU_SOURCE_DIR}/scripts ${PTASM_QEMU_DIR}/../scripts NO_DEFAULT_PATH)
+find_file(PTASM_QEMU_OR1K_DECODE insns.decode
+          PATHS ${PTASM_QEMU_SOURCE_DIR}/target/or1k ${PTASM_QEMU_DIR}/../target/or1k NO_DEFAULT_PATH)
 set(PTASM_ON_X86_64 OFF)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     set(PTASM_ON_X86_64 ON)
@@ -277,6 +327,9 @@ if(BUILD_TESTING)
                          -m ${CMAKE_CURRENT_SOURCE_DIR}/machines/AMD64.json -f elf
                          -o ${CMAKE_CURRENT_BINARY_DIR}/valgrind-amd64.o
                          -l ${CMAKE_CURRENT_BINARY_DIR}/valgrind-amd64.lst)
+        # 49 seconds, the commit tier's longest test: at release only (plan
+        # 0.3:E25.T70; `verify.sh` leaves the `release` label out otherwise).
+        set_tests_properties(valgrind-amd64-elf PROPERTIES LABELS release)
     endif()
 
     # AMD64, the one target whose ELF output can be linked and run here: a PIE.
@@ -372,6 +425,16 @@ if(BUILD_TESTING)
                              $<TARGET_FILE:ptasm> ${CMAKE_CURRENT_SOURCE_DIR}/machines/${machine}.json
                              ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${cpu}-fail --steps 1000 --fail)
             set_tests_properties(semantics-${cpu} semantics-${cpu}-fail PROPERTIES LABELS semantics)
+            # SPEC-SEM-30: where a reference emulator departs from the spec
+            # (plan 0.3:E18.T19), the spec's results; ptsim-qemu-model checks
+            # each departure under QEMU.
+            if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${cpu}-known)
+                add_test(NAME semantics-${cpu}-known
+                         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/ptsem.py
+                                 $<TARGET_FILE:ptasm> ${CMAKE_CURRENT_SOURCE_DIR}/machines/${machine}.json
+                                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${cpu}-known)
+                set_tests_properties(semantics-${cpu}-known PROPERTIES LABELS semantics)
+            endif()
             # The same programs under QEMU's system emulator: its state
             # at the end must equal the tester's.
             set(qemu "")
@@ -873,6 +936,36 @@ if(BUILD_TESTING)
             set_tests_properties(debug-lldb-backtrace-${emulator} PROPERTIES LABELS debug TIMEOUT 300)
         endforeach()
     endif()
+    # The same sessions in GDB (plan 0.3:E18.T62's F13): count under QEMU
+    # and Renode, the backtrace under QEMU.
+    if(Python3_FOUND AND PTASM_GDB AND PTASM_RISCV_LD)
+        foreach(emulator qemu renode)
+            string(TOUPPER "${emulator}" upper)
+            set(tool "${PTASM_${upper}}")
+            if(emulator STREQUAL "qemu")
+                set(tool "${PTASM_QEMU_SYSTEM_RISCV32}")
+            endif()
+            if(NOT tool)
+                continue()
+            endif()
+            set(scenarios count)
+            if(emulator STREQUAL "qemu")
+                list(APPEND scenarios backtrace)
+            endif()
+            foreach(scenario IN LISTS scenarios)
+                set(name debug-gdb-${emulator})
+                if(scenario STREQUAL "backtrace")
+                    set(name debug-gdb-backtrace-${emulator})
+                endif()
+                add_test(NAME ${name}
+                         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/debug/debug_session.py
+                                 --ptasm $<TARGET_FILE:ptasm> --ld ${PTASM_RISCV_LD} --gdb ${PTASM_GDB}
+                                 --${emulator} ${tool} --scenario ${scenario}
+                                 --work ${CMAKE_CURRENT_BINARY_DIR}/${name})
+                set_tests_properties(${name} PROPERTIES LABELS debug TIMEOUT 300)
+            endforeach()
+        endforeach()
+    endif()
 
     # Round trips through a disassembler (0.2:E9.T1): every instruction of
     # a generated source (seed 1; fresh seeds in the release tier) and of
@@ -1018,8 +1111,8 @@ if(BUILD_TESTING)
         endif()
     endif()
 
-    # Repo consistency, no build needed: every cpu.json matches
-    # machines/cpu_schema.json, and each plan/<V.R>/README.md's table matches its plan files.
+    # Repo consistency, no build needed: every machine file matches
+    # machines/machine_schema.json, and each plan/<V.R>/README.md's table matches its plan files.
     if(Python3_FOUND)
         # SPEC-MF-1
         add_test(NAME cpu-json-schema
@@ -1163,12 +1256,20 @@ add_executable(ptbsp src/ptbsp/main.cpp src/ptbsp/LinkerScript.cpp src/ptbsp/Sta
 target_link_libraries(ptbsp PRIVATE ptasm::lib nlohmann_json::nlohmann_json CLI11::CLI11)
 target_compile_definitions(ptbsp PRIVATE PTASM_VERSION="${PTASM_VERSION}")
 
+# ptsim (plan 0.3:E18): emulator models from the machine file; its own
+# tool, sharing libptasm.
+add_executable(ptsim src/ptsim/main.cpp src/ptsim/DecodeTree.cpp src/ptsim/QemuTarget.cpp src/ptsim/Translate.cpp
+                     src/ptsim/CpuFiles.cpp src/ptsim/BoardFiles.cpp
+                     src/ptsim/SystemParts.cpp src/ptsim/InterruptParts.cpp src/ptsim/DeviceFiles.cpp)
+target_link_libraries(ptsim PRIVATE ptasm::lib nlohmann_json::nlohmann_json CLI11::CLI11)
+target_compile_definitions(ptsim PRIVATE PTASM_VERSION="${PTASM_VERSION}")
+
 # `cmake --install <build> --component ptasm`: the assembler, the machine
 # files a bare -m name finds (share/ptasm/machines, beside bin/), and the
 # licenses. (Without --component, the fetched dependencies' own install
 # rules add their headers and libraries, which ptasm doesn't need.)
 include(GNUInstallDirs)
-install(TARGETS ptasm ptbsp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ptasm)
+install(TARGETS ptasm ptbsp ptsim RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ptasm)
 install(DIRECTORY machines/ DESTINATION ${CMAKE_INSTALL_DATADIR}/ptasm/machines COMPONENT ptasm
         FILES_MATCHING PATTERN "*.json" PATTERN "*.start.asm" PATTERN "*.trap.asm")
 install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ptasm COMPONENT ptasm)
@@ -1234,6 +1335,9 @@ if(BUILD_TESTING)
                         ${PTASM_OR1K_LD} "" "")
         ptbsp_run_check(ptbsp-run-or1k-syscall or1k-virt OR1K OR1K-syscall.asm 0 ${PTASM_QEMU_SYSTEM_OR1K} "-M;virt"
                         ${PTASM_OR1K_LD} "" "")
+        # SPEC-BSP-9: the UART's interrupt reaches its handler through the PIC (plan 0.3:E18.T63).
+        ptbsp_run_check(ptbsp-run-or1k-uart or1k-virt OR1K OR1K-uart.asm 0 ${PTASM_QEMU_SYSTEM_OR1K} "-M;virt"
+                        ${PTASM_OR1K_LD} "" "")
     endif()
     # The same with a main in C, built freestanding: a compiler's code started
     # by ptbsp's start-up code.
@@ -1262,6 +1366,12 @@ if(BUILD_TESTING)
         ptbsp_run_check(ptbsp-run-rv32i-illegal riscv-virt RV32I RV32I-illegal.asm 130 ${PTASM_QEMU_SYSTEM_RISCV32}
                         "-M;virt;-bios;none" ${PTASM_RISCV_LD} -melf32lriscv "")
         ptbsp_run_check(ptbsp-run-rv32i-syscall riscv-virt RV32I RV32I-syscall.asm 0 ${PTASM_QEMU_SYSTEM_RISCV32}
+                        "-M;virt;-bios;none" ${PTASM_RISCV_LD} -melf32lriscv "")
+        # SPEC-BSP-9: the UART's interrupt through the PLIC, and a software interrupt from the
+        # CLINT, reach their handlers (plan 0.3:E18.T63).
+        ptbsp_run_check(ptbsp-run-rv32i-uart riscv-virt RV32I RV32I-uart.asm 0 ${PTASM_QEMU_SYSTEM_RISCV32}
+                        "-M;virt;-bios;none" ${PTASM_RISCV_LD} -melf32lriscv "")
+        ptbsp_run_check(ptbsp-run-rv32i-software riscv-virt RV32I RV32I-software.asm 0 ${PTASM_QEMU_SYSTEM_RISCV32}
                         "-M;virt;-bios;none" ${PTASM_RISCV_LD} -melf32lriscv "")
     endif()
     if(PTASM_LLD AND PTASM_QEMU_SYSTEM_RISCV32)
@@ -1292,11 +1402,90 @@ if(BUILD_TESTING)
              COMMAND ${CMAKE_COMMAND} -DFILE=${CMAKE_CURRENT_SOURCE_DIR}/CITATION.cff
                      -DVERSION=${PTASM_VERSION}
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/citation.cmake)
+
+    # SPEC-SIM-1, SPEC-SIM-2, SPEC-SIM-3, SPEC-SIM-4, SPEC-SIM-5, SPEC-SIM-6,
+    # SPEC-SIM-7, SPEC-SIM-9, SPEC-SIM-10, SPEC-SIM-11, SPEC-SIM-12,
+    # SPEC-SIM-13, SPEC-SIM-14, SPEC-SIM-15, SPEC-SIM-16, SPEC-SIM-17,
+    # SPEC-SIM-18, SPEC-SIM-19, SPEC-SIM-20, SPEC-SIM-21: ptsim's command
+    # line and the target's files, as recorded.
+    add_test(NAME ptsim-cli
+             COMMAND ${CMAKE_COMMAND} -DPTSIM=$<TARGET_FILE:ptsim> -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ptsim-cli
+                     -DMACHINES=${CMAKE_CURRENT_SOURCE_DIR}/machines
+                     -DGOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/tests/ptsim/golden
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptsim/cli.cmake)
+    set_tests_properties(ptsim-cli PROPERTIES LABELS ptsim)
+    # SPEC-SIM-3, SPEC-SIM-4, SPEC-SIM-5: the decoder against QEMU's own
+    # (plan 0.3:E18.T57): decodetree.py
+    # accepts it, and every word ptasm writes for the OR1K examples decodes
+    # to the same instruction under both. Needs a QEMU source tree.
+    if(PTASM_QEMU_DECODETREE AND Python3_FOUND)
+        add_test(NAME ptsim-decodetree
+                 COMMAND ${Python3_EXECUTABLE} ${PTASM_QEMU_DECODETREE}
+                         -o ${CMAKE_CURRENT_BINARY_DIR}/ptsim-decodetree.c.inc
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptsim/golden/or1ka/insns.decode)
+        set_tests_properties(ptsim-decodetree PROPERTIES LABELS "ptsim;qemu")
+    endif()
+    if(PTASM_QEMU_OR1K_DECODE AND Python3_FOUND)
+        add_test(NAME ptsim-decode-qemu
+                 COMMAND ${CMAKE_COMMAND} -DPTASM=$<TARGET_FILE:ptasm> -DPYTHON=${Python3_EXECUTABLE}
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ptsim-decode-qemu
+                         -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}
+                         -DTHEIRS=${PTASM_QEMU_OR1K_DECODE}
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptsim/decode.cmake)
+        set_tests_properties(ptsim-decode-qemu PROPERTIES LABELS "ptsim;qemu")
+    endif()
+    # The three-way check (plans 0.3:E18.T60, T24): ptsim's or1ka and riscv32a
+    # built in QEMU beside its own or1k and riscv32, and each CPU's semantics
+    # programs (and GCC's output, for OR1K) run on both and on the semantics
+    # tester, all equal but for the known differences: exceptions, privilege
+    # and the SPRs included (SPEC-SIM-20, SPEC-SIM-21). Then the debugger hooks (plan 0.3:E18.T18): GDB's remote
+    # protocol, a GDB session with GDB for OpenRISC 1000 when it is found
+    # (PTASM_OR1K_GDB), and a GDB session (PTASM_GDB, plan 0.3:E18.T62's F13)
+    # and an LLDB session on RV32I's. Then the
+    # interrupts (plan 0.3:E18.T63; SPEC-SIM-19, SPEC-SIM-21, SPEC-SIM-23): a
+    # timer and a UART interrupt on each CPU and RISC-V's software interrupt,
+    # each program on both emulators. A QEMU build is slow: at release, or
+    # with PTASM_QEMU_MODEL.
+    if((PTASM_RELEASE_TESTS OR PTASM_QEMU_MODEL) AND PTASM_QEMU_DECODETREE AND Python3_FOUND)
+        cmake_path(GET PTASM_QEMU_DECODETREE PARENT_PATH qemu_scripts)
+        cmake_path(GET qemu_scripts PARENT_PATH qemu_source)
+        set(model_gcc "-")
+        if(PTASM_OR1K_GCC)
+            set(model_gcc ${PTASM_OR1K_GCC})
+        endif()
+        set(model_gdb "-")
+        if(PTASM_OR1K_GDB)
+            set(model_gdb ${PTASM_OR1K_GDB})
+        endif()
+        set(model_lldb "-")
+        if(PTASM_LLDB)
+            set(model_lldb ${PTASM_LLDB})
+        endif()
+        # The interrupt programs (plan 0.3:E18.T63), linked as ptbsp's run checks link them.
+        set(model_or1k_ld "-")
+        if(PTASM_OR1K_LD)
+            set(model_or1k_ld ${PTASM_OR1K_LD})
+        endif()
+        set(model_riscv_ld "-")
+        if(PTASM_RISCV_LD)
+            set(model_riscv_ld ${PTASM_RISCV_LD})
+        endif()
+        set(model_riscv_gdb "-")
+        if(PTASM_GDB)
+            set(model_riscv_gdb ${PTASM_GDB})
+        endif()
+        add_test(NAME ptsim-qemu-model
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptsim/qemu_model.py
+                         $<TARGET_FILE:ptasm> $<TARGET_FILE:ptsim> ${CMAKE_CURRENT_SOURCE_DIR} ${qemu_source}
+                         ${CMAKE_CURRENT_BINARY_DIR}/ptsim-qemu-model ${model_gcc} ${model_gdb} ${model_lldb}
+                         $<TARGET_FILE:ptbsp> ${model_or1k_ld} ${model_riscv_ld} ${model_riscv_gdb})
+        set_tests_properties(ptsim-qemu-model PROPERTIES LABELS "ptsim;qemu-model" TIMEOUT 7200)
+    endif()
 endif()
 
 # --- run-my-source: fast-iteration build mode. Builds only the `ptasm`
 # executable (no doctest suites, no ANTLR regen) and runs it against
-# a dedicated scratch pair meant for iterating purely on a cpu.json file --
+# a dedicated scratch pair meant for iterating purely on a machine file --
 # examples/my-source.asm + machines/my-cpu.json, not any of the named CPU
 # targets (SAP-1, AMD64, TESTCPU-0, ...). Edit those two files freely; also
 # wired into ctest (see tests/test_examples.cpp) as a golden-file check.
@@ -1314,8 +1503,29 @@ add_custom_target(run-my-source
 # of vendored files. Setting CMAKE_CXX_CLANG_TIDY as a cache variable would
 # apply to every target in the whole build tree, which is exactly that
 # mistake; setting the property only on these targets avoids it.
+set(PTASM_OWN_TARGETS ptasm-lib ptasm-core ptasm test_examples test_source test_encoding test_elf test_errors
+    test_frames test_machine_file test_semantics test_cli test_diagnostics test_instruction_set ptbsp ptsim)
 if(DEFINED PTASM_CLANG_TIDY)
-    set_target_properties(ptasm-lib ptasm-core ptasm test_examples test_source test_encoding test_elf test_errors test_frames test_machine_file test_semantics test_cli test_diagnostics test_instruction_set ptbsp PROPERTIES CXX_CLANG_TIDY "${PTASM_CLANG_TIDY}")
+    set_target_properties(${PTASM_OWN_TARGETS} PROPERTIES CXX_CLANG_TIDY "${PTASM_CLANG_TIDY}")
+endif()
+
+# The compiler's warnings on the same targets, and only those (plan
+# 0.3:E26.T66): generated and fetched code keeps its own flags, and the
+# ANTLR runtime's headers are system headers, so their warnings aren't ours.
+# The `test` preset makes them errors. -Wmissing-field-initializers is off:
+# GCC warns on a designated initializer that leaves fields to their default
+# member initializers, the way ptasm's structs are meant to be made, where
+# Clang doesn't.
+option(PTASM_WERROR "Make the compiler's warnings errors on ptasm's own targets" OFF)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    foreach(own IN LISTS PTASM_OWN_TARGETS)
+        if(TARGET ${own}) # the test suites only with BUILD_TESTING
+            target_compile_options(${own} PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers
+                                                  $<$<BOOL:${PTASM_WERROR}>:-Werror>)
+        endif()
+    endforeach()
+    get_target_property(antlr_includes antlr4_static INTERFACE_INCLUDE_DIRECTORIES)
+    set_target_properties(antlr4_static PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${antlr_includes}")
 endif()
 
 # Labels for a user's minimum check of a ptasm build (the safety manual's
@@ -1330,6 +1540,11 @@ if(BUILD_TESTING)
         if(ptasm_test MATCHES "^(test_[a-z_]+|cli-[a-z-]+|ident-[a-z0-9-]+|machine-file-includes|att-twins-match-intel)$")
             list(APPEND ptasm_labels standalone)
         endif()
+        # The checks of the repository's own files, which need no build:
+        # scripts/verify.sh runs them first.
+        if(ptasm_test MATCHES "^(cpu-json-schema|ticket-tracker-in-sync|sbom-in-sync|spec-trace|trace-self-test|change-record|compliance-map|records-self-test|man-page-generated|man-page-lint|amd64-json-generated|citation-version)$")
+            list(APPEND ptasm_labels static)
+        endif()
         string(TOLOWER "${ptasm_test}" ptasm_lower)
         foreach(ptasm_cpu IN ITEMS rv32i or1k amd64 i386 msp430 testcpu-0 sap-1)
             if(ptasm_lower MATCHES "(^|-)${ptasm_cpu}(-|$)")
@@ -1342,7 +1557,7 @@ if(BUILD_TESTING)
             list(APPEND ptasm_labels amd64)
         elseif(ptasm_lower MATCHES "^testcpu0-")
             list(APPEND ptasm_labels testcpu-0)
-        elseif(ptasm_lower MATCHES "^debug-lldb-")
+        elseif(ptasm_lower MATCHES "^debug-(lldb|gdb)-")
             list(APPEND ptasm_labels rv32i)
         endif()
         if(ptasm_labels)

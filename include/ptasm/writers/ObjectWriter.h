@@ -24,7 +24,7 @@ public:
 	virtual ~ObjectWriter() = default;
 
 	// Before assembling: whether this CPU can be written in this format at
-	// all (ELF needs the cpu.json's ELF settings). Nothing by default.
+	// all (ELF needs the machine file's ELF settings). Nothing by default.
 	virtual void checkMachine(const Machine& machine, Diagnostics& diagnostics) const;
 	// After assembling, before write: every line this format can't hold.
 	// By default, any .EXTERN reference: only ELF can leave one for a

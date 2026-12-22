@@ -7,6 +7,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "ptasm/cpu/FileKind.h"
 #include "ptasm/cpu/MachineGrammar.h"
 
 namespace {
@@ -151,19 +152,74 @@ std::string laidOut(const Json& value, Place place, bool split = false) {
 
 } // namespace
 
-std::optional<std::string> tidyMachine(std::string_view text, std::string& error) {
-    Json file;
+namespace {
+
+std::optional<Json> parsed(std::string_view text, std::string& error) {
     try {
-        file = Json::parse(text);
+        return Json::parse(text);
     } catch (const Json::parse_error& problem) {
         error = problem.what();
         return std::nullopt;
     }
+}
+
+void tidyFileLevels(Json& file) {
     tidyLevel(file);
     if (file.is_object() && file.contains("models") && file["models"].is_object()) {
         for (Json& model : file["models"]) {
             tidyLevel(model);
         }
     }
-    return laidOut(file, {}, true) + '\n';
 }
+
+// The option that rewrites a file of `kind`.
+std::string optionFor(ptasm::FileKind kind) {
+    switch (kind) {
+    case ptasm::FileKind::machine:
+        return "--tidy-machine";
+    case ptasm::FileKind::system:
+        return "--tidy-system";
+    case ptasm::FileKind::board:
+    case ptasm::FileKind::devices:
+        return "--tidy-board";
+    case ptasm::FileKind::settings:
+        break;
+    }
+    return "";
+}
+
+} // namespace
+
+std::optional<std::string> tidyMachine(std::string_view text, std::string& error) {
+    std::optional<Json> file = parsed(text, error);
+    if (!file) {
+        return std::nullopt;
+    }
+    tidyFileLevels(*file);
+    return laidOut(*file, {}, true) + '\n';
+}
+
+namespace ptasm {
+
+std::optional<std::string> tidyFile(std::string_view text, FileKind kind, std::string& error) {
+    std::optional<Json> file = parsed(text, error);
+    if (!file) {
+        error = "not JSON: " + error;
+        return std::nullopt;
+    }
+    std::optional<FileKind> const found = kindOf(*file);
+    FileKind const actual = kind == FileKind::board && found == FileKind::devices ? FileKind::devices : kind;
+    if (found && *found != actual) {
+        error = "this is a " + kindTitle(*found) +
+                (optionFor(*found).empty() ? std::string(", which ptasm writes itself")
+                                           : ": " + optionFor(*found) + " rewrites it");
+        return std::nullopt;
+    }
+    Json result = upgraded(*file, actual);
+    if (actual == FileKind::machine) {
+        tidyFileLevels(result);
+    }
+    return laidOut(result, {}, true) + '\n';
+}
+
+} // namespace ptasm

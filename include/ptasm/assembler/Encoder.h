@@ -13,7 +13,7 @@
 
 constexpr int kBitsPerByte = 8;        // bit width used when packing/printing a byte
 constexpr int kByteMask = 0xFF;        // mask to the low byte after int-promotion
-constexpr int kMaxFieldBits = 64;      // widest Field a cpu.json may declare (int64_t storage)
+constexpr int kMaxFieldBits = 64;      // widest Field a machine file may declare (int64_t storage)
 constexpr int64_t kMaxScale = 8;       // largest SIB scale: 1, 2, 4 or 8
 
 // A pcrel operand's target address, and how far the CPU's PC is past
@@ -76,7 +76,7 @@ private:
 	bool verbose = false; // gates computeSize()/encode()'s debug trace prints; set via Assembler::setVerbose
 	Diagnostics* diagnostics = nullptr; // set by Assembler's constructor
 	// The relocation type for a field of this kind and width, if the
-	// cpu.json gives one.
+	// machine file gives one.
 	[[nodiscard]] std::optional<int> relocationType(int bits, const std::string& kind) const;
 	// The encoding a form selects: its own, or for a "local" operand
 	// with no "local" form, the "reloc" one.

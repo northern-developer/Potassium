@@ -2,6 +2,7 @@
 #include "ptasm/assembler/Bom.h"
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/assembler/SymbolTable.h"
+#include "ptasm/util/Bits.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -152,16 +153,7 @@ void Layout::layOutSections(SymbolTable& symbols) {
 
 namespace {
 
-constexpr int kMaxAddressBits = 64;
-
-// Every byte must lie in [0, 2^addressBits); an address with no bytes
-// (a label, a section's end) may be 2^addressBits, one past the last.
-bool outsideAddressSpace(int64_t first, int64_t end, int bits) {
-        if (first < 0 || end < first) {
-            return true;
-        }
-        return bits < kMaxAddressBits && std::cmp_greater(end, uint64_t{1} << static_cast<unsigned>(bits));
-    }
+using ptasm::outsideAddressSpace;
 
 } // namespace
 

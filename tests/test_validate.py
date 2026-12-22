@@ -119,6 +119,16 @@ expect("0.2.5 has only KD-13", newest == ["KD-" + "13"], newest)
 expect("0.3.1 has none of them", validate_module.unresolved_defects((0, 3, 1)) == [],
        validate_module.unresolved_defects((0, 3, 1)))
 
+# The layout check finds _start at the board's reset address, where the board
+# gives one (plan 0.3:E18.T64), else at the load region's base.
+validate_module.read_elf = lambda elf: ([], {"_start": 0x80000000}, b"")
+register_vectors = {"exceptions": {"ecall": {"vector": "mtvec.BASE"}}}
+memory = {"ram": {"base": "0x80000000", "size": "128M", "kind": "ram"}}
+for reset, verdict in ((None, "pass"), ("ram", "pass"), ("0x80000000", "pass"), ("0x80001000", "FAIL")):
+    board_json = {"memory": memory, "load": "ram", **({"reset": reset} if reset else {})}
+    found = validate_module.check_layout("program.elf", board_json, register_vectors)
+    expect(f"layout with reset {reset}: {verdict}", found[0] == verdict, found)
+
 for failure in failures:
     print(failure)
 sys.exit(1 if failures else 0)

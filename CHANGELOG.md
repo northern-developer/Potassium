@@ -14,6 +14,152 @@ entry in `docs/KNOWN_DEFECTS.md`. Changes to the listing alone are
 marked as such; new features that only accept what was an error aren't
 listed.
 
+## [0.3.3] -- unreleased
+
+### Added
+- **Signed release files**: each file of a GitHub Release, from 0.3.1,
+  has a `.sig` beside it, made with the release key; `SECURITY.md` says
+  how to check a download, and `allowed_signers` allows the key for
+  files. (0.3:E26.T53)
+- **Dependabot** keeps the workflows' pinned actions current, weekly;
+  `docs/PROCESS.md` says how its pull requests are reviewed.
+  (0.3:E26.T52)
+- **`tests/golden/README.md`**: what the golden files are and how each is
+  regenerated; the ELF one is a test fixture, never run. (0.3:E26.T55)
+- **CodeQL** analyses ptasm's C++ on each push to `main`, each pull
+  request and weekly, with the `security-extended` queries; its findings
+  are in the repository's code scanning. (0.3:E26.T54)
+- **Two kinds of reserved bit** in a machine file's formats: `zeros`
+  (must be 0) and `ignored` (don't care), for a decoder; both encode as
+  0, so output is unchanged. `unused` still loads, as `zeros`. OR1K's
+  reserved ranges are `ignored`, as QEMU and LLVM decode them; MSP430's
+  are `zeros`. (0.3:E18.T20)
+- **No OR1K or RV32I instruction is written as fixed bytes**: bare `l.nop`,
+  `l.rfe`, `ECALL`, `EBREAK`, `FENCE`, `MRET`, `SRET`, `WFI` and `FENCE.I`
+  are forms with fields, so their reserved bits are marked; OR1K's `alu_op`
+  leaves out the bits QEMU's decoder ignores. Output is unchanged.
+  (0.3:E18.T57)
+- **`ptsim`**, a third tool beside `ptasm` and `ptbsp`: `ptsim qemu -m CPU
+  -o DIR` writes the CPU's decoder for QEMU, `insns.decode`, from the
+  machine file (`docs/SPEC-ptsim.md`). OR1K's matches QEMU's own decoder on
+  every instruction of the examples. (0.3:E18.T57)
+- **`ptsim` writes the whole QEMU target**: besides the decoder, the
+  translator (`translate.c`, each instruction's semantics as TCG), the CPU
+  state from the register list (`cpu.h`, `cpu.c`), its helpers and QEMU's
+  build files for the folder; `--name` names the target (OR1K's is
+  `or1ka`). (0.3:E18.T58)
+- **`or1ka` builds in QEMU**: with `--board`, `ptsim` writes the board
+  from its board file, with QEMU's own devices, and QEMU's configuration;
+  `tests/ptsim/register_qemu.py` adds the target beside `or1k`. The
+  three-way check, `ctest -L qemu-model` (at release, or with
+  `-DPTASM_QEMU_MODEL=ON`), runs the OR1K semantics programs and GCC's
+  output on the semantics tester, QEMU's `or1k` and `or1ka`.
+  (0.3:E18.T60)
+- **`or1ka` takes exceptions as OR1K's system file says**: the saved PC,
+  status and address, the entry state, the delay-slot flag and the
+  vector; reset values; read-only and fixed bits; SPR access by mode;
+  misaligned loads and stores trap. A new semantics program,
+  `privilege.asm`, runs on the tester and both QEMUs. (0.3:E18.T59)
+- **QEMU's departures from the OR1K manual are tested**: a program each
+  for `l.sub`'s overflow, a refused SPR access and a misaligned access
+  (`tests/semantics/or1k-known/`); `or1ka` gives the manual's results,
+  and the three-way check requires QEMU's `or1k` to depart in exactly the
+  listed registers. (0.3:E18.T19)
+- **`riscv32a`, RV32I as QEMU's TCG**: `ptsim` writes RV32I whole, with
+  its system file (a vector in `mtvec`, ECALL's cause by the mode, CSR
+  access from the address, MRET and SRET, fields of `mstatus`) and the
+  `riscv-virt` board; it builds beside QEMU's `riscv32`. The three-way
+  check runs the RV32I semantics programs on the tester, `riscv32` and
+  `riscv32a` too, and QEMU's RISC-V CPU in the semantics checks is now
+  the bare RV32I with only what `RV32I.system.json` describes (Zicsr,
+  Zifencei, S and U modes, PMP, privileged spec 1.12). (0.3:E18.T24)
+- **A debugger sees the generated CPUs as QEMU's own**: the machine file's
+  new `debug.gdb` gives GDB's feature, register order and architecture
+  (`OR1K.json` and `RV32I.json` have it); `ptsim` writes the target
+  description from it, and a stock GDB for OpenRISC 1000 and LLDB debug
+  `or1ka` and `riscv32a` as they do QEMU's `or1k` and `riscv32`, checked
+  in the three-way check. (0.3:E18.T18)
+- **Interrupts in the generated targets**: the system file's interrupt
+  inputs become the CPU's inputs, taken by priority as their enables and
+  the new `privilege.interruptEnable` allow; OR1K's tick timer, from the
+  new `timer` key; the registers' effects (`jump`, `levelStatus`, `warl`,
+  the new `previousPc`, and a block ending after a register write); and,
+  for `riscv-virt`, a CLINT and a PLIC of `ptsim`'s own. Each board's
+  devices are connected; a timer, a UART and RISC-V's software interrupt
+  reach their handlers on `or1ka` and `riscv32a` as on QEMU's own. The
+  semantics tester follows `jump`, `levelStatus` and `warl`.
+  (0.3:E18.T63)
+- **A board may give the CPU's reset address**, `"reset"` (a region's
+  name or an address), where the system file gives none, as RISC-V
+  leaves it to the implementation; `riscv-virt` resets at `ram`, and
+  `riscv32a` starts there as QEMU's own `virt` reaches it. The kit's
+  layout check finds `_start` there. (0.3:E18.T64)
+
+### Changed
+- **The compilers ptasm needs are named and checked** (0.3:E25.T72): GCC 13
+  or newer, or Clang 17 or newer, for `std::format`; an older one stops at
+  configure, saying so, instead of failing midway through the build.
+- **Built with the compiler's warnings on** (0.3:E26.T66): ptasm's own
+  targets build with `-Wall -Wextra -Wpedantic`, with no warning, and the
+  `test` preset makes them errors (`PTASM_WERROR`); generated and fetched
+  code is left out.
+- **GDB is checked on RISC-V too** (0.3:E18.T62): with a GDB that takes
+  RISC-V (`gdb-multiarch`, found as `PTASM_GDB`), ptasm's `-g` RV32I
+  program is debugged in GDB beside LLDB, under QEMU and Renode, and the
+  three-way check runs a GDB session on `riscv32a` and `riscv32`.
+- **`ptbsp` refuses a board that resets away from `_start`** (0.3:E18.T62):
+  where the vectors are read from a register, `_start` is at the load
+  region's base, and a reset address anywhere else is an error at the
+  board file, where it was a layout that didn't run.
+- **`ptsim` reports each problem at its own file** (0.3:E18.T62): a
+  system file's, board's or device catalogue's entry it can't write is
+  reported there, not at the machine file.
+- **`ptsim` checks its own templates** (0.3:E18.T62): each `@KEY@` is
+  filled in one pass, so a value is never filled in turn, and a key made
+  twice, a file made twice, or a marker left unfilled is an error, where
+  before the first value silently won and the marker was written out.
+- **One way to name a board, and the same diagnostics options, in every
+  tool** (0.3:E18.T62): `ptbsp --board BOARD -o DIR`, not a bare `BOARD`;
+  `ptsim qemu --board BOARD` without `-m`, the board naming its machine;
+  `--diagnostics-format` and `--fatal-warnings` in `ptbsp` and `ptsim`,
+  as in `ptasm`. `ptasm`'s `--arch`, a second name for `-m`, is gone.
+- **"Machine file" is its one name** (0.3:E18.T62): the messages, the
+  help, the docs and the man page no longer say "cpu file" or
+  "cpu.json", and its schema is `machines/machine_schema.json`, as the
+  others are `system_`, `board_`, `devices_` and `settings_schema.json`.
+  A machine file's `"$schema"` names the new file.
+- **Every format file is at schema version 2** (0.3:E18.T62): `"kind"`
+  (`"machine"`, `"system"`, `"board"`, `"devices"`, `"settings"`) and
+  `"schemaVersion": 2` replace `"format": 1`, and the names agree across
+  the formats:
+  - the system file's `"cpu"` and the board's `"processor"` are
+    `"machine"`, as in the settings file;
+  - a system field is `{"bits": width, "lsb": lowest}`, as a machine
+    file's is, not `{"bits": [hi, lo]}`;
+  - a system register or field's `"readOnly": true` is `"access": "r"`,
+    as in the device catalogue, and a register's lowest modes,
+    `"access": {"read", "write"}`, are `"privilege"`;
+  - a board device's `"irq"` is `"interrupts"`, and `"props"` is
+    `"properties"` in the board and the catalogue.
+
+  A version-1 file is refused, naming each renamed key. `ptasm
+  --tidy-machine FILE` prints it at version 2, and the new
+  `--tidy-system FILE` and `--tidy-board FILE` do the same for the
+  other formats. The settings file ptasm writes is at version 2.
+- **`ptbsp` writes hex in lower case** (`. = 0xc00;`, `.EQU PTBSP_STOP_MASK, 0xff`),
+  as `ptsim` does: the helpers every tool shares are now written once.
+  (0.3:E18.T62)
+- **`scripts/verify.sh` runs the cheapest checks first**: the
+  repository's file checks (`ctest -L static`), then clang-tidy on the
+  C++ changed against `HEAD` (`--base REV`), before any build of the
+  tests, so a lint finding fails in under a minute. `--asan-label LABEL`
+  runs only that label's `asan` tests (`--release` runs them all);
+  `--times FILE` records each step's time. (0.3:E25.T50)
+- **`SECURITY.md` links its two channels**: the issue tracker and
+  private vulnerability reporting, now turned on. (0.3:E26.T51)
+- **`SECURITY.md` says a report is acknowledged within 14 days.**
+  (0.3:E26.T61)
+
 ## [0.3.2] -- 2026-12-11
 
 The plan and its checks; ptasm itself is unchanged.

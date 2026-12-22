@@ -30,7 +30,7 @@ constexpr int kBytesPerDumpLine = 8; // how many bytes dumpData() prints before 
 class Assembler {
 public:
 	// `syntax` is resolved by the caller (-s or the source's extension,
-	// never cpu.json): it picks the grammar and whether names fold case.
+	// never machine file): it picks the grammar and whether names fold case.
 	// `bom` comes with its Machine already in it (moved there by the
 	// caller, its owner); it must outlive this Assembler.
 	Assembler(const Cpu& cpu, Bom& bom, Diagnostics& diagnostics, Syntax syntax = Syntax::intel)

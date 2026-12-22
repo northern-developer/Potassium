@@ -1,5 +1,6 @@
 #include "ptasm/writers/ListingWriter.h"
 #include "ptasm/assembler/Bom.h"
+#include "ptasm/writers/Labels.h"
 
 #include <algorithm>
 #include <cctype>
@@ -18,9 +19,7 @@
 // Segments and Symbols tables.
 namespace {
 
-// A label ptasm placed, no source's: `.`'s, a numbered label's, a
-// "becomes" step's. Its source line shows it as written, if at all.
-bool isHiddenLabel(const std::string& name) { return name.starts_with(".L") && name.find('@') != std::string::npos; }
+using ptasm::isHiddenLabel;
 
 constexpr int kBitsPerHexDigit = 4;
 constexpr int kDefaultByteColumns = 4;

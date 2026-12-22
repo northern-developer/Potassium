@@ -36,13 +36,18 @@ S-records or an ELF object you can link with standard tools.
   convention; pseudo-instructions written as what they assemble to.
   RV32I's and OpenRISC's are run by a tester and checked against QEMU,
   their calling conventions against GCC.
+- Beside the assembler: `ptbsp` writes a board's linker script and
+  start-up code, and `ptsim` writes a QEMU target from the machine file,
+  so a CPU's programs run before there is hardware (USERS_GUIDE's
+  "Building the target in QEMU").
 - Targets included: AMD64, i386, MSP430, RV32I and OpenRISC 1000
   (each checked against GNU or LLVM tools), and SAP-1.
 
 ## Building
 
-Needs CMake 3.24+, Ninja and a C++20 compiler; dependencies are fetched
-by CPM.
+Needs CMake 3.24+, Ninja and a C++20 compiler with `std::format`: GCC 13
+or newer, or Clang 17 or newer (tested: GCC 13 and 15, Clang 21; an older
+one stops at configure, saying so). Dependencies are fetched by CPM.
 
 ```sh
 cmake --preset test
@@ -79,9 +84,9 @@ A bare `-m` name is looked up in `$PTASM_MACHINES`, then the installed
 - `docs/REQUIREMENTS.md` -- what ptasm must do for its users; SPEC
   refines each.
 - `docs/SPEC.md` -- the command line, source language, directives,
-  the cpu.json format, output formats and diagnostics. Its command
+  the machine file format, output formats and diagnostics. Its command
   line is also the man page, `ptasm.1` (`man ptasm` once installed).
-- `docs/USERS_GUIDE.md` -- writing a cpu.json for your own CPU.
+- `docs/USERS_GUIDE.md` -- writing a machine file for your own CPU.
 - `docs/cpus/` -- notes on each included target.
 - `docs/GETTING_STARTED.md` -- building, testing and contributing;
   `docs/VERIFICATION.md` -- how ptasm is verified, and each release's

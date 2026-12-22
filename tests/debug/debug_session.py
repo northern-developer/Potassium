@@ -5,9 +5,11 @@ run an LLDB session, and check what it shows. Scenario "count"
 (count.asm, session.lldb): it broke on a source line, read the
 registers and stepped to the next line. Scenario "backtrace" (calls.asm,
 backtrace.lldb, plan 0.2:E2.T2): stopped in inner, it backtraced
-through outer to _start by ptasm's .eh_frame.
+through outer to _start by ptasm's .eh_frame. With --gdb instead of
+--lldb, the same session in GDB (session.gdb, backtrace.gdb; plan
+0.3:E18.T62's F13).
 
-Usage: debug_session.py --ptasm P --ld LD --lldb LLDB --work DIR
+Usage: debug_session.py --ptasm P --ld LD (--lldb LLDB | --gdb GDB) --work DIR
        (--qemu QEMU_SYSTEM_RISCV32 | --renode RENODE) [--scenario count|backtrace]
 """
 
@@ -22,7 +24,6 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LLDB_SECONDS = 30  # the session takes about a second on either emulator
 RAM = 0x80000000  # both boards' RAM: QEMU's virt, Renode's riscv_virt.repl
 
 # What session.lldb must show, in order: the breakpoint's first and
@@ -43,10 +44,30 @@ BACKTRACE = [
     r"frame #1: 0x[0-9a-f]+ calls\.elf`outer",
     r"frame #2: 0x[0-9a-f]+ calls\.elf`_start",
 ]
+# The same in GDB's words. QEMU names r10 a0; Renode, by its own target
+# description, x10.
+GDB_COUNT = [
+    r"Breakpoint 1 at 0x80000008: file \S*count\.asm, line 11\.",
+    r"Breakpoint 1, loop \(\) at \S*count\.asm:11",
+    r"pc +0x80000008",
+    r"(a0|x10) +0x0\b",
+    r"Breakpoint 1, loop \(\) at \S*count\.asm:11",
+    r"(a0|x10) +0x1\b",
+    r"\n12\t",
+    r"(a0|x10) +0x2\b",
+]
+GDB_BACKTRACE = [
+    r"#0 +inner \(\) at \S*calls\.asm:\d+",
+    r"#1 +0x[0-9a-f]+ in outer \(\) at \S*calls\.asm:\d+",
+    r"#2 +0x[0-9a-f]+ in _start \(\) at \S*calls\.asm:\d+",
+]
 SCENARIOS = {
-    "count": ("count", "session.lldb", COUNT, "broke on count.asm:11, stepped to :12, r10 counted 0, 1, 2"),
-    "backtrace": ("calls", "backtrace.lldb", BACKTRACE, "backtraced from inner through outer to _start"),
+    "count": ("count", "session", {"lldb": COUNT, "gdb": GDB_COUNT},
+              "broke on count.asm:11, stepped to :12, r10 counted 0, 1, 2"),
+    "backtrace": ("calls", "backtrace", {"lldb": BACKTRACE, "gdb": GDB_BACKTRACE},
+                  "backtraced from inner through outer to _start"),
 }
+DEBUGGER_SECONDS = 30  # the session takes about a second on either emulator, in either debugger
 
 
 def run(command):
@@ -184,14 +205,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ptasm", required=True)
     parser.add_argument("--ld", required=True)
-    parser.add_argument("--lldb", required=True)
+    debugger = parser.add_mutually_exclusive_group(required=True)
+    debugger.add_argument("--lldb")
+    debugger.add_argument("--gdb")
     parser.add_argument("--work", required=True)
     emulator = parser.add_mutually_exclusive_group(required=True)
     emulator.add_argument("--qemu")
     emulator.add_argument("--renode")
     parser.add_argument("--scenario", choices=sorted(SCENARIOS), default="count")
     args = parser.parse_args()
-    stem, session_file, expected, summary = SCENARIOS[args.scenario]
+    stem, session_stem, patterns, summary = SCENARIOS[args.scenario]
+    kind = "gdb" if args.gdb else "lldb"
+    session_file, expected = f"{session_stem}.{kind}", patterns[kind]
     work = os.path.abspath(args.work)
     os.makedirs(work, exist_ok=True)
 
@@ -205,34 +230,37 @@ def main():
     try:
         if process.poll() is not None:
             sys.exit(f"the emulator exited ({process.returncode}); see {work}")
-        session = os.path.join(work, "session.lldb")
+        session = os.path.join(work, "session." + kind)
         with open(os.path.join(HERE, session_file), encoding="utf-8") as file, \
                 open(session, "w", encoding="utf-8") as out:
             out.write(file.read().replace("PORT", str(port)))
         # No debuginfod: these objects are on no server, and the lookup
         # can take longer than the whole session.
-        lldb_env = {key: value for key, value in os.environ.items() if key != "DEBUGINFOD_URLS"}
+        debugger_env = {key: value for key, value in os.environ.items() if key != "DEBUGINFOD_URLS"}
+        if args.gdb:
+            command = [args.gdb, "-nx", "-batch", "-ex", f"file {elf}", "-x", session]
+        else:
+            command = [args.lldb, "--batch", "--no-lldbinit", "-o", f"target create {elf}", "-s", session]
         try:
-            result = subprocess.run(
-                [args.lldb, "--batch", "--no-lldbinit", "-o", f"target create {elf}", "-s", session],
-                capture_output=True, text=True, timeout=LLDB_SECONDS, check=False, env=lldb_env)
+            result = subprocess.run(command, capture_output=True, text=True, timeout=DEBUGGER_SECONDS, check=False,
+                                    env=debugger_env)
             transcript = result.stdout + result.stderr
         except subprocess.TimeoutExpired as expired:
             # A continue that never stops: the breakpoint found no address.
             transcript = (expired.stdout or b"").decode(errors="replace") + \
-                f"\n(LLDB still running after {LLDB_SECONDS} s; stopped)\n"
+                f"\n({kind.upper()} still running after {DEBUGGER_SECONDS} s; stopped)\n"
     finally:
         process.kill()
         process.wait()
-    with open(os.path.join(work, "lldb.log"), "w", encoding="utf-8") as file:
+    with open(os.path.join(work, kind + ".log"), "w", encoding="utf-8") as file:
         file.write(transcript)
     position = 0
     for pattern in expected:
         found = re.compile(pattern).search(transcript, position)
         if not found:
-            sys.exit(f"LLDB's session lacks /{pattern}/ (after offset {position}):\n{transcript}")
+            sys.exit(f"{kind.upper()}'s session lacks /{pattern}/ (after offset {position}):\n{transcript}")
         position = found.end()
-    print(f"{'QEMU' if args.qemu else 'Renode'}: {summary}")
+    print(f"{'QEMU' if args.qemu else 'Renode'}, {kind.upper()}: {summary}")
 
 
 if __name__ == "__main__":

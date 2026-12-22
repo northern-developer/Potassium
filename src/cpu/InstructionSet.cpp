@@ -4,6 +4,7 @@
 #include "ptasm/cpu/MachineGrammar.h"
 #include "ptasm/cpu/Problems.h"
 #include "ptasm/cpu/Semantics.h"
+#include "ptasm/util/Text.h"
 
 #include <nlohmann/json.hpp>
 
@@ -414,7 +415,7 @@ bool parseRange(const std::string& text, std::pair<int, int>& out) {
 }
 
 // Every bit of the layout must belong to exactly one field piece or
-// unused range.
+// reserved ("zeros" or "ignored") range.
 void checkCoverage(const Format& format, const std::map<std::string, FieldDef>& fields,
                    const std::string& context, Problems& problems) {
     int const totalBits = format.size * kBitsPerByte;
@@ -437,13 +438,16 @@ void checkCoverage(const Format& format, const std::map<std::string, FieldDef>& 
             claim(piece.lsb, piece.lsb + piece.bits - 1);
         }
     }
-    for (const auto& [low, high] : format.unused) {
+    for (const auto& [low, high] : format.zeros) {
+        claim(low, high);
+    }
+    for (const auto& [low, high] : format.ignored) {
         claim(low, high);
     }
     for (int bit = 0; bit < totalBits; ++bit) {
         int const count = owners[static_cast<size_t>(bit)];
         if (count != 1) {
-            report(problems, {context, ": bit ", std::to_string(bit), (count == 0 ? " belongs to no field or unused range" : " is claimed twice")});
+            report(problems, {context, ": bit ", std::to_string(bit), (count == 0 ? " belongs to no field or reserved range" : " is claimed twice")});
             return;
         }
     }
@@ -464,16 +468,22 @@ Format readLayout(const Json& json, const std::map<std::string, FieldDef>& field
         }
         format.fields.push_back(name.get<std::string>());
     }
-    if (json.contains("unused")) {
-        for (const Json& range : json.at("unused")) {
+    auto readRanges = [&](const char* key, std::vector<std::pair<int, int>>& ranges) {
+        if (!json.contains(key)) {
+            return;
+        }
+        for (const Json& range : json.at(key)) {
             std::pair<int, int> bits;
             if (!range.is_string() || !parseRange(range.get<std::string>(), bits)) {
-                report(problems, {context, R"(: "unused" ranges are written "high-low", e.g. "6-3")"});
+                report(problems, {context, ": \"", key, R"(" ranges are written "high-low", e.g. "6-3")"});
                 continue;
             }
-            format.unused.push_back(bits);
+            ranges.push_back(bits);
         }
-    }
+    };
+    readRanges("zeros", format.zeros);
+    readRanges("unused", format.zeros);
+    readRanges("ignored", format.ignored);
     checkCoverage(format, fields, context, problems);
     return format;
 }
@@ -742,7 +752,7 @@ void Loader::readFormats(const Json& json) {
             report(problems, {context, ": must be an object"});
             continue;
         }
-        checkKeys(value, {"size", "fields", "unused"}, context, problems);
+        checkKeys(value, {"size", "fields", "zeros", "ignored", "unused"}, context, problems);
         formats[name] = readLayout(value, fields, context, problems);
     }
 }
@@ -1258,7 +1268,7 @@ void Loader::readErrorForm(const std::string& mnemonic, const std::string& form,
 void Loader::readOverride(const std::string& mnemonic, const std::string& form, const Json& json,
                           const SetValues& instructionSet, const SemLevel& instructionSem, const std::string& where) {
     std::string const context = "instruction '" + mnemonic + "' override '" + form + "'";
-    checkKeys(json, {"format", "size", "fields", "unused", "set", "from", "bytes", "sem", "semArgs", "error"}, context,
+    checkKeys(json, {"format", "size", "fields", "zeros", "ignored", "unused", "set", "from", "bytes", "sem", "semArgs", "error"}, context,
               problems);
     Encoding encoding;
     std::vector<std::string> const modesOfForm = splitOperands(form);
@@ -1309,11 +1319,6 @@ void Loader::readOverride(const std::string& mnemonic, const std::string& form, 
                    formSem.sem ? cat({"instruction '", mnemonic, "' form '", form, "'"})
                                : cat({"instruction '", mnemonic, "'"}));
     encodings[mnemonic][form] = std::move(encoding);
-}
-
-std::string upper(std::string text) {
-    std::ranges::transform(text, text.begin(), [](unsigned char character) { return std::toupper(character); });
-    return text;
 }
 
 void Loader::readInstructions(const Json& json) {
@@ -2668,13 +2673,13 @@ void InstructionSet::addShortForm(Encoding& encoding, const std::string& context
             shorter.targets[renamed] = target->second;
         }
     }
-    std::erase_if(shorter.format.unused, [&](const std::pair<int, int>& range) {
-        return range.first / kByteBits == dropped;
-    });
-    for (std::pair<int, int>& range : shorter.format.unused) {
-        if (range.first / kByteBits > dropped) {
-            range.first -= kByteBits;
-            range.second -= kByteBits;
+    for (std::vector<std::pair<int, int>>* ranges : {&shorter.format.zeros, &shorter.format.ignored}) {
+        std::erase_if(*ranges, [&](const std::pair<int, int>& range) { return range.first / kByteBits == dropped; });
+        for (std::pair<int, int>& range : *ranges) {
+            if (range.first / kByteBits > dropped) {
+                range.first -= kByteBits;
+                range.second -= kByteBits;
+            }
         }
     }
     encoding.optionalField = *optional;

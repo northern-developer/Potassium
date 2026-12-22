@@ -2,7 +2,7 @@
 
 What ptasm is for, the ideas it is built on, and how its parts fit
 together, for anyone using it or describing a CPU for it. For the exact
-rules, see `docs/SPEC.md`; for writing a cpu.json step by step,
+rules, see `docs/SPEC.md`; for writing a machine file step by step,
 `docs/USERS_GUIDE.md`; for the code, `docs/ARCHITECTURE.md`.
 
 ## 1. Purpose
@@ -10,7 +10,7 @@ rules, see `docs/SPEC.md`; for writing a cpu.json step by step,
 ptasm ("potassium") is an assembler for CPUs that don't have one yet:
 an invented teaching CPU, a CPU being designed, or a real one being
 studied. The instruction set is data, not code: one JSON file (a
-*cpu.json*, or *machine file*) describes a CPU, and the same assembler
+*machine file*, or *machine file*) describes a CPU, and the same assembler
 serves every CPU described that way.
 
 It is the first of a planned set of tools sharing that one description
@@ -29,7 +29,7 @@ not targeted.
 
 ## 2. Principles
 
-1. **The CPU is data.** Adding a CPU means writing a cpu.json, never
+1. **The CPU is data.** Adding a CPU means writing a machine file, never
    changing ptasm. Anything a real CPU needs that the format can't say
    is a gap in the format, closed for every CPU at once.
 2. **No silent errors.** A value that doesn't fit its field, an address
@@ -71,23 +71,23 @@ source line ──► operands ──► modes ──► form ──► encoding
    an external symbol (`reloc`), which in an ELF object the linker
    fills in.
 3. **Form**: the line's modes in order, `"reg, [reg + imm]"`. This is
-   the key a cpu.json's encodings are looked up by, together with the
+   the key a machine file's encodings are looked up by, together with the
    mnemonic.
-4. **Encoding**: the cpu.json's answer for that mnemonic and form: a
+4. **Encoding**: the machine file's answer for that mnemonic and form: a
    *format* (the instruction's layout, as an ISA manual draws it) and
    what fills each *field* in it -- a constant, a value the instruction
    sets (its opcode), or a part of an operand.
 5. **Bytes**: the fields written into the format, in the CPU's byte
    order, plus *relocations* for any field the linker must finish.
 
-Because modes are the same for every CPU, a cpu.json never parses
+Because modes are the same for every CPU, a machine file never parses
 source, and a source file never names a field. A register is written
 `R<n>` or by its name in the machine file's register list (`rax`, `a0`,
 `r9`); both are the same register.
 
 ## 4. The machine file
 
-A machine file (a *cpu.json*) has three parts:
+A machine file (a *machine file*) has three parts:
 
 - **What the CPU is**: `description` (address width, byte order, the
   general registers, where PC-relative distances count from), the
@@ -118,7 +118,7 @@ support need beyond the instruction set, come with 0.3.
 The file is checked completely when it loads: every name it refers to
 exists, every bit of every instruction form is filled exactly once,
 every constant fits, every semantics parses. A broken machine file is
-reported before any source is read. `machines/cpu_schema.json` checks
+reported before any source is read. `machines/machine_schema.json` checks
 its structure too.
 
 ## 5. Source, sections and symbols
@@ -162,8 +162,8 @@ with that input), *error* (reported, and the run goes on to find the
 rest) or *warning* (the output is still written). A run reports every
 problem it finds, sorted, then writes nothing if any is fatal or an
 error, and exits 1; as text, JSON or SARIF (`--diagnostics-format`).
-`-w` turns cpu.json problems and missing encodings into warnings while a
-cpu.json is being written, so a partial CPU can still be tried; a run
+`-w` turns machine file problems and missing encodings into warnings while a
+machine file is being written, so a partial CPU can still be tried; a run
 that left something out that way exits 2, never 0.
 
 ## 8. What ptasm is not (yet)

@@ -39,18 +39,18 @@ SECTIONS
         KEEP(*(.vectors.dtlb_miss))
         . = 0x900;
         KEEP(*(.vectors.itlb_miss))
-        . = 0xA00;
+        . = 0xa00;
         KEEP(*(.vectors.range))
-        . = 0xB00;
+        . = 0xb00;
         KEEP(*(.vectors.syscall))
-        . = 0xC00;
+        . = 0xc00;
         KEEP(*(.vectors.fpe))
-        . = 0xD00;
+        . = 0xd00;
         KEEP(*(.vectors.breakpoint))
         KEEP(*(.vectors))
     } > ram :text
 
-    .text 0xF00 :
+    .text 0xf00 :
     {
         *(.text .text.*)
     } > ram :text

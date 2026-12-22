@@ -11,6 +11,7 @@
 #include "ptasm/cli/Formats.h"
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/assembler/Syntax.h"
+#include "ptasm/cpu/FileKind.h"
 #include "ptasm/cpu/Machine.h"
 
 // A run's settings, resolved and checked: every default applied, every
@@ -18,7 +19,7 @@
 // is handed only the values it needs.
 struct Options {
 	std::string sourcePath;
-	std::string cpuPath;        // the cpu.json -m resolved to
+	std::string cpuPath;        // the machine file -m resolved to
 	std::string cpuDisplayName; // how messages name it: "-m SAP-1 (.../machines/SAP-1.json)"
 	std::optional<std::string> model; // --model: applied in place of the file's "defaultModel"
 	const OutputFormat* format = nullptr; // never null once parsed
@@ -39,7 +40,8 @@ struct Options {
 	bool checkSystem = false; // --check-system: check -m's system file, then exit
 	std::string checkBoardPath; // --check-board: the board file to check, then exit; empty without it
 	bool dumpForms = false;   // --dump-forms: every form as expanded, as JSON
-	std::string tidyMachinePath; // --tidy-machine: the machine file to print tidied; empty without it
+	std::string tidyPath; // --tidy-machine, --tidy-system, --tidy-board: the file to print tidied; empty without
+	ptasm::FileKind tidyKind = ptasm::FileKind::machine; // and which of the three gave it
 	bool pad = false;
 	bool debug = false; // -g
 	bool pic = false;   // --pic: position-independent code (plan 0.2:E2.A5)

@@ -2,9 +2,9 @@
 # "no ... form" errors:
 #   - plain run: must exit non-zero and create no -o, -l or -MD file;
 #   - with -w:   those become warnings, so it writes all three, the make
-#     rule naming the output, the source and the cpu.json, and exits 2, as
+#     rule naming the output, the source and the machine file, and exits 2, as
 #     lines were left out; a source with nothing left out exits 0;
-#   - a missing source file or cpu.json is reported as "file not found";
+#   - a missing source file or machine file is reported as "file not found";
 #   - -f elf with a machine file that has no "elf" block is an error;
 #   - -o -, -l - and -MF - write to stdout what they'd write to a file.
 # Expects PTASM, SOURCE, CONFIG and WORK to be set with -D.
@@ -70,7 +70,7 @@ endif()
 execute_process(COMMAND "${PTASM}" "${SOURCE}" -m "${WORK}/no-such-cpu.json" -f bin -o "${out}"
                 RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE errors)
 if(result EQUAL 0 OR NOT errors MATCHES "no-such-cpu.json: fatal error: file not found")
-    message(FATAL_ERROR "missing cpu.json: expected 'file not found' and a non-zero exit, got ${result}:\n${errors}")
+    message(FATAL_ERROR "missing machine file: expected 'file not found' and a non-zero exit, got ${result}:\n${errors}")
 endif()
 if(EXISTS "${out}")
     message(FATAL_ERROR "an output file was written despite a missing input")

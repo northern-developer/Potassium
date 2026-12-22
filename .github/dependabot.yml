@@ -1,0 +1,8 @@
+# Keeps the workflows' pinned actions current; CMake's CPM dependencies
+# aren't a Dependabot ecosystem.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

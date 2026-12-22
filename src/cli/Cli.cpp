@@ -1,4 +1,5 @@
 #include "ptasm/cli/Cli.h"
+#include "ptasm/cpu/FileKind.h"
 #include "ptasm/cli/Formats.h"
 #include "ptasm/cli/Identity.h"
 #include "ptasm/cli/Settings.h"
@@ -62,6 +63,8 @@ struct RawOptions {
     std::string checkBoard;
     bool dumpForms = false;
     std::string tidyMachine;
+    std::string tidySystem;
+    std::string tidyBoard;
     bool pad = false;
     bool debug = false;
     bool pic = false;
@@ -88,6 +91,11 @@ struct RawOptions {
     std::map<std::string, std::vector<std::string>> setDefault;
     std::map<std::string, bool> clearDefault;
 };
+
+// Whether one of --tidy-machine, --tidy-system and --tidy-board is given.
+bool tidies(const RawOptions& raw) {
+    return !raw.tidyMachine.empty() || !raw.tidySystem.empty() || !raw.tidyBoard.empty();
+}
 
 // The options CLI11 registered for each key of settingSpecs(): the option
 // itself, its opposite, and its -default forms.
@@ -131,7 +139,7 @@ Syntax resolveSyntax(const std::string& syntaxFlag, const std::filesystem::path&
     return source.extension() == ".s" ? Syntax::att : Syntax::intel;
 }
 
-// How the cpu.json is named in messages: a bare -m name also shows what
+// How the machine file is named in messages: a bare -m name also shows what
 // it resolved to, e.g. "-m SAP-1 (.../machines/SAP-1.json)".
 std::string cpuDisplayName(const std::string& machine, const std::string& cpuPath) {
     if (machine.empty() || machine == cpuPath) {
@@ -169,13 +177,6 @@ std::vector<std::string> formatNames() {
     return names;
 }
 
-DiagnosticsFormat diagnosticsFormatOf(const std::string& name) {
-    if (name == "json") {
-        return DiagnosticsFormat::json;
-    }
-    return name == "sarif" ? DiagnosticsFormat::sarif : DiagnosticsFormat::text;
-}
-
 // The options whose repeats build a list; any other option given twice is
 // an error.
 bool isListOption(const CLI::Option& option) {
@@ -190,7 +191,7 @@ void addOptions(CLI::App& app, RawOptions& raw, Registered& registered) {
     auto& opposite = registered.opposite;
     app.add_option("source", raw.sourcePath, "Path to the .asm source file");
     option["machine"] = app.add_option(
-        "-m,--machine,--arch", raw.machine,
+        "-m,--machine", raw.machine,
         "The machine file: a bare name, looked up as <name>.json in $PTASM_MACHINES, the installed "
         "share/ptasm/machines, then the source tree's machines/; or a path. Required, unless the settings file "
         "gives a default");
@@ -218,8 +219,8 @@ void addOptions(CLI::App& app, RawOptions& raw, Registered& registered) {
                                       "anything else means intel)")
                            ->check(CLI::IsMember({"intel", "att", "auto"}));
     option["warn"] = app.add_flag("-w,--warn", raw.warnOnly,
-                                  "Report cpu.json problems, and source lines the cpu.json has no rule for, as "
-                                  "warnings instead of errors (useful while developing a cpu.json)");
+                                  "Report machine file problems, and source lines the machine file has no rule for, as "
+                                  "warnings instead of errors (useful while developing a machine file)");
     opposite["warn"] = app.add_flag("--no-warn", raw.noWarn, "Undoes -w's default");
     option["fatal-warnings"] = app.add_flag("--fatal-warnings", raw.fatalWarnings,
                                             "Every warning is an error: nothing is written and the run exits 1 (GNU "
@@ -258,7 +259,15 @@ void addOptions(CLI::App& app, RawOptions& raw, Registered& registered) {
                  "semantics), as JSON, then exit");
     app.add_option("--tidy-machine", raw.tidyMachine,
                    "Print a machine file (a bare name as for -m, or a path) with every operand pattern in its "
-                   "standard spelling and the JSON laid out one way, then exit; the file itself is never changed");
+                   "standard spelling and the JSON laid out one way, at schema version 2 (a version-1 file "
+                   "rewritten), then exit; the file itself is never changed");
+    app.add_option("--tidy-system", raw.tidySystem,
+                   "Print a system file (a CPU's bare name, as for -m, or a path) at schema version 2 (a version-1 "
+                   "file rewritten) with the JSON laid out one way, then exit; the file itself is never changed");
+    app.add_option("--tidy-board", raw.tidyBoard,
+                   "Print a board file (a bare name as for --check-board, or a path) or the device catalogue (its "
+                   "path) at schema version 2 (a version-1 file rewritten) with the JSON laid out one way, then "
+                   "exit; the file itself is never changed");
     option["defsym"] =
         app.add_option("--defsym", raw.defsyms,
                        "Define a constant, as .EQU does: NAME=value, value a decimal or 0x number (repeatable)")
@@ -642,7 +651,13 @@ Options resolve(const RawOptions& raw, const CLI::Option& listOption) {
                     .listMachines = raw.listMachines};
     options.includeDirs = raw.includeDirs;
     if (!raw.tidyMachine.empty()) {
-        options.tidyMachinePath = ptasm::resolveMachinePath(raw.tidyMachine);
+        options.tidyPath = ptasm::resolveMachinePath(raw.tidyMachine);
+    } else if (!raw.tidySystem.empty()) {
+        options.tidyPath = ptasm::resolveSystemPath(raw.tidySystem);
+        options.tidyKind = ptasm::FileKind::system;
+    } else if (!raw.tidyBoard.empty()) {
+        options.tidyPath = ptasm::resolveBoardPath(raw.tidyBoard);
+        options.tidyKind = ptasm::FileKind::board;
     }
     if (!raw.checkBoard.empty()) {
         options.checkBoardPath = ptasm::resolveBoardPath(raw.checkBoard);
@@ -759,7 +774,7 @@ std::variant<Options, int> Cli::parse(int argc, const char* const* argv) const {
         return changeSettings(raw, registered, *out, *err);
     }
     bool const assembles = !raw.sourcePath.empty() && !raw.isa && !raw.listMachines && !raw.dumpMachine &&
-                           !raw.dumpForms && !raw.checkSystem && raw.tidyMachine.empty() && raw.checkBoard.empty();
+                           !raw.dumpForms && !raw.checkSystem && !tidies(raw) && raw.checkBoard.empty();
     bool const needsMachine = assembles || raw.isa || raw.dumpMachine || raw.dumpForms || raw.checkSystem;
     if (raw.semantics && !raw.isa) {
         *err << "--semantics: only with -I\n";
@@ -770,12 +785,12 @@ std::variant<Options, int> Cli::parse(int argc, const char* const* argv) const {
         return 1;
     }
     if (raw.sourcePath.empty() && !raw.isa && !raw.listMachines && !raw.dumpMachine && !raw.dumpForms &&
-        !raw.checkSystem && raw.tidyMachine.empty() && raw.checkBoard.empty()) {
+        !raw.checkSystem && !tidies(raw) && raw.checkBoard.empty()) {
         *err << app.help();
         return 1;
     }
     Options settings;
-    if (needsMachine && !raw.listMachines && raw.tidyMachine.empty() && raw.machine.empty() && !raw.noSettings) {
+    if (needsMachine && !raw.listMachines && !tidies(raw) && raw.machine.empty() && !raw.noSettings) {
         applySettings(raw, registered, assembles, settings);
         if (!settings.settingsProblems.empty()) {
             Options options;
@@ -785,7 +800,7 @@ std::variant<Options, int> Cli::parse(int argc, const char* const* argv) const {
             return options;
         }
     }
-    if (auto const problem = runProblem(raw, assembles, needsMachine && !raw.listMachines && raw.tidyMachine.empty())) {
+    if (auto const problem = runProblem(raw, assembles, needsMachine && !raw.listMachines && !tidies(raw))) {
         *err << *problem << "\n";
         return 1;
     }

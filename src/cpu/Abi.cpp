@@ -14,6 +14,7 @@
 #include "ptasm/cpu/InstructionSet.h"
 #include "ptasm/cpu/Machine.h"
 #include "ptasm/cpu/Problems.h"
+#include "ptasm/util/Text.h"
 
 namespace ptasm {
 namespace {
@@ -97,11 +98,6 @@ const std::set<std::string>& cTypeNames() {
 	static const std::set<std::string> kNames = {"int",  "unsigned int",  "long",      "unsigned long",
 	                                             "long long", "unsigned long long", "short", "unsigned short"};
 	return kNames;
-}
-
-std::string upperCase(std::string text) {
-	std::ranges::transform(text, text.begin(), [](unsigned char letter) { return std::toupper(letter); });
-	return text;
 }
 
 class Checker {
@@ -230,13 +226,13 @@ private:
 	}
 
 	[[nodiscard]] bool isRegister(const std::string& name) const {
-		std::string const upper = upperCase(name);
-		if (upper.size() > 1 && upper[0] == 'R' &&
-		    std::ranges::all_of(upper.substr(1), [](unsigned char digit) { return std::isdigit(digit) != 0; })) {
-			return std::stoi(upper.substr(1)) < machine->description.regCount;
+		std::string const wanted = upper(name);
+		if (wanted.size() > 1 && wanted[0] == 'R' &&
+		    std::ranges::all_of(wanted.substr(1), [](unsigned char digit) { return std::isdigit(digit) != 0; })) {
+			return std::stoi(wanted.substr(1)) < machine->description.regCount;
 		}
 		return std::ranges::any_of(machine->registers,
-		                           [&](const Register& entry) { return upperCase(entry.name) == upper; });
+		                           [&](const Register& entry) { return upper(entry.name) == wanted; });
 	}
 
 	void checkRegister(const Json& value, std::string path) {
@@ -261,7 +257,7 @@ private:
 		std::set<std::string> seen;
 		for (const Json& name : value) {
 			checkRegister(name, path);
-			if (name.is_string() && !seen.insert(upperCase(name.get<std::string>())).second) {
+			if (name.is_string() && !seen.insert(upper(name.get<std::string>())).second) {
 				report(path, "lists '" + name.get<std::string>() + "' twice");
 			}
 		}
@@ -271,7 +267,7 @@ private:
 		if (path.ends_with('.')) {
 			path.pop_back();
 		}
-		if (!value.is_string() || !instructions->hasMnemonic(upperCase(value.get<std::string>()))) {
+		if (!value.is_string() || !instructions->hasMnemonic(upper(value.get<std::string>()))) {
 			report(path, "must name one of the instructions");
 		}
 	}
@@ -330,12 +326,12 @@ void readAbi(const nlohmann::json& json, Machine& machine, const InstructionSet&
 }
 
 std::optional<int> dwarfNumber(const Machine& machine, const std::string& name) {
-	std::string const upper = upperCase(name);
-	bool const numbered = upper.size() > 1 && upper[0] == 'R' &&
-	                      std::ranges::all_of(upper.substr(1), [](unsigned char digit) { return std::isdigit(digit) != 0; });
+	std::string const wanted = upper(name);
+	bool const numbered = wanted.size() > 1 && wanted[0] == 'R' &&
+	                      std::ranges::all_of(wanted.substr(1), [](unsigned char digit) { return std::isdigit(digit) != 0; });
 	if (numbered) {
 		// R<n> is general register n: the whole register's entry, if listed, else n.
-		int const number = std::stoi(upper.substr(1));
+		int const number = std::stoi(wanted.substr(1));
 		for (const Register& entry : machine.registers) {
 			bool const whole = entry.bits == 0 || entry.bits == machine.description.regBits;
 			if (entry.number == number && entry.space.empty() && entry.parent.empty() && whole) {
@@ -345,7 +341,7 @@ std::optional<int> dwarfNumber(const Machine& machine, const std::string& name) 
 		return number;
 	}
 	for (const Register& entry : machine.registers) {
-		if (upperCase(entry.name) == upper) {
+		if (upper(entry.name) == wanted) {
 			return entry.dwarf;
 		}
 	}

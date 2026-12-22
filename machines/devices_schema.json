@@ -26,7 +26,8 @@
   },
   "properties": {
     "$schema": { "type": "string" },
-    "format": { "const": 1 },
+    "kind": { "const": "devices", "description": "What file this is: a device catalogue." },
+    "schemaVersion": { "const": 2, "description": "The schema version it is written in; ptasm refuses a version-1 file, which ptasm's tidy options rewrite." },
     "devices": {
       "type": "object",
       "additionalProperties": {
@@ -38,7 +39,7 @@
           "registers": { "type": "object", "additionalProperties": { "$ref": "#/$defs/register" } },
           "outputs": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "description": "Its interrupt outputs, by name." },
           "lines": { "type": "integer", "minimum": 1, "description": "The interrupt lines it receives, numbered from 0." },
-          "props": { "type": "object", "additionalProperties": { "$ref": "#/$defs/number" }, "description": "Each property's default, which a board may override." }
+          "properties": { "type": "object", "additionalProperties": { "$ref": "#/$defs/number" }, "description": "Each property's default, which a board may override." }
         }
       }
     }

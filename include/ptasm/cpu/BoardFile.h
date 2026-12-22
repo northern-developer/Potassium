@@ -72,8 +72,8 @@ struct BoardDevice {
 
 /// The board file, checked.
 struct Board {
-	std::string processor; ///< the cpu file's name, as -m gives it
-	std::string model; ///< a model of the cpu file; empty for none
+	std::string processor; ///< the machine file's name, as -m gives it
+	std::string model; ///< a model of the machine file; empty for none
 	int cpus = 1; ///< how many
 	std::optional<uint64_t> clockHz; ///< the board's clock
 	std::map<std::string, BoardRegion> memory; ///< by name
@@ -81,6 +81,7 @@ struct Board {
 	std::string console; ///< the device for text out
 	std::string stop; ///< the device a run ends with
 	std::string load; ///< the region a program is linked and loaded into
+	std::optional<uint64_t> reset; ///< the CPU's reset address, where its system file gives none
 };
 
 /// The catalogue's path beside a board file: "machines/riscv-virt.board.json"

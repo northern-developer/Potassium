@@ -302,7 +302,8 @@ TEST_CASE("--dump-forms gives each form as expanded, with its fields and semanti
         return form.at("mnemonic") == "EBREAK";
     });
     REQUIRE(ebreak != forms.at("forms").end());
-    CHECK(ebreak->at("bytes") == nlohmann::json::array({0x73, 0x00, 0x10, 0x00}));
+    CHECK(ebreak->at("set").at("funct12") == 1);
+    CHECK(ebreak->at("set").at("opcode") == 0x73);
     CHECK(ebreak->at("semantics") == "trap(breakpoint)");
 }
 

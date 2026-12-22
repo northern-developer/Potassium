@@ -1,13 +1,13 @@
 # Describing a CPU: the user's guide
 
 A practical guide to describing a CPU for ptasm: writing its
-`cpu.json`. The format itself is specified in `docs/SPEC.md` §6, which
+machine file. The format itself is specified in `docs/SPEC.md` §6, which
 also covers the command line, the source language and the output
 formats; `docs/DESIGN.md` explains the model behind it.
 
-## Writing a cpu.json
+## Writing a machine file
 
-A cpu.json (a machine file, kept in `machines/`) describes one CPU in
+A machine file (a machine file, kept in `machines/`) describes one CPU in
 these parts, each a top-level key. Only `cpuName`, `description`,
 `fields` and `instructions` are required.
 
@@ -18,7 +18,7 @@ these parts, each a top-level key. Only `cpuName`, `description`,
    **`elf`**: optional, the ELF settings `-f elf` needs.
 2. **`fields`**: named runs of instruction bits and how each is filled.
 3. **`formats`**: whole instruction layouts built from fields, with
-   the bits that are always zero marked `unused`.
+   the reserved bits marked `zeros` or `ignored`.
 4. **`instructions`**: for each mnemonic, which operand forms it has and
    how each is encoded. There are two ways to say that (below). Each
    may also say what it does (`sem`) and, for a pseudo-instruction,
@@ -28,21 +28,26 @@ these parts, each a top-level key. Only `cpuName`, `description`,
 6. **Optional, for the other tools and compiler input:** `abi` (the
    calling convention), `semSets` and `helpers` (shared semantics),
    `syntaxes` (directives whose width differs by CPU, and the source
-   extensions read in each syntax), `nops`.
+   extensions read in each syntax), `nops`, `debug` (the registers as a
+   debugger sees them).
 7. **Optional, to build on other files:** `include`, `replace`,
    `models` and `defaultModel` ("Building on another machine file",
    below).
 
-Start the file with `"$schema": "./cpu_schema.json"` (the path to
-`machines/cpu_schema.json` from your file, or its URL): editors such as
+Start the file with `"$schema": "./machine_schema.json"` (the path to
+`machines/machine_schema.json` from your file, or its URL): editors such as
 VS Code then complete the keys and flag a wrong one as you type. ptasm
-itself ignores it. `"format": 1` may follow it: the machine file format
-the file is written in. It is optional until 1.0; a file in a later
-format than your ptasm reads is refused with one message saying it needs
-a later ptasm, rather than an error for each new key.
+itself ignores it. `"kind": "machine", "schemaVersion": 2` may follow
+it: what the file is, and the schema version it is written in. They are
+optional until 1.0; a file in a later version than your ptasm reads is
+refused with one message saying it needs a later ptasm, rather than an
+error for each new key. A file written for ptasm 0.3.2 or earlier, at
+version 1 (`"format": 1`), is refused too: `ptasm --tidy-machine FILE`
+prints it at version 2, and `--tidy-system` and `--tidy-board` do the
+same for a system file, a board file and the device catalogue.
 
 Start from a small file and grow it. `ptasm -m <file> --isa` loads a
-cpu.json and lists every `<MNEM> <form>` it accepts, which is the
+machine file and lists every `<MNEM> <form>` it accepts, which is the
 quickest check that the table says what you meant; every problem in
 the file is reported with the key it belongs to (`-w` turns them into
 warnings while you work).
@@ -70,7 +75,7 @@ in bits 47-32. A form's `bytes` list is stored as written.
 
 `relOffset` says where a `pcrel` field's distance counts from:
 `"before"`, the branch's own address (OpenRISC, RISC-V), or `"after"`,
-the next instruction's (x86, MIPS's delay slot). A cpu.json with a
+the next instruction's (x86, MIPS's delay slot). A machine file with a
 `pcrel` field must give it; one without can leave it out.
 
 ### `fields`
@@ -119,26 +124,36 @@ ADDI R1, R2, 3000
 v.asm:1: error: 3000 doesn't fit field 'i_imm' of 'ADDI'
 ```
 
-### `formats`, and unused bits
+### `formats`, and reserved bits
 
 ```json
 "formats": {
-  "rr": { "size": 2, "fields": ["opcode", "mode", "rs", "rd"], "unused": ["10-4"] }
+  "rr": { "size": 2, "fields": ["opcode", "mode", "rs", "rd"], "ignored": ["10-4"] }
 }
 ```
 
 A format is the whole layout a manual draws: `size` bytes, made of the
-listed fields and the `unused` bit ranges (written high-low). Every
+listed fields and the reserved bit ranges (written high-low). Every
 bit must be accounted for exactly once; a gap or an overlap is an error
 naming the bit, so a field you forgot never silently encodes as zero.
-`unused` bits are always 0.
+
+ptasm writes reserved bits as 0, of either kind. The kinds matter to a
+decoder (a disassembler, an emulator), so take each from the manual's
+machine-code table:
+
+- **`zeros`**: must be 0. With one set, the encoding is a different
+  instruction or an illegal one.
+- **`ignored`**: don't care. Any value decodes as the same instruction;
+  manuals often draw these as "reserved" or "-".
+
+`unused`, the key older files use, means `zeros`.
 
 ### Describing instructions, way 1: explicit forms
 
 Each instruction lists its operand forms, and each form gives its
 layout and where each operand part goes. This is what the files in
 `machines/` do. A form can name a `format` from `formats`, or carry its own
-`size`, `fields` and `unused` inline:
+`size`, `fields`, `zeros` and `ignored` inline:
 
 ```json
 {
@@ -157,14 +172,14 @@ layout and where each operand part goes. This is what the files in
     "NOP": { "forms": { "": { "size": 1, "fields": ["op_nop"] } } },
     "LDI": { "forms": {
       "reg, imm":         { "size": 2, "fields": ["op_ldi", "rd", "imm8"],
-                            "unused": ["1-0"],
+                            "zeros": ["1-0"],
                             "from": { "rd": "op1.reg1", "imm8": "op2.num1" } },
       "reg, local|reloc": { "size": 2, "fields": ["op_ldi", "rd", "addr8"],
-                            "unused": ["1-0"],
+                            "zeros": ["1-0"],
                             "from": { "rd": "op1.reg1", "addr8": "op2.num1" } } } },
     "JMP": { "forms": {
       "imm|local|reloc":  { "size": 2, "fields": ["op_jmp", "addr8"],
-                            "unused": ["3-0"],
+                            "zeros": ["3-0"],
                             "from": { "addr8": "op1.num1" } } } }
   }
 }
@@ -194,8 +209,8 @@ written once and each instruction names it:
     "imm8":   { "build": "imm", "bits": 8, "lsb": 2 }
   },
   "formats": {
-    "rr": { "size": 2, "fields": ["opcode", "mode", "rs", "rd"], "unused": ["10-4"] },
-    "ri": { "size": 2, "fields": ["opcode", "mode", "imm8", "rd"], "unused": ["10-10"] }
+    "rr": { "size": 2, "fields": ["opcode", "mode", "rs", "rd"], "zeros": ["10-4"] },
+    "ri": { "size": 2, "fields": ["opcode", "mode", "imm8", "rd"], "zeros": ["10-10"] }
   },
   "modes": { "reg": { "mode": 0 }, "imm": { "mode": 1 } },
   "modeSets": {
@@ -312,6 +327,14 @@ mentions it.
 **The calling convention** goes in the `abi` block (SPEC §6.10);
 `tests/abi/check-abi.py` checks it against the CPU's GCC.
 
+**The registers as a debugger sees them** go in `debug.gdb` (SPEC-MF-98):
+the feature name and register order GDB already has for the CPU, if it
+has one (a GDB's `gdb/features/` or QEMU's `gdbstub/gdb-xml/` show it),
+and GDB's architecture name. `ptsim` writes the emulator's target
+description from it, so a stock GDB or LLDB debugs the generated CPU. A
+name GDB uses for a register your list calls otherwise, or for one only
+the system file knows, is written `{"name": "npc", "register": "PC"}`.
+
 ## A board for your CPU
 
 To run programs, on an emulator or with start-up code ptasm's tools
@@ -323,36 +346,42 @@ peripherals) translates them.
 
 ```json
 {
-  "processor": "RV32I",
+  "kind": "board", "schemaVersion": 2,
+  "machine": "RV32I",
   "memory": { "ram": { "base": "0x80000000", "size": "128M", "kind": "ram" } },
   "devices": {
     "test":  { "type": "sifive_test", "base": "0x100000", "size": "0x1000" },
     "clint": { "type": "clint", "base": "0x2000000",
-               "irq": { "timer": { "to": "cpu.machine_timer" },
-                        "software": { "to": "cpu.machine_software" } } },
+               "interrupts": { "timer": { "to": "cpu.machine_timer" },
+                               "software": { "to": "cpu.machine_software" } } },
     "uart0": { "type": "ns16550a", "base": "0x10000000", "size": "0x100",
-               "irq": { "to": "plic", "line": 10 } }
+               "interrupts": { "to": "plic", "line": 10 } }
   },
-  "console": "uart0", "stop": "test", "load": "ram"
+  "console": "uart0", "stop": "test", "load": "ram", "reset": "ram"
 }
 ```
 
-1. **`processor`** names your machine file as `-m` would; `model`
+1. **`machine`** names your machine file as `-m` would; `model`
    picks one of its models.
 2. **`memory`**: each region's `base`, `size` (as the board is run;
    `"64K"`, `"128M"`) and `kind` (`ram`, `rom`, `flash`). A linker
    script takes the names.
 3. **`devices`**: each one a `type` from the catalogue at a `base`;
-   its `size`, `props` (a UART's `clockHz`) and `byteOrder` default to
+   its `size`, `properties` (a UART's `clockHz`) and `byteOrder` default to
    the type's and your CPU's. List what your programs use; the rest can
    come later.
-4. **`irq`**: where each of the type's interrupt outputs goes: another
+4. **`interrupts`**: where each of the type's interrupt outputs goes: another
    device with lines (`"to": "plic", "line": 10`), or an input your
    system file's `interrupts` names, `"to": "cpu.machine_timer"`
    (`"line"` too, when the input has lines, as OR1K's `cpu.external`).
 5. **`console`**, **`stop`** and **`load`**: the device text goes
    out on, the device whose `pass` and `fail` values end a run, and
    the region a program is loaded into.
+6. **`reset`**, only when your system file gives no reset vector (as
+   RISC-V leaves it to the implementation): where your CPU starts, a
+   region's name for its base, or an address in one. Where the vectors
+   are read from a register, `ptbsp` puts `_start` at the load region's
+   base, so a board for it resets there.
 
 A device type the catalogue lacks goes in `devices.json`: its
 devicetree `compatible`, `size`, its registers (`offset`, `bits`,
@@ -361,7 +390,7 @@ receives. `ptasm --check-board <board>` checks the board against all
 of it, and reports every name it can't find. A stop device's register
 may also say where an exit status goes, `"exitCode": {"shift": 16}`.
 
-`ptbsp <board> -o DIR` writes the board's linker script, `link.ld`, and
+`ptbsp --board <board> -o DIR` writes the board's linker script, `link.ld`, and
 its start-up code, `start.asm`: a header of the board's constants
 (`PTBSP_STOP`, `PTBSP_STOP_PASS`, ...), then your CPU's template,
 `<CPU>.start.asm` beside your machine file. Write the template once per
@@ -371,6 +400,41 @@ CPU, in Intel syntax, after `machines/OR1K.start.asm`: the reset entry
 `.bss` cleared, `main` called) and a weak `_exit` that writes the stop
 device. Assemble `start.asm` with your program and link with `link.ld`.
 
+## Building the target in QEMU
+
+`ptsim` writes a QEMU target from your machine file, its system file
+and a board: an emulator that runs your CPU's programs, to try them
+before there is hardware. It is built inside a QEMU source tree, beside
+a CPU QEMU already has, as the project's own check builds OR1K's and
+RV32I's (`tests/ptsim/qemu_model.py`; QEMU 11.1).
+
+1. **Write the target.** `ptsim qemu --board <board> -o DIR` reads the
+   board, the machine file it names and that file's system file, and
+   writes the target's folder. Its name is your CPU's `cpuName` in lower
+   case with `a` after it (`or1ka`), or `--name NAME`.
+2. **Add it to a copy of QEMU's source.** From ptasm's source tree,
+   `python3 tests/ptsim/register_qemu.py QEMU_SOURCE DIR NAME BESIDE
+   [EMULATOR [POISON]]` copies the files where QEMU keeps a target's and
+   adds NAME to QEMU's lists beside a reference target's: BESIDE is that
+   target's folder, EMULATOR its system emulator's name (BESIDE unless
+   given) and POISON its `TARGET_` macro in `poison.h` (BESIDE in
+   capitals; `-` where it has none). For OpenRISC that is
+   `register_qemu.py qemu or1ka or1ka or1k`, for RISC-V
+   `register_qemu.py qemu riscv32a riscv32a riscv riscv32 -`. Pick the
+   QEMU target nearest yours. A second run changes nothing, and a QEMU
+   whose lists have moved on stops it, naming the file.
+3. **Build it.** In a build folder, `QEMU_SOURCE/configure
+   --target-list=NAME-softmmu --disable-docs --disable-tools`, then
+   `ninja qemu-system-NAME`. The first build takes minutes; later ones
+   compile only what changed.
+4. **Run a program** linked with `ptbsp`'s files: `qemu-system-NAME -M
+   <board> -nographic -device loader,file=prog.elf`. The board's console
+   is the terminal, and a write to its stop device ends the run with the
+   program's exit status.
+
+Your machine file's `debug.gdb` gives the target its GDB registers, so
+`-s -S` lets GDB or LLDB attach as they would to any QEMU target.
+
 ## Building on another machine file
 
 When a CPU extends another, its machine file can include the other's
@@ -379,7 +443,7 @@ describes a base CPU and `MYCPU-M.json` adds a multiplier:
 
 ```json
 {
-  "$schema": "./cpu_schema.json",
+  "$schema": "./machine_schema.json",
   "include": ["MYCPU.json"],
   "replace": { "cpuName": "MYCPU-M" },
   "fields": { "mul_op": { "build": "con", "value": "0x23", "bits": 6, "lsb": 10 } },
@@ -420,12 +484,12 @@ and `ptasm --dump-machine -m MYCPU-M` prints the file as ptasm sees it.
 
 The full rules are in `docs/SPEC.md` §6.1.
 
-## Addressing modes, for `cpu.json` authors
+## Addressing modes, for machine file authors
 
 Each operand of a source line has a **mode**, written the way the
 operand looks, and a line's **form** is its operands' modes joined by
 `", "` in position order: `""` for no operands, `"reg"`, `"reg, imm"`,
-`"reg, [reg + imm]"`. A cpu.json's instruction forms (or a mode set's
+`"reg, [reg + imm]"`. A machine file's instruction forms (or a mode set's
 patterns) are keyed by these.
 
 | Mode | Example syntax | Meaning |
@@ -543,7 +607,7 @@ Most real instructions need 1 or 2; a 3rd is for three-address forms
 it: `RV32I.json` sets 4 for TLS's `add a0, a0, tp, %tprel_add(x)`
 (RISC-V's fused multiply-add and x86's AVX blends take 4 too).
 
-That ceiling is per cpu.json: an optional top-level `"maxOperands"`
+That ceiling is per machine file: an optional top-level `"maxOperands"`
 (an integer from 2 to 9, default 3) raises or lowers it. It counts
 operands *as written* (the comma-separated terms on a source line),
 not the internal values they expand into (a scaled-index AT&T memory
@@ -556,14 +620,14 @@ a.asm:1: error: 'MOV' has 4 operands; this CPU allows at most 3 (maxOperands)
 
 ### Operand order, and where each register and number sits
 
-A cpu.json picks an operand by its **position** and, inside an
+A machine file picks an operand by its **position** and, inside an
 operand, picks each register and each number by its **index**. Both
 are fixed by the operand's *meaning*, never by how a line happens to be
-written, so one cpu.json encodes the same instruction identically in
+written, so one machine file encodes the same instruction identically in
 either syntax. Order defaults to Intel's.
 
 **Operand positions.** Intel lists operands left to right, AT&T right
-to left (as GAS does). A cpu.json calls the positions `op1`, `op2`,
+to left (as GAS does). A machine file calls the positions `op1`, `op2`,
 `op3`, ...:
 
 | Syntax | Written | Position 1 | Position 2 | Position 3 |
@@ -591,7 +655,7 @@ scale)`. Intel assemblers also accept the parts in other orders
 (`[R1 + R2*8 + 3]`, `[3 + R1 + R2*8]`); ptasm identifies each part by
 its role -- the multiplied register is the index, the bare number the
 displacement -- so the written order never changes the encoding. A
-cpu.json names them `reg1`, `reg2` (registers) and `num1`, `num2`
+machine file names them `reg1`, `reg2` (registers) and `num1`, `num2`
 (numbers), prefixed by the operand's position: `op1.reg1` is operand
 1's base register, `op2.num1` operand 2's displacement (or its plain
 number). A `from` entry or a mode set's `opN` map uses these names.
@@ -666,7 +730,7 @@ The block needs `elfClass` and `relocations`. AMD64's, for example:
   a `jump` to one doesn't, as with GAS. On AMD64 `call`/`jump` get
   `R_X86_64_PLT32` and `data` `R_X86_64_PC32`. A fixed address (`CALL 0x1000`) gets a
   relocation against no symbol, as with GAS.
-  A field that needs a relocation your cpu.json has no type for is an
+  A field that needs a relocation your machine file has no type for is an
   error.
 - `eMachine` is the ELF header's `e_machine`, described next. It is
   optional and defaults to 0, and is shown next to the CPU's name
@@ -699,7 +763,7 @@ kept by SCO/Xinuos); the gABI header table lists every assigned value.
 There is **no range reserved for private or experimental use**: the
 gaps marked "reserved" in the gABI table (e.g. 121-130, 145-159) are
 reserved for *future official assignment*, not for implementors. So a
-cpu.json author has these options:
+machine file author has these options:
 
 1. **The CPU's assigned number**, if it has one (AMD64 62, MSP430 105,
    RISC-V 243). Required for real toolchains (ld, objdump, QEMU) to
@@ -747,11 +811,11 @@ prog.asm:4: error: 'FOO' isn't an instruction of TESTCPU-0 (coverage fixture -- 
 ptasm: 3 errors; no output written.
 ```
 
-Problems in your `cpu.json` (bad values; unknown field, format or mode
-set names; bits no field or `unused` range claims; unknown keys) are
+Problems in your machine file (bad values; unknown field, format or mode
+set names; bits no field or reserved range claims; unknown keys) are
 errors, reported with the key they belong to (`field 'imm_hi': needs
-1-64 "bits", ...`), and so is a source line your `cpu.json` has no form
-for. While you're still building a `cpu.json`, `-w`/`--warn` turns those
+1-64 "bits", ...`), and so is a source line your machine file has no form
+for. While you're still building a machine file, `-w`/`--warn` turns those
 into warnings: what can't be used is left out, and output is written if
 nothing else is wrong, with exit status 2 rather than 0, so a build
 doesn't mistake it for a success. A line that names a real instruction with
@@ -775,7 +839,7 @@ machine file is reviewed like any other specification of the item, and
 tested on the CPU (`docs/SAFETY_MANUAL.md`, "Custom CPUs", `AoU-5`).
 What to look at, and the views ptasm gives of it:
 
-1. **Every form, against the CPU's manual.** `ptasm -I -m cpu.json`
+1. **Every form, against the CPU's manual.** `ptasm -I -m machine file`
    lists every mnemonic and operand combination ptasm accepts, then
    the pseudo-instructions with their sizes. Check that each is in the
    manual, and that nothing the manual has is missing that programs
@@ -805,7 +869,7 @@ What to look at, and the views ptasm gives of it:
    field's edge values, run it on the hardware or its RTL model, and
    check the results; a disassembler or trace from the CPU's own
    design, where one exists, is the independent check.
-   `tests/isa_random.py --ptasm ptasm --machine cpu.json --seed N --out
+   `tests/isa_random.py --ptasm ptasm --machine machine file --seed N --out
    prog.s` writes such a program, in Intel syntax (assemble it with
    `-s intel`, unless the machine file reads `.s` as Intel, as RV32I's
    and OR1K's do). Today it serves machine files like RV32I's and OR1K's:

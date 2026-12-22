@@ -1,10 +1,9 @@
 #include "ptasm/cpu/SystemFile.h"
 
 #include <algorithm>
-#include <cctype>
+#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <filesystem>
 #include <format>
 #include <initializer_list>
@@ -23,8 +22,11 @@
 #include "ptasm/cpu/MachineFiles.h"
 #include "ptasm/cpu/InstructionSet.h"
 #include "ptasm/cpu/Machine.h"
+#include "ptasm/cpu/FileKind.h"
 #include "ptasm/cpu/Problems.h"
 #include "ptasm/cpu/Semantics.h"
+#include "Reading.h"
+#include "ptasm/util/Text.h"
 
 namespace ptasm {
 
@@ -32,7 +34,6 @@ namespace {
 
 using Json = nlohmann::json;
 
-constexpr int kSystemFormat = 1;
 constexpr int kMaxBits = 64;
 constexpr int kSignedBits = 63; // every non-negative int64_t fits this many bits
 
@@ -45,45 +46,8 @@ const std::set<std::string>& raisers() {
 const std::set<std::string>& effectCatalogue() {
 	static const std::set<std::string> kEffects = {"modeChange", "interruptRecheck", "jump",     "zeroClears",
 	                                               "levelStatus", "timerControl",    "powerDown", "tlbChange",
-	                                               "cacheBlock",  "warl"};
+	                                               "cacheBlock",  "warl",            "previousPc"};
 	return kEffects;
-}
-
-std::string upper(std::string text) {
-	std::ranges::transform(text, text.begin(), [](unsigned char letter) { return std::toupper(letter); });
-	return text;
-}
-
-std::string pointer(std::initializer_list<std::string> parts) {
-	Json::json_pointer path;
-	for (const std::string& part : parts) {
-		path /= part;
-	}
-	return path.to_string();
-}
-
-// A number written as one, or as a string "0x100" or "256".
-std::optional<int64_t> numberOf(const Json& value) {
-	if (value.is_number_integer()) {
-		return value.get<int64_t>();
-	}
-	if (!value.is_string()) {
-		return std::nullopt;
-	}
-	std::string const text = value.get<std::string>();
-	try {
-		size_t used = 0;
-		constexpr int kAnyBase = 0;
-		int64_t const number = std::stoll(text, &used, kAnyBase);
-		return used == text.size() ? std::optional(number) : std::nullopt;
-	} catch (const std::exception&) {
-		return std::nullopt;
-	}
-}
-
-// The number at `key`, if there is one and it is a number.
-std::optional<int64_t> numberAt(const Json& object, const std::string& key) {
-	return object.contains(key) ? numberOf(object.at(key)) : std::nullopt;
 }
 
 bool fits(int64_t value, int bits) {
@@ -97,15 +61,6 @@ const Value* findAnyCase(const std::map<std::string, Value>& names, const std::s
 	return found == names.end() ? nullptr : &found->second;
 }
 
-void unknownKeys(const Json& object, const std::set<std::string>& known, const std::string& context,
-                 Problems& problems) {
-	for (const auto& [key, value] : object.items()) {
-		if (!known.contains(key)) {
-			problems.push_back(std::format("{}: unknown key \"{}\"", context, key));
-		}
-	}
-}
-
 // {"trap": name}: the exception's name; nothing for any other value.
 std::optional<std::string> trapOf(const Json& value) {
 	if (value.is_object() && value.size() == 1 && value.contains("trap") && value.at("trap").is_string()) {
@@ -113,20 +68,6 @@ std::optional<std::string> trapOf(const Json& value) {
 	}
 	return std::nullopt;
 }
-
-// NOLINTBEGIN(misc-no-recursion): nodes nest.
-void collectTraps(const SemNode& node, std::set<std::string>& names) {
-	if (node.kind != SemNode::Kind::call) {
-		return;
-	}
-	if (node.name == "trap" && !node.args.empty() && node.args[0].kind == SemNode::Kind::name) {
-		names.insert(node.args[0].name);
-	}
-	for (const SemNode& argument : node.args) {
-		collectTraps(argument, names);
-	}
-}
-// NOLINTEND(misc-no-recursion)
 
 // NOLINTBEGIN(misc-no-recursion): nodes nest.
 // Every "REG.FIELD" a semantics names.
@@ -140,7 +81,7 @@ void collectFields(const SemNode& node, std::set<std::string>& names) {
 }
 // NOLINTEND(misc-no-recursion)
 
-// Every trap(name) the cpu file's semantics raise.
+// Every trap(name) the machine file's semantics raise.
 std::set<std::string> trapsOf(const LoadedCpu& cpu) {
 	std::set<std::string> names;
 	const InstructionSet& isa = cpu.cpu.isa();
@@ -152,9 +93,11 @@ std::set<std::string> trapsOf(const LoadedCpu& cpu) {
 			}
 			std::string error;
 			if (std::optional<std::vector<SemNode>> const statements = parseSemantics(*encoding->semantics, error)) {
+				std::vector<std::string> traps;
 				for (const SemNode& statement : *statements) {
-					collectTraps(statement, names);
+					collectTraps(statement, traps);
 				}
+				names.insert(traps.begin(), traps.end());
 			}
 		}
 	}
@@ -170,8 +113,12 @@ public:
 			problems->push_back("the top level must be an object");
 			return system;
 		}
+		if (std::optional<std::string> const problem = versionProblem(json, FileKind::system)) {
+			problems->push_back(*problem);
+			return system;
+		}
 		unknownKeys(json,
-		            {"$schema", "format", "cpu", "privilege", "spaces", "registers", "exceptions", "interrupts", "entry",
+		            {"$schema", "kind", "schemaVersion", "machine", "privilege", "spaces", "registers", "exceptions", "interrupts", "entry",
 		             "memory", "models"},
 		            "system file", *problems);
 		header(json, name);
@@ -182,7 +129,7 @@ public:
 		if (!json.contains("privilege") && std::ranges::any_of(system.registers, [](const auto& item) {
 			    return !item.second.read.empty() || !item.second.write.empty();
 		    })) {
-			problems->push_back(R"(a register's "access" names modes, which need a "privilege" block)");
+			problems->push_back(R"(a register's "privilege" names modes, which need the top level's "privilege" block)");
 		}
 		part(json, "interrupts", &Reader::interrupts);
 		unnumbered();
@@ -193,6 +140,7 @@ public:
 		exceptionsAgain();
 		traps();
 		cpuNames();
+		gdbRegisters();
 		return system;
 	}
 
@@ -212,18 +160,28 @@ private:
 	void problem(std::string message) { problems->push_back(std::move(message)); }
 
 	void header(const Json& json, const std::string& name) {
-		if (json.contains("format") && json.at("format") != kSystemFormat) {
-			problem(R"("format": this ptasm reads system file format 1)");
-		}
-		if (!json.contains("cpu") || !json.at("cpu").is_string()) {
-			problem(std::format(R"("cpu" must name the cpu file it describes, as "cpu": "{}")", name));
-		} else if (json.at("cpu").get<std::string>() != name) {
-			problem(std::format(R"("cpu" is "{}", but this is the system file of {})", json.at("cpu").get<std::string>(),
-			                    name));
+		if (!json.contains("machine") || !json.at("machine").is_string()) {
+			problem(std::format(R"("machine" must name the machine file it describes, as "machine": "{}")", name));
+		} else if (json.at("machine").get<std::string>() != name) {
+			problem(std::format(R"("machine" is "{}", but this is the system file of {})",
+			                    json.at("machine").get<std::string>(), name));
 		}
 	}
 
-	// The cpu file's register of that name, any case; null for none.
+	// "access": "r" (read-only) or "rw", the default; true for "r".
+	bool readOnly(const Json& value, const std::string& context) {
+		if (!value.contains("access")) {
+			return false;
+		}
+		const Json& access = value.at("access");
+		if (access != "r" && access != "rw") {
+			problem(context + R"(: "access" must be "r" (a write leaves it unchanged) or "rw")");
+			return false;
+		}
+		return access == "r";
+	}
+
+	// The machine file's register of that name, any case; null for none.
 	[[nodiscard]] const Register* cpuRegister(const std::string& name) const {
 		auto const found = std::ranges::find_if(cpu->machine.registers, [&](const Register& entry) {
 			return upper(entry.name) == upper(name);
@@ -231,7 +189,7 @@ private:
 		return found == cpu->machine.registers.end() ? nullptr : &*found;
 	}
 
-	// A register's width: the cpu file's, or regBits.
+	// A register's width: the machine file's, or regBits.
 	[[nodiscard]] int widthOf(const Register* entry) const {
 		int const bits = entry != nullptr && entry->bits > 0 ? entry->bits : cpu->machine.description.regBits;
 		return bits > 0 ? bits : kMaxBits;
@@ -253,6 +211,23 @@ private:
 			return std::nullopt;
 		}
 		return found->second.hi - found->second.lo + 1;
+	}
+
+	// "debug"'s GDB registers that the machine file doesn't know are this
+	// file's (plan 0.3:E18.T18).
+	void gdbRegisters() {
+		if (!cpu->machine.gdb) {
+			return;
+		}
+		for (const GdbRegister& entry : cpu->machine.gdb->registers) {
+			bool const numbered = entry.reg.size() > 1 && (entry.reg.front() == 'R' || entry.reg.front() == 'r') &&
+			                      std::ranges::all_of(entry.reg.substr(1), [](char digit) { return digit >= '0' && digit <= '9'; });
+			if (upper(entry.reg) != "PC" && !numbered && cpuRegister(entry.reg) == nullptr &&
+			    findAnyCase(system.registers, entry.reg) == nullptr) {
+				problem(std::format(R"(the machine file's "debug": GDB's '{}' reads '{}', which neither file knows)", entry.name,
+				                    entry.reg));
+			}
+		}
 	}
 
 	// An exception's name, raised by `raiser`.
@@ -380,7 +355,7 @@ private:
 			problem(R"("registers" must be an object: each register by its name)");
 			return;
 		}
-		// The cpu file's registers in a space are the system file's too.
+		// The machine file's registers in a space are the system file's too.
 		for (const Register& entry : cpu->machine.registers) {
 			if (!entry.space.empty() || entry.hidden) {
 				system.registers[entry.name] = {.space = entry.space, .index = entry.index, .bits = widthOf(&entry)};
@@ -407,11 +382,12 @@ private:
 			problem(context + R"(: "reset" must be an address, as "0x100")");
 		} else {
 			system.resetPc = *reset;
+			system.hasResetPc = true;
 		}
 	}
 
 	void oneRegister(const std::string& name, const Json& value, const std::string& context) {
-		unknownKeys(value, {"space", "index", "bits", "fields", "effects", "access", "readOnly", "reset"}, context,
+		unknownKeys(value, {"space", "index", "bits", "fields", "effects", "access", "privilege", "reset"}, context,
 		            *problems);
 		const Register* inCpu = cpuRegister(name);
 		SystemRegister entry = inCpu != nullptr ? cpuPlace(*inCpu, value, context) : systemPlace(value, context);
@@ -421,16 +397,10 @@ private:
 		if (value.contains("effects")) {
 			entry.effects = effects(value.at("effects"), context);
 		}
-		if (value.contains("access")) {
-			access(value.at("access"), entry, context);
+		if (value.contains("privilege")) {
+			privilegeOf(value.at("privilege"), entry, context);
 		}
-		if (value.contains("readOnly")) {
-			if (!value.at("readOnly").is_boolean()) {
-				problem(context + R"(: "readOnly" must be true or false)");
-			} else {
-				entry.readOnly = value.at("readOnly").get<bool>();
-			}
-		}
+		entry.readOnly = readOnly(value, context);
 		if (value.contains("reset")) {
 			std::optional<int64_t> const reset = numberOf(value.at("reset"));
 			if (!reset || !fits(*reset, entry.bits)) {
@@ -442,22 +412,22 @@ private:
 		system.registers[inCpu != nullptr ? inCpu->name : name] = entry;
 	}
 
-	// A register of the cpu file: its space, index and width are the cpu file's.
+	// A register of the machine file: its space, index and width are the machine file's.
 	SystemRegister cpuPlace(const Register& inCpu, const Json& value, const std::string& context) {
 		if (value.contains("space") || value.contains("index") || value.contains("bits")) {
-			problem(context + ": the cpu file gives its space, index and width");
+			problem(context + ": the machine file gives its space, index and width");
 		}
 		system.registers.erase(inCpu.name);
 		return {.space = inCpu.space, .index = inCpu.index, .bits = widthOf(&inCpu)};
 	}
 
-	// A register only the system file knows: in a space the cpu file declares.
+	// A register only the system file knows: in a space the machine file declares.
 	SystemRegister systemPlace(const Json& value, const std::string& context) {
 		SystemRegister entry{.space = value.value("space", ""), .systemOnly = true};
 		auto const space = cpu->machine.spaces.find(entry.space);
 		std::optional<int64_t> const index = numberAt(value, "index");
 		if (space == cpu->machine.spaces.end()) {
-			problem(context + R"(: not in the cpu file, so it needs a "space" the cpu file declares)");
+			problem(context + R"(: not in the machine file, so it needs a "space" the machine file declares)");
 		} else if (!index || !fits(*index, space->second.bits)) {
 			problem(std::format(R"({}: "index" must be an address in space "{}")", context, entry.space));
 		} else {
@@ -478,20 +448,21 @@ private:
 		});
 		if (!valid) {
 			problem(context + R"(: "effects" must list effects of the catalogue (modeChange, interruptRecheck, )"
-			                  R"(jump, zeroClears, levelStatus, timerControl, powerDown, tlbChange, cacheBlock, warl))");
+			                  R"(jump, zeroClears, levelStatus, timerControl, powerDown, tlbChange, cacheBlock, warl, previousPc))");
 			return {};
 		}
 		return list.get<std::vector<std::string>>();
 	}
 
-	void access(const Json& access, SystemRegister& entry, const std::string& context) {
-		if (!access.is_object()) {
-			problem(context + R"(: "access" must be {"read": mode, "write": mode})");
+	// A register's "privilege": the lowest mode that may read it, and write it.
+	void privilegeOf(const Json& privilege, SystemRegister& entry, const std::string& context) {
+		if (!privilege.is_object()) {
+			problem(context + R"(: "privilege" must be {"read": mode, "write": mode})");
 			return;
 		}
-		unknownKeys(access, {"read", "write"}, context + R"(: "access")", *problems);
-		entry.read = access.value("read", "");
-		entry.write = access.value("write", "");
+		unknownKeys(privilege, {"read", "write"}, context + R"(: "privilege")", *problems);
+		entry.read = privilege.value("read", "");
+		entry.write = privilege.value("write", "");
 	}
 
 	void fields(const Json& json, SystemRegister& entry, const Register* inCpu, const std::string& context) {
@@ -502,7 +473,7 @@ private:
 		for (const auto& [name, value] : json.items()) {
 			std::string const where = std::format("{}: field '{}'", context, name);
 			if (!value.is_object()) {
-				problem(where + R"(: must be an object, as {"bits": [hi, lo]})");
+				problem(where + R"(: must be an object, as {"bits": 8, "lsb": 24})");
 				continue;
 			}
 			if (std::optional<SystemField> field = oneField(value, entry.bits, where)) {
@@ -515,20 +486,21 @@ private:
 	}
 
 	std::optional<SystemField> oneField(const Json& value, int registerBits, const std::string& where) {
-		unknownKeys(value, {"bits", "values", "readOnly", "fixed"}, where, *problems);
-		const Json& bits = value.value("bits", Json());
-		bool const pair = bits.is_array() && bits.size() == 2 && bits[0].is_number_integer() && bits[1].is_number_integer();
-		if (!pair || bits[0].get<int>() < bits[1].get<int>() || bits[1].get<int>() < 0 ||
-		    bits[0].get<int>() >= registerBits) {
-			problem(std::format(R"({}: "bits" must be [hi, lo], inside its register's {} bits)", where, registerBits));
+		unknownKeys(value, {"bits", "lsb", "values", "access", "fixed"}, where, *problems);
+		std::optional<int64_t> const bits = numberAt(value, "bits");
+		std::optional<int64_t> const lsb = value.contains("lsb") ? numberAt(value, "lsb") : 0;
+		if (!bits || !lsb || *bits < 1 || *lsb + *bits > registerBits) {
+			problem(std::format(R"({}: "bits" (its width) and "lsb" (its lowest bit, 0 by default) must place it )"
+			                    "inside its register's {} bits",
+			                    where, registerBits));
 			return std::nullopt;
 		}
-		SystemField field{.hi = bits[0].get<int>(), .lo = bits[1].get<int>()};
+		SystemField field{.hi = static_cast<int>(*lsb + *bits - 1), .lo = static_cast<int>(*lsb)};
 		int const width = field.hi - field.lo + 1;
 		if (value.contains("values")) {
 			field.values = namedValues(value.at("values"), width, where);
 		}
-		field.readOnly = value.value("readOnly", false);
+		field.readOnly = readOnly(value, where);
 		if (value.contains("fixed")) {
 			std::optional<int64_t> const fixed = numberOf(value.at("fixed"));
 			if (!fixed || !fits(*fixed, width)) {
@@ -557,11 +529,11 @@ private:
 		return values;
 	}
 
-	// A field named as a flag of the cpu file is the same bit.
+	// A field named as a flag of the machine file is the same bit.
 	void sameAsFlag(const Register& inCpu, const std::string& name, const SystemField& field, const std::string& where) {
 		for (const auto& [flag, bit] : inCpu.flags) {
 			if (upper(flag) == upper(name) && (field.hi != bit || field.lo != bit)) {
-				problem(std::format("{}: the cpu file's flag {} is bit {}", where, flag, bit));
+				problem(std::format("{}: the machine file's flag {} is bit {}", where, flag, bit));
 			}
 		}
 	}
@@ -573,7 +545,7 @@ private:
 			problem(R"("privilege" must be an object: "mode", "modes" and "violation")");
 			return;
 		}
-		unknownKeys(json, {"mode", "modes", "violation"}, "privilege", *problems);
+		unknownKeys(json, {"mode", "modes", "violation", "interruptEnable"}, "privilege", *problems);
 		Privilege& result = system.privilege;
 		result.mode = json.value("mode", "");
 		std::optional<int> const width = target(result.mode);
@@ -584,6 +556,28 @@ private:
 		result.violation = json.value("violation", "");
 		raisedBy(result.violation, "privilege", R"(privilege: "violation")");
 		accessModes();
+		if (json.contains("interruptEnable")) {
+			interruptEnable(json.at("interruptEnable"));
+		}
+	}
+
+	// Each mode in which an interrupt waits for a field to be set (plan
+	// 0.3:E18.T63).
+	void interruptEnable(const Json& json) {
+		if (!json.is_object()) {
+			problem(R"(privilege: "interruptEnable" must be an object: a mode, and the field enabling interrupts in it)");
+			return;
+		}
+		for (const auto& [mode, field] : json.items()) {
+			std::string const name = field.is_string() ? field.get<std::string>() : std::string();
+			if (!system.privilege.modes.contains(mode)) {
+				problem(std::format(R"(privilege: "interruptEnable": '{}' isn't a mode of "modes")", mode));
+			} else if (target(name) != 1) {
+				problem(std::format(R"(privilege: "interruptEnable": '{}' must be one bit)", name));
+			} else {
+				system.privilege.interruptEnable[mode] = name;
+			}
+		}
 	}
 
 	std::map<std::string, int64_t> modes(const Json& json, std::optional<int> width) {
@@ -612,7 +606,7 @@ private:
 			for (const std::string& mode : {entry.read, entry.write}) {
 				if (!mode.empty() && !system.privilege.modes.contains(mode)) {
 					ProblemsAt const scope(*problems, pointer({"registers", name}));
-					problem(std::format(R"(register '{}': "access": '{}' isn't a mode of "privilege")", name, mode));
+					problem(std::format(R"(register '{}': "privilege": '{}' isn't a mode of the top level's "privilege")", name, mode));
 				}
 			}
 		}
@@ -644,7 +638,7 @@ private:
 	}
 
 	SystemInterrupt oneInterrupt(const Json& value, const std::string& context) {
-		unknownKeys(value, {"raises", "number", "priority", "enable", "pending", "lines"}, context, *problems);
+		unknownKeys(value, {"raises", "number", "priority", "enable", "pending", "lines", "timer"}, context, *problems);
 		SystemInterrupt input{.raises = value.value("raises", "")};
 		raisedBy(input.raises, "interrupt", context + R"(: "raises")");
 		input.number = wholeAt(value, "number", 0, context);
@@ -668,7 +662,65 @@ private:
 		for (const std::string& bit : input.enable) {
 			interruptBits(bit, input.lines, context + R"(: "enable")");
 		}
+		if (value.contains("timer")) {
+			if (input.lines > 0) {
+				problem(context + R"(: a "timer" needs an input without "lines")");
+			} else {
+				input.timer = timer(value.at("timer"), context + R"(: "timer")");
+			}
+		}
 		return input;
+	}
+
+	// A timer in the CPU (plan 0.3:E18.T63): its count, what it is compared
+	// with, its mode and its enable.
+	std::optional<SystemTimer> timer(const Json& value, const std::string& context) {
+		static const std::set<std::string> kModes = {"disabled", "restart", "oneShot", "continuous"};
+		bool const shaped = value.is_object() && std::ranges::all_of(std::array{"count", "compare", "mode", "enable"},
+		                                                              [&](const char* key) {
+			                                                              return value.contains(key) && value.at(key).is_string();
+		                                                              });
+		if (!shaped) {
+			problem(context + R"( must be {"count", "compare", "mode", "enable"}, each a register or field)");
+			return std::nullopt;
+		}
+		unknownKeys(value, {"count", "compare", "mode", "enable"}, context, *problems);
+		SystemTimer result{.count = value.at("count").get<std::string>(),
+		                   .compare = value.at("compare").get<std::string>(),
+		                   .mode = value.at("mode").get<std::string>(),
+		                   .enable = value.at("enable").get<std::string>()};
+		if (result.count.find('.') != std::string::npos || !target(result.count)) {
+			problem(std::format(R"({}: "count": '{}' isn't a register)", context, result.count));
+		}
+		if (!target(result.compare)) {
+			problem(std::format(R"({}: "compare": '{}' isn't a register or a register's field)", context, result.compare));
+		}
+		if (target(result.enable) != 1) {
+			problem(std::format(R"({}: "enable": '{}' must be one bit)", context, result.enable));
+		}
+		const SystemField* mode = fieldOf(result.mode);
+		if (mode == nullptr || mode->values.empty()) {
+			problem(std::format(R"({}: "mode": '{}' must be a field naming its values)", context, result.mode));
+		} else {
+			for (const auto& [name, number] : mode->values) {
+				if (!kModes.contains(name)) {
+					problem(std::format(R"({}: "mode": '{}' names '{}', which isn't disabled, restart, oneShot or continuous)",
+					                    context, result.mode, name));
+				}
+			}
+		}
+		return result;
+	}
+
+	// "R.F": the field, if there is one.
+	[[nodiscard]] const SystemField* fieldOf(const std::string& text) const {
+		size_t const dot = text.find('.');
+		const SystemRegister* entry = dot == std::string::npos ? nullptr : findAnyCase(system.registers, text.substr(0, dot));
+		if (entry == nullptr) {
+			return nullptr;
+		}
+		auto const found = entry->fields.find(text.substr(dot + 1));
+		return found == entry->fields.end() ? nullptr : &found->second;
 	}
 
 	// An exception with no number of its own is raised by an interrupt.
@@ -715,13 +767,13 @@ private:
 
 	void spaces(const Json& json) {
 		if (!json.is_object()) {
-			problem(R"("spaces" must be an object: each of the cpu file's spaces by its name)");
+			problem(R"("spaces" must be an object: each of the machine file's spaces by its name)");
 			return;
 		}
 		for (const auto& [name, value] : json.items()) {
 			std::string const context = std::format(R"(space "{}")", name);
 			if (!cpu->machine.spaces.contains(name)) {
-				problem(context + ": the cpu file declares no such space");
+				problem(context + ": the machine file declares no such space");
 			} else if (!value.is_object()) {
 				problem(context + ": must be an object");
 			} else {
@@ -867,13 +919,13 @@ private:
 
 	void models(const Json& json) {
 		if (!json.is_object()) {
-			problem(R"("models" must be an object: each of the cpu file's models by its name)");
+			problem(R"("models" must be an object: each of the machine file's models by its name)");
 			return;
 		}
 		for (const auto& [name, value] : json.items()) {
 			std::string const context = std::format("model '{}'", name);
 			if (std::ranges::find(cpu->models, name) == cpu->models.end()) {
-				problem(context + ": the cpu file has no such model");
+				problem(context + ": the machine file has no such model");
 				continue;
 			}
 			if (!value.is_object()) {
@@ -912,7 +964,7 @@ private:
 		return result;
 	}
 
-	// The cpu file's names the system file defines: each form's
+	// The machine file's names the system file defines: each form's
 	// "privileged" mode, each field its semantics name ("mstatus.MPP").
 	void cpuNames() {
 		const InstructionSet& isa = cpu->cpu.isa();
@@ -925,7 +977,7 @@ private:
 				}
 				if (encoding->privileged && !encoding->privileged->empty() &&
 				    !system.privilege.modes.contains(*encoding->privileged)) {
-					problem(std::format(R"(the cpu file's {}: "privileged": '{}' isn't a mode of "privilege")",
+					problem(std::format(R"(the machine file's {}: "privileged": '{}' isn't a mode of "privilege")",
 					                    mnemonic, *encoding->privileged));
 				}
 				if (encoding->semantics) {
@@ -940,19 +992,19 @@ private:
 		}
 		for (const std::string& name : fieldNames) {
 			if (!target(name)) {
-				problem(std::format("the cpu file's semantics name '{}', which isn't a field of the system file", name));
+				problem(std::format("the machine file's semantics name '{}', which isn't a field of the system file", name));
 			}
 		}
 	}
 
-	// Each trap(name) of the cpu file is an exception raised by "trap".
+	// Each trap(name) of the machine file is an exception raised by "trap".
 	void traps() {
 		if (system.exceptions.empty()) {
 			return;
 		}
 		ProblemsAt const scope(*problems, "/exceptions");
 		for (const std::string& name : trapsOf(*cpu)) {
-			raisedBy(name, "trap", std::format("the cpu file's trap({})", name));
+			raisedBy(name, "trap", std::format("the machine file's trap({})", name));
 		}
 	}
 };

@@ -84,7 +84,7 @@ TEST_CASE("Non-ASCII input: fine in comments and strings, a syntax error elsewhe
     // Bytes that aren't UTF-8 are a syntax error at the first one (issue 37).
     assembleText(".ORG 0\nAAA\n\xFF\xFE\n", base + "/machines/TESTCPU-0.json", diagnosticsText);
     CHECK(diagnosticsText == "test.asm:3:1: error: byte 0xFF isn't valid UTF-8; source is read as UTF-8\n");
-    // A cpu.json may name its CPU with non-ASCII text, which diagnostics show as is.
+    // A machine file may name its CPU with non-ASCII text, which diagnostics show as is.
     std::ifstream cpuConfigFile(base + "/machines/TESTCPU-0.json");
     nlohmann::json cpuConfigJson;
     cpuConfigFile >> cpuConfigJson;

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,3 +12,17 @@
 /// pattern that doesn't parse is left as written, for the loader to report.
 /// Nothing, with `error` saying why, when `text` isn't JSON.
 std::optional<std::string> tidyMachine(std::string_view text, std::string& error);
+
+namespace ptasm {
+
+enum class FileKind : std::uint8_t;
+
+/// A format file's text as `ptasm --tidy-machine`, `--tidy-system` and
+/// `--tidy-board` print it (plan 0.3:E18.T62): at schema version 2, a file at
+/// version 1 rewritten (ptasm::upgraded), then laid out as tidyMachine lays
+/// out a machine file, a machine file's patterns tidied too. `kind` is the
+/// option's: a board's also takes the device catalogue. Nothing, with `error`
+/// saying why, when `text` isn't JSON or is another kind's file.
+std::optional<std::string> tidyFile(std::string_view text, FileKind kind, std::string& error);
+
+} // namespace ptasm

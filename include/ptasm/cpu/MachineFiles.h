@@ -32,8 +32,9 @@ struct MachineFolder {
 /// or a name ending ".json", is used as it is.
 [[nodiscard]] std::string resolveBoardPath(const std::string& value);
 
-/// Why `path` couldn't be opened for reading, for an error message.
-[[nodiscard]] std::string openFailureReason(const std::string& path);
+/// A system file named as for --tidy-system: a path, or a CPU's bare name,
+/// looked up as NAME.system.json as -m's are.
+[[nodiscard]] std::string resolveSystemPath(const std::string& value);
 
 /// A JSON file read whole; nothing, reported as a system error naming it as
 /// `what` ("system file"), when it can't be read or isn't JSON.

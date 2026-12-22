@@ -11,14 +11,14 @@ checks that it is current (`spec-trace`).
 
 ## Tool requirements
 
-22 tool requirements, each refined by SPEC's areas or requirements.
+23 tool requirements, each refined by SPEC's areas or requirements.
 
 | ID | Requirement | Refined by | SPEC requirements |
 |---|---|---|---|
-| REQ-1 | Any CPU, from a file | MF, ENC | 106: 103 tested, 3 by inspection |
-| REQ-2 | A machine file checked before it is used | MF, DIAG | 111: 109 tested, 2 by inspection |
-| REQ-3 | A CPU family in one place | MF | 96: 94 tested, 2 by inspection |
-| REQ-4 | What each instruction does, for the other tools | SEM, SYS, BRD, OUT, CLI | 107: 107 tested |
+| REQ-1 | Any CPU, from a file | MF, ENC | 108: 105 tested, 3 by inspection |
+| REQ-2 | A machine file checked before it is used | MF, DIAG | 113: 111 tested, 2 by inspection |
+| REQ-3 | A CPU family in one place | MF | 98: 96 tested, 2 by inspection |
+| REQ-4 | What each instruction does, for the other tools | SEM, SYS, BRD, OUT, CLI | 108: 108 tested |
 | REQ-5 | Pseudo-instructions | SEM | 32: 32 tested |
 | REQ-6 | Familiar source | SRC, EXPR | 47: 47 tested |
 | REQ-7 | Compiler output, unmodified | DIR, ELF | 78: 78 tested |
@@ -29,18 +29,19 @@ checks that it is current (`spec-trace`).
 | REQ-12 | Objects for standard linkers | ELF | 30: 30 tested |
 | REQ-13 | Debugging and unwinding | ELF, DIR | 78: 78 tested |
 | REQ-14 | A listing for review | LST | 7: 7 tested |
-| REQ-15 | The same input, the same output, and its maker named | OUT, ELF, CLI | 89: 89 tested |
+| REQ-15 | The same input, the same output, and its maker named | OUT, ELF, CLI | 90: 90 tested |
 | REQ-16 | Every problem reported, and nothing written after an error | DIAG | 15: 15 tested |
-| REQ-17 | A command line for builds | CLI | 44: 44 tested |
-| REQ-18 | Views of a machine file for its review | CLI, OUT | 59: 59 tested |
+| REQ-17 | A command line for builds | CLI | 45: 45 tested |
+| REQ-18 | Views of a machine file for its review | CLI, OUT | 60: 60 tested |
 | REQ-19 | Its limits stated | LIM | 8: 7 tested, 1 by inspection |
 | REQ-20 | Board support from the same files | SPEC-BSP-1, SPEC-BSP-2, SPEC-BSP-3, SPEC-BSP-4, SPEC-BSP-5, SPEC-BSP-6 | 6: 6 tested |
 | REQ-21 | Start-up code from the board | SPEC-BSP-7, SPEC-BSP-8 | 2: 2 tested |
 | REQ-22 | A trap entry from the system file | SPEC-BSP-9, SPEC-BSP-10 | 2: 2 tested |
+| REQ-23 | An emulator's decoder from the same file | SPEC-SIM-1, SPEC-SIM-2, SPEC-SIM-3, SPEC-SIM-4, SPEC-SIM-5, SPEC-SIM-6, SPEC-SIM-7, SPEC-SIM-8, SPEC-SIM-9, SPEC-SIM-10, SPEC-SIM-11, SPEC-SIM-12, SPEC-SIM-13, SPEC-SIM-14, SPEC-SIM-15, SPEC-SIM-16, SPEC-SIM-17, SPEC-SIM-18, SPEC-SIM-19, SPEC-SIM-20, SPEC-SIM-21, SPEC-SIM-22, SPEC-SIM-23 | 23: 22 tested, 1 by inspection |
 
 ## Architecture
 
-17 elements, 5 interfaces (`docs/ARCHITECTURE.md` §10).
+20 elements, 5 interfaces (`docs/ARCHITECTURE.md` §10).
 
 | ID | Element | Implements | Source |
 |---|---|---|---|
@@ -52,7 +53,10 @@ checks that it is current (`spec-trace`).
 | ARCH-19 | System-file loader | SYS | `src/cpu/SystemFile.cpp`, `include/ptasm/cpu/SystemFile.h` |
 | ARCH-20 | Board-file loader | BRD | `src/cpu/BoardFile.cpp`, `include/ptasm/cpu/BoardFile.h` |
 | ARCH-21 | Machine-file lookup | CLI, BSP | `src/cpu/MachineFiles.cpp`, `include/ptasm/cpu/MachineFiles.h` |
+| ARCH-24 | Shared helpers | SYS, BRD, SIM, BSP | `src/util/Text.cpp`, `src/util/Files.cpp`, `include/ptasm/writers/Labels.h`, `include/ptasm/util/Text.h`, `include/ptasm/util/Files.h`, `include/ptasm/util/Bits.h`, `include/ptasm/util/DiagnosticsOptions.h`, `src/cpu/Reading.cpp`, `src/cpu/Reading.h` |
+| ARCH-25 | Format file versions | MF, SYS, BRD, CLI | `src/cpu/FileKind.cpp`, `include/ptasm/cpu/FileKind.h` |
 | ARCH-22 | ptbsp | BSP | `src/ptbsp/main.cpp`, `src/ptbsp/LinkerScript.cpp`, `src/ptbsp/LinkerScript.h`, `src/ptbsp/StartCode.cpp`, `src/ptbsp/StartCode.h` |
+| ARCH-23 | ptsim | SIM | `src/ptsim/main.cpp`, `src/ptsim/Problem.h`, `src/ptsim/DecodeTree.cpp`, `src/ptsim/DecodeTree.h`, `src/ptsim/QemuTarget.cpp`, `src/ptsim/QemuTarget.h`, `src/ptsim/Translate.cpp`, `src/ptsim/CpuFiles.cpp`, `src/ptsim/SystemParts.cpp`, `src/ptsim/InterruptParts.cpp`, `src/ptsim/BoardFiles.cpp`, `src/ptsim/DeviceFiles.cpp` |
 | ARCH-6 | Machine views | OUT, CLI | `src/cpu/FormsJson.cpp`, `src/cpu/TidyMachine.cpp`, `include/ptasm/cpu/TidyMachine.h` |
 | ARCH-7 | Source parser | SRC, EXPR, DIR | `src/grammar/ptasm.g4`, `src/assembler/AsmParser.cpp`, `src/assembler/GasDirectives.cpp`, `src/assembler/Includes.cpp`, `include/ptasm/assembler/AsmParser.h`, `include/ptasm/assembler/SourceMap.h`, `include/ptasm/assembler/Syntax.h`, `include/ptasm/assembler/SyntaxErrorListener.h` |
 | ARCH-8 | Assembler passes | SRC, SEC, ENC, DIR, LIM | `src/assembler/Assembler.cpp`, `src/assembler/SymbolTable.cpp`, `src/assembler/Layout.cpp`, `include/ptasm/assembler/Assembler.h`, `include/ptasm/assembler/SymbolTable.h`, `include/ptasm/assembler/Layout.h` |
@@ -72,24 +76,24 @@ checks that it is current (`spec-trace`).
 
 ## SPEC's requirements
 
-385 requirements: 381 tested, 4 by inspection.
+411 requirements: 406 tested, 5 by inspection.
 
 ## CLI
 
 | ID | Statement | Checked by |
 |---|---|---|
 | SPEC-CLI-1 | `source` \| Source file to assemble. \| required (except `-I`) \| | `tests/test_cli.cpp`: Cli ends the run: --help (0), an unknown format (1), no source without -I (1) |
-| SPEC-CLI-2 | `-m`, `--machine`, `--arch` \| cpu.json: a bare name is looked up as `<name>.json` (`.j... | `CMakeLists.txt`: install-finds-machines; `tests/test_cli.cpp`: Cli: the defaults, resolved; `tests/test_cli.cpp`: Cli: -f picks the extension, .s means AT&T, -m names a profile; `tests/test_cli.cpp`: Cli: --list-machines needs no source; every folder is listed, the source tree's last; `tests/test_cli.cpp`: Settings: no machine and no format is an error, not a silent guess |
+| SPEC-CLI-2 | `-m`, `--machine` \| machine file: a bare name is looked up as `<name>.json` (`.json` a... | `CMakeLists.txt`: install-finds-machines; `tests/cmake/cli_options.cmake`; `tests/test_cli.cpp`: Cli: the defaults, resolved; `tests/test_cli.cpp`: Cli: -f picks the extension, .s means AT&T, -m names a profile; `tests/test_cli.cpp`: Cli: --list-machines needs no source; every folder is listed, the source tree's last; `tests/test_cli.cpp`: Settings: no machine and no format is an error, not a silent guess |
 | SPEC-CLI-3 | `--model NAME` \| Apply the machine file's model `NAME` in place of its `defaultModel`... | `tests/test_cli.cpp`: Cli: --model names the model to apply; without it, the file's defaultModel |
 | SPEC-CLI-4 | `-f`, `--format` \| `bin`, `hex`, `srec` or `elf` (§8). \| required to assemble, unless... | `tests/test_cli.cpp`: The format table: names and extensions unique, bin first (the default); `tests/test_cli.cpp`: The format table: findFormat finds every name, and nothing else; `tests/test_cli.cpp`: The format table: every writer writes; `tests/test_cli.cpp`: Cli: the defaults, resolved; `tests/test_cli.cpp`: Cli: -f picks the extension, .s means AT&T, -m names a profile; `tests/test_cli.cpp`: Cli ends the run: --help (0), an unknown format (1), no source without -I (1); `tests/test_cli.cpp`: Settings: no machine and no format is an error, not a silent guess |
 | SPEC-CLI-5 | `-o`, `--output` \| Output file; `-` for stdout. \| the source path with its extension... | `CMakeLists.txt`: cli-errors-block-output; `tests/test_cli.cpp`: Cli: the defaults, resolved; `tests/test_cli.cpp`: Cli: -f picks the extension, .s means AT&T, -m names a profile |
 | SPEC-CLI-6 | `-l`, `--list [path]` \| Also write a listing (§8.5) to `path`, or to stdout if no path... | `CMakeLists.txt`: cli-errors-block-output; `tests/test_cli.cpp`: Cli: the defaults, resolved; `tests/test_cli.cpp`: Cli: a bare -l or -l - means stdout, -l <path> a file |
 | SPEC-CLI-7 | `--org N` \| Start address (decimal or `0x` hex). Overrides every `.ORG` in the source;... | `tests/cmake/cli_options.cmake`; `tests/test_cli.cpp`: Cli: the defaults, resolved |
 | SPEC-CLI-8 | `-s`, `--syntax` \| `intel`, `att`, or `auto`, from the extension (§2.1). \| the settin... | `tests/test_cli.cpp`: Cli: the defaults, resolved; `tests/test_cli.cpp`: Cli: -f picks the extension, .s means AT&T, -m names a profile; `tests/test_cli.cpp`: A machine file's source extensions (plan 0.3:E7.A4): -s, then settings, then the machine, then .s |
-| SPEC-CLI-9 | `-w`, `--warn` \| Downgrade cpu.json problems and "no encoding rule" errors to warnings... | `CMakeLists.txt`: cli-errors-block-output |
+| SPEC-CLI-9 | `-w`, `--warn` \| Downgrade machine file problems and "no encoding rule" errors to warn... | `CMakeLists.txt`: cli-errors-block-output |
 | SPEC-CLI-10 | `--diagnostics-format text\\|json\\|sarif` \| How warnings and errors are written (§9.3... | `tests/test_cli.cpp`: Cli: the defaults, resolved; `tests/test_cli.cpp`: Cli: --diagnostics-format text, json or sarif; nothing else |
 | SPEC-CLI-11 | `-v`, `--verbose` \| Print the CPU header, internal trace output, a summary of the effe... | `tests/cmake/cli_options.cmake` |
-| SPEC-CLI-12 | `-I`, `--isa` \| Print the cpu.json's CPU header and every supported mnemonic/operand c... | `tests/cmake/cli_options.cmake` |
+| SPEC-CLI-12 | `-I`, `--isa` \| Print the machine file's CPU header and every supported mnemonic/opera... | `tests/cmake/cli_options.cmake` |
 | SPEC-CLI-13 | `--semantics` \| With `-I`: each form, then its semantics and what ptasm works out from... | `tests/cmake/cli_options.cmake` |
 | SPEC-CLI-14 | `--origins` \| With `-I`: each form with the machine file (and model) that defined its... | `tests/cmake/cli_options.cmake`; `tests/test_cli.cpp`: Cli: --origins goes with -I; --dump-machine needs no source |
 | SPEC-CLI-15 | `--dump-machine` \| Print `-m`'s machine file as ptasm loaded and checked it: includes... | `tests/cmake/cli_options.cmake`; `tests/test_cli.cpp`: Cli: --origins goes with -I; --dump-machine needs no source |
@@ -113,7 +117,7 @@ checks that it is current (`spec-trace`).
 | SPEC-CLI-33 | A run under `-w` that left out a line or a machine-file entry writes its output and exi... | `CMakeLists.txt`: cli-errors-block-output |
 | SPEC-CLI-34 | There is no silent target (plan 0.3:E7.T1): a run without `-m` and with no default mach... | `tests/test_cli.cpp`: Settings: no machine and no format is an error, not a silent guess |
 | SPEC-CLI-35 | A run without `-m` takes a default for each option it leaves out from `ptasm-settings.j... | `tests/cmake/cli_options.cmake`; `tests/test_cli.cpp`: Settings: the defaults apply only without -m, each one reported |
-| SPEC-CLI-36 | The file is JSON: `{ "format": 1, "defaults": { "machine": "RV32I", "format": "elf" } }... | `tests/test_cli.cpp`: Settings: the command line beats a default, with the option, its opposite or the unset form |
+| SPEC-CLI-36 | The file is JSON: `{ "kind": "settings", "schemaVersion": 2, "defaults": { "machine": "... | `tests/test_cli.cpp`: Settings: the command line beats a default, with the option, its opposite or the unset form |
 | SPEC-CLI-37 | Each default a run uses is a warning at the settings file: `ptasm-settings.json: warnin... | `tests/cmake/cli_options.cmake`; `tests/test_cli.cpp`: Settings: the defaults apply only without -m, each one reported |
 | SPEC-CLI-38 | The command line beats the settings: an option given, or its opposite (`--no-org`, `--n... | `tests/test_cli.cpp`: Settings: the command line beats a default, with the option, its opposite or the unset form; `tests/test_cli.cpp`: Settings: an option twice, or with its opposite, is an error; a list's repeats aren't; `tests/test_cli.cpp`: Cli: --fatal-warnings; with -w, its own or a default's, it contradicts; --no-fatal-warnings undoes it |
 | SPEC-CLI-39 | `--OPTION-default VALUE` sets an option's default (a yes/no option takes `on`; a list i... | `tests/test_cli.cpp`: Settings: --<option>-default sets a default, -clear removes it, --show-defaults shows them |
@@ -122,6 +126,7 @@ checks that it is current (`spec-trace`).
 | SPEC-CLI-42 | `--fatal-warnings` \| Every warning is an error: nothing is written and the run exits 1... | `tests/test_cli.cpp`: Cli: --fatal-warnings; with -w, its own or a default's, it contradicts; --no-fatal-warnings undoes it |
 | SPEC-CLI-43 | `--check-system` \| Check `-m`'s system file, `<CPU>.system.json` beside the machine fi... | `tests/cmake/cli_options.cmake` |
 | SPEC-CLI-44 | `--check-board BOARD` \| Check a board file against its processor's machine and system... | `tests/cmake/cli_options.cmake` |
+| SPEC-CLI-45 | `--tidy-system FILE`, `--tidy-board FILE` \| Print a system file (a CPU's bare name, lo... | `tests/cmake/cli_options.cmake` |
 
 ## SRC
 
@@ -169,7 +174,7 @@ checks that it is current (`spec-trace`).
 | SPEC-EXPR-10 | **Address parts.** Wherever an operand's number may appear, it may be one part of an ad... | `tests/test_encoding.cpp`: Address parts: %hi rounds, %lo sign-extends, and SW's %lo is split, as GNU as encodes them; `tests/test_encoding.cpp`: An address part checks the whole address, not the field; a part with no form is reported; `tests/test_encoding.cpp`: Address parts in AT&T syntax: $%hi(x) and %lo(x)(%reg); `tests/test_instruction_set.cpp`: Forms: an address part wraps a mode's number word |
 | SPEC-EXPR-11 | Two parts may be a pair (plan 0.2:E3.T1): RISC-V's `%pcrel_lo` names the label of the `... | `tests/test_elf.cpp`: RV32I's %pcrel_hi/%pcrel_lo pairs and numbered labels (plan 0.2:E3.T1): llvm-mc's bytes; `tests/test_elf.cpp`: Numbered labels and %pcrel_lo: what isn't one |
 | SPEC-EXPR-12 | A part may instead be written after the symbol, `sym@PART` (plan 0.2:E2.T1, decision 6)... | `tests/test_elf.cpp`: GOT access (plan 0.2:E2.A5): the linker's, against the symbol itself, as GNU as and llvm-mc write it |
-| SPEC-EXPR-13 | Each written operand's shape gives its addressing mode (§6.5), which is what a cpu.json... | `tests/test_examples.cpp`: TESTCPU-0.asm pipeline output matches the recorded golden output; `tests/test_instruction_set.cpp`: Forms: modes by bracket depth and words; local -> reloc is a word swap |
+| SPEC-EXPR-13 | Each written operand's shape gives its addressing mode (§6.5), which is what a machine... | `tests/test_examples.cpp`: TESTCPU-0.asm pipeline output matches the recorded golden output; `tests/test_instruction_set.cpp`: Forms: modes by bracket depth and words; local -> reloc is a word swap |
 | SPEC-EXPR-14 | `[PC ± expr]`, `[RIP ± expr]` (the program counter) \| `[pc + imm]` \| `relative` (a co... | `CMakeLists.txt`: compiler-forms-amd64; `tests/test_encoding.cpp`: [RIP + label] encodes the distance from the next instruction, not the label's address |
 | SPEC-EXPR-15 | GNU as's base-and-displacement shape (plan 0.2:E2.T2), as RISC-V and OR1K write it, is... | `tests/test_source.cpp`: GNU as's RISC-V syntax, as GCC writes it (plan 0.2:E2.T2): GNU as's bytes |
 | SPEC-EXPR-16 | Inside brackets the terms may come in any order (`[4 + RBX]`, `[msg + RIP]`), and each... | `CMakeLists.txt`: compiler-forms-amd64; `tests/test_encoding.cpp`: A scaled index with no displacement or scale, *%reg, and Intel's [base + index*scale], as llvm-mc; `tests/test_source.cpp`: Register names: three registers, a subtracted register, [[reg]], and [[value]] are errors |
@@ -177,8 +182,8 @@ checks that it is current (`spec-trace`).
 | SPEC-EXPR-18 | `*%R3` \| `reg`: a jump's or call's target is the register's value, as GAS and llvm-mc... | `tests/test_encoding.cpp`: A scaled index with no displacement or scale, *%reg, and Intel's [base + index*scale], as llvm-mc |
 | SPEC-EXPR-19 | A displacement may start with `-` (`-4(%R5)`, `-0x10(%R5)`); as in a bracketed Intel fo... | `tests/test_source.cpp`: AT&T leading-minus displacements parse negative and encode as two's complement |
 | SPEC-EXPR-20 | As in GAS, a bare operand is a memory reference (`mov f, %eax` loads from `f`) except a... | `tests/test_source.cpp`: AT&T: a bare operand is a call's or jump's target, and a memory reference elsewhere (as GAS) |
-| SPEC-EXPR-21 | Positions count operands in Intel order: the first Intel operand is `op1` in a cpu.json... | `CMakeLists.txt`: att-twins-match-intel; `tests/test_source.cpp`: AT&T scaled-index operands keep both their entries, even past maxOperands |
-| SPEC-EXPR-22 | The number of written operands is limited by the cpu.json's `maxOperands` (§6.1). | `tests/test_errors.cpp`: Too many operands, a bad .ALIGN and an oversized number are errors |
+| SPEC-EXPR-21 | Positions count operands in Intel order: the first Intel operand is `op1` in a machine... | `CMakeLists.txt`: att-twins-match-intel; `tests/test_source.cpp`: AT&T scaled-index operands keep both their entries, even past maxOperands |
+| SPEC-EXPR-22 | The number of written operands is limited by the machine file's `maxOperands` (§6.1). | `tests/test_errors.cpp`: Too many operands, a bad .ALIGN and an oversized number are errors |
 
 ## DIR
 
@@ -249,8 +254,8 @@ checks that it is current (`spec-trace`).
 
 | ID | Statement | Checked by |
 |---|---|---|
-| SPEC-MF-1 | A cpu.json (a machine file, in `machines/`) is a JSON object describing one CPU: what i... | `CMakeLists.txt`: cpu-json-schema; `tests/test_errors.cpp`: The \"elf\" block needs elfClass and relocations; an old \"machine\" block is an unknown key; `tests/test_errors.cpp`: cpu.json problems are collected with the key or field they belong to |
-| SPEC-MF-2 | `$schema` \| The schema an editor checks the file against (`./cpu_schema.json`, or a UR... | `tests/test_errors.cpp`: A machine file may name its schema with \"$schema\", a string (E2.A8) |
+| SPEC-MF-1 | A machine file (a machine file, in `machines/`) is a JSON object describing one CPU: wh... | `CMakeLists.txt`: cpu-json-schema; `tests/test_errors.cpp`: The \"elf\" block needs elfClass and relocations; an old \"machine\" block is an unknown key; `tests/test_errors.cpp`: machine file problems are collected with the key or field they belong to |
+| SPEC-MF-2 | `$schema` \| The schema an editor checks the file against (`./machine_schema.json`, or... | `tests/test_errors.cpp`: A machine file may name its schema with \"$schema\", a string (E2.A8) |
 | SPEC-MF-3 | `cpuName` \| Display name. Shown everywhere as `<cpuName> eMachine:<N>` (§6.2, `elf.eMa... | `tests/test_errors.cpp`: An unknown mnemonic is an error, or a warning with -w; `tests/test_source.cpp`: Non-ASCII input: fine in comments and strings, a syntax error elsewhere and if not UTF-8 |
 | SPEC-MF-4 | `maxOperands` \| Most operands an instruction may be written with, 2-9. Optional, defau... | `tests/test_errors.cpp`: Too many operands, a bad .ALIGN and an oversized number are errors |
 | SPEC-MF-5 | `description` \| The CPU itself (§6.2). Required. \| | `tests/test_machine_file.cpp`: A file without includes loads as before |
@@ -262,7 +267,7 @@ checks that it is current (`spec-trace`).
 | SPEC-MF-11 | **Two includes** may give the same key: objects merge, the same value twice is fine, an... | `tests/test_machine_file.cpp`: Two includes: disjoint keys merge, a shared file is read once, different values are an error |
 | SPEC-MF-12 | **`cpuName` is inherited** like any other value, so a superset replaces it: `{ "include... | `tests/test_machine_file.cpp`: include: a superset adds to its subset, inherits cpuName, and replaces it; `tests/test_machine_file.cpp`: --list-machines lists a superset by its replaced cpuName, and no fragment |
 | SPEC-MF-13 | **A fragment** is a file with no `cpuName` after its includes are merged: it is only ev... | `tests/test_machine_file.cpp`: An include cycle, a missing include and a fragment are reported; `tests/test_machine_file.cpp`: --list-machines lists a superset by its replaced cpuName, and no fragment |
-| SPEC-MF-14 | Each file's `$schema` and `format` are its own. A problem is reported at the file that... | `tests/test_machine_file.cpp`: Includes are relative to the file naming them; problems name the included file; `tests/test_machine_file.cpp`: A problem in a value an included file wrote is reported at that file |
+| SPEC-MF-14 | Each file's `$schema`, `kind` and `schemaVersion` are its own. A problem is reported at... | `tests/test_machine_file.cpp`: Includes are relative to the file naming them; problems name the included file; `tests/test_machine_file.cpp`: A problem in a value an included file wrote is reported at that file |
 | SPEC-MF-15 | **Models.** Everything outside `models` is the file's *globals*, which every model has.... | `tests/test_machine_file.cpp`: Models: the default model is applied after its bases; the cpuName means the globals alone; `tests/test_machine_file.cpp`: Models: bases must exist and not loop; a model holds only the instruction set |
 | SPEC-MF-16 | **One model is applied**: `--model NAME` if given, else `defaultModel`, which every fil... | `tests/test_machine_file.cpp`: Models: the default model is applied after its bases; the cpuName means the globals alone; `tests/test_machine_file.cpp`: Models: a defaultModel is required, and must name a model or the cpuName; `tests/test_machine_file.cpp`: Models: bases must exist and not loop; a model holds only the instruction set; `tests/test_machine_file.cpp`: Models: changing the globals needs the model's own replace; two bases may not disagree |
 | SPEC-MF-17 | **Extensions and chips are both models**: an extension (`m`, `c`) holds instructions; a... | inspection |
@@ -283,7 +288,7 @@ checks that it is current (`spec-trace`).
 | SPEC-MF-32 | `flags` \| `e_flags` (plan 0.2:E4.A11): each flag by name, `{"value": 1, "directive": "... | `tests/test_elf.cpp`: e_flags from the machine file's elf.flags (plan 0.2:E4.A11): OR1K's .nodelay, as GNU as writes it; `tests/test_machine_file.cpp`: elf.flags: a flag naming a model is set when that model is applied, as a base or itself |
 | SPEC-MF-33 | `mappingSymbols` \| `{"code": "$x", "suffixAttribute": "arch"}`: a local `STT_NOTYPE` s... | `CMakeLists.txt`: gcc-survey-rv32i-${stem} |
 | SPEC-MF-34 | `attributes` \| GNU as's build attributes (`.attribute`, §4.3): `section` (RISC-V's `".... | `tests/test_source.cpp`: GNU as's RISC-V syntax, as GCC writes it (plan 0.2:E2.T2): GNU as's bytes |
-| SPEC-MF-35 | `relocations` \| ELF relocation type by field kind and width (§8.4), or `sequence:<name... | `tests/test_elf.cpp`: A relocation the cpu.json has no type for is reported; `tests/test_elf.cpp`: AMD64's sign-extended imm32 (REX.W ADD/AND/TEST): R_X86_64_32S, and a value must fit signed; `tests/test_elf.cpp`: RV32I's label differences in data (plan 0.2:E3.A12): ADD/SUB pairs, as GNU as and llvm-mc write them; `tests/test_errors.cpp`: The \"elf\" block needs elfClass and relocations; an old \"machine\" block is an unknown key |
+| SPEC-MF-35 | `relocations` \| ELF relocation type by field kind and width (§8.4), or `sequence:<name... | `tests/test_elf.cpp`: A relocation the machine file has no type for is reported; `tests/test_elf.cpp`: AMD64's sign-extended imm32 (REX.W ADD/AND/TEST): R_X86_64_32S, and a value must fit signed; `tests/test_elf.cpp`: RV32I's label differences in data (plan 0.2:E3.A12): ADD/SUB pairs, as GNU as and llvm-mc write them; `tests/test_errors.cpp`: The \"elf\" block needs elfClass and relocations; an old \"machine\" block is an unknown key |
 | SPEC-MF-36 | `-f elf` needs the `elf` block; without it, it is an error. | `CMakeLists.txt`: cli-errors-block-output |
 | SPEC-MF-37 | **The register list** (`registers`) gives the registers names; a CPU without one is wri... | `tests/test_machine_file.cpp`: Registers: every entry's problems are reported; `tests/test_source.cpp`: Register names: a register can't be a label, a constant, a symbol or a value |
 | SPEC-MF-38 | `number` \| The general register, below `regCount`. Several names may share one. An ent... | `tests/test_machine_file.cpp`: Registers: the short and long forms, aliases and parts load; -I shows them by family |
@@ -296,12 +301,12 @@ checks that it is current (`spec-trace`).
 | SPEC-MF-45 | `dwarf` \| Its DWARF register number, as LLVM numbers it, for `.cfi_*` (§4.3). Default:... | `tests/test_frames.cpp`: A frame's rules sit at the line after them, by DWARF number; AMD64's numbers are LLVM's; `tests/test_frames.cpp`: .cfi_* errors |
 | SPEC-MF-46 | `flags` \| A flags register's flags, each by its bit: `"SR": {"number": 2, "role": "fla... | `tests/test_semantics.cpp`: Flags on the register list, and helpers, are names semantics may use |
 | SPEC-MF-47 | The list merges like any other keyed object (§6.1): a file building on another adds reg... | `tests/test_machine_file.cpp`: Registers: the short and long forms, aliases and parts load; -I shows them by family; `tests/test_machine_file.cpp`: Registers: a superset adds, replaces and removes registers; --origins history records it; `tests/test_machine_file.cpp`: Registers: a model may add registers, not change them |
-| SPEC-MF-48 | `build` \| `con`, `set`, or an operand kind: `reg`, `imm`, `addr`, `pcrel`, `scl`. \| | `tests/test_errors.cpp`: cpu.json problems are collected with the key or field they belong to; `tests/test_instruction_set.cpp`: A family-based cpu.json loads with no problems; `tests/test_instruction_set.cpp`: Load-time checks name what's wrong |
-| SPEC-MF-49 | `bits` \| Width, 1-64. \| | `tests/test_instruction_set.cpp`: A family-based cpu.json loads with no problems |
-| SPEC-MF-50 | `lsb` \| The instruction bit holding the field's least significant bit (§7.1). \| | `tests/test_instruction_set.cpp`: A family-based cpu.json loads with no problems |
+| SPEC-MF-48 | `build` \| `con`, `set`, or an operand kind: `reg`, `imm`, `addr`, `pcrel`, `scl`. \| | `tests/test_errors.cpp`: machine file problems are collected with the key or field they belong to; `tests/test_instruction_set.cpp`: A family-based machine file loads with no problems; `tests/test_instruction_set.cpp`: Load-time checks name what's wrong |
+| SPEC-MF-49 | `bits` \| Width, 1-64. \| | `tests/test_instruction_set.cpp`: A family-based machine file loads with no problems |
+| SPEC-MF-50 | `lsb` \| The instruction bit holding the field's least significant bit (§7.1). \| | `tests/test_instruction_set.cpp`: A family-based machine file loads with no problems |
 | SPEC-MF-51 | `valueLsb` \| The first bit of the value taken into the field. Optional, default 0. \| | `tests/test_instruction_set.cpp`: A field in pieces: one value scattered, strict about dropped bits |
 | SPEC-MF-52 | `pieces` \| Instead of `bits`/`lsb`/`valueLsb`: a list of such pieces, all filled from... | `tests/test_instruction_set.cpp`: A field in pieces: one value scattered, strict about dropped bits |
-| SPEC-MF-53 | `value` \| `con` only: the constant. \| | `tests/test_instruction_set.cpp`: A family-based cpu.json loads with no problems |
+| SPEC-MF-53 | `value` \| `con` only: the constant. \| | `tests/test_instruction_set.cpp`: A family-based machine file loads with no problems |
 | SPEC-MF-54 | `signed` \| An `imm` or `addr` field the CPU sign-extends (AMD64's REX.W `imm32`): `tru... | `tests/test_elf.cpp`: AMD64's sign-extended imm32 (REX.W ADD/AND/TEST): R_X86_64_32S, and a value must fit signed; `tests/test_instruction_set.cpp`: A field's \"signed\" is a boolean, on an imm or addr field only |
 | SPEC-MF-55 | `target` \| A `pcrel` field's operand: `"data"` (the default), `"call"` (a call's targe... | `tests/test_instruction_set.cpp`: A field's \"target\" is data, call or jump; `tests/test_semantics.cpp`: Facts are worked out from the semantics: roles, flow, memory, commutes, targets |
 | SPEC-MF-56 | `round` \| An `imm`, `addr` or `pcrel` field taking a high address part whose low part... | `tests/test_encoding.cpp`: Address parts: %hi rounds, %lo sign-extends, and SW's %lo is split, as GNU as encodes them; `tests/test_instruction_set.cpp`: A field's \"round\" needs a valueLsb; its \"relocation\" is a type, on an addr or pcrel field |
@@ -314,8 +319,8 @@ checks that it is current (`spec-trace`).
 | SPEC-MF-63 | A `pcrel` distance is always signed: an 8-bit field holds -128 .. 127, never 128 .. 255. | `tests/test_errors.cpp`: A pcrel distance is signed: out of range is an error, never a jump the other way |
 | SPEC-MF-64 | An address part (§3.1) is the exception, since dropping the other part's bits is the po... | `tests/test_encoding.cpp`: Address parts: %hi rounds, %lo sign-extends, and SW's %lo is split, as GNU as encodes them; `tests/test_encoding.cpp`: An address part checks the whole address, not the field; a part with no form is reported |
 | SPEC-MF-65 | **An optional byte** (plan 0.2:E1.T2). A `con` field within one byte may be `"optional"... | `tests/test_encoding.cpp`: An optional prefix byte, left out when it holds only its fixed bits (x86's REX, plan 0.2:E1.T2) |
-| SPEC-MF-66 | `size` is in bytes; `unused` lists bit ranges, high-low, that are always 0 and that not... | `tests/test_instruction_set.cpp`: Load-time checks name what's wrong; `tests/test_instruction_set.cpp`: A field in pieces: one value scattered, strict about dropped bits |
-| SPEC-MF-67 | Each operand of a source line has a *mode*, written the way the operand looks, and a li... | `tests/test_instruction_set.cpp`: Mode parts, and the | shorthand; `tests/test_instruction_set.cpp`: Forms: every cpu.json form parses, prints back as written, and finds its encoding |
+| SPEC-MF-66 | `size` is in bytes; `zeros` and `ignored` list reserved bit ranges, high-low, that noth... | `tests/test_instruction_set.cpp`: Load-time checks name what's wrong; `tests/test_instruction_set.cpp`: Reserved bits: \"zeros\" must be zero, \"ignored\" don't matter, \"unused\" reads as \"zeros\"; `tests/test_instruction_set.cpp`: A field in pieces: one value scattered, strict about dropped bits |
+| SPEC-MF-67 | Each operand of a source line has a *mode*, written the way the operand looks, and a li... | `tests/test_instruction_set.cpp`: Mode parts, and the | shorthand; `tests/test_instruction_set.cpp`: Forms: every machine file form parses, prints back as written, and finds its encoding |
 | SPEC-MF-68 | The modes (§3.2, §3.3): `reg`, `[reg]`, `imm`, `[imm]`, `[reg + imm]`, `[[reg + imm]]`,... | `tests/test_instruction_set.cpp`: Forms: modes by bracket depth and words; local -> reloc is a word swap |
 | SPEC-MF-69 | A number word may be wrapped in an address part (§3.1): `"reg, %hi(local)"`, `"reg, [re... | `tests/test_instruction_set.cpp`: Forms: an address part wraps a mode's number word |
 | SPEC-MF-70 | A key may list alternatives with `\|`, expanded when the file loads: `"reg, imm\|local\... | `tests/test_elf.cpp`: isPic() (plan 0.2:E2.A5): .option pic and --pic make RISC-V's la the GOT's, as GNU as and llvm-mc; `tests/test_instruction_set.cpp`: Mode parts, and the | shorthand |
@@ -330,21 +335,23 @@ checks that it is current (`spec-trace`).
 | SPEC-MF-79 | **A register space** (plan 0.2:E1.A5). A space's name (§6.2's `space`) is a number word... | `tests/test_instruction_set.cpp`: Forms: a register space's name is a number word written as one of its registers (plan 0.2:E1.A5); `tests/test_source.cpp`: A register in a space, by name, where a form takes its space (plan 0.2:E1.A5) |
 | SPEC-MF-80 | `gas.word` is `.WORD`'s width in bits (16, the default, 32 or 64); `gas.align` is `byte... | `tests/test_elf.cpp`: .dword only where the machine file gives its width (plan 0.2:E3.A12): RISC-V's, not x86's; `tests/test_source.cpp`: GNU as's RISC-V syntax, as GCC writes it (plan 0.2:E2.T2): GNU as's bytes |
 | SPEC-MF-81 | An AT&T mnemonic is looked up as written, then as an alias, then with a suffix taken of... | `tests/test_encoding.cpp`: A form chosen by operand width and value range, as llvm-mc chooses (plan 0.2:E1.T2); `tests/test_encoding.cpp`: A scaled index with no displacement or scale, *%reg, and Intel's [base + index*scale], as llvm-mc |
-| SPEC-MF-82 | `modes` gives the `set` values a mode contributes (e.g. its mode bits): `"[reg]": { "mo... | `tests/test_instruction_set.cpp`: A family-based cpu.json loads with no problems |
-| SPEC-MF-83 | `opN` maps operand N's parts to fields: `reg1`, `reg2` (registers, in order) and `num1`... | `tests/test_instruction_set.cpp`: A family-based cpu.json loads with no problems |
+| SPEC-MF-82 | `modes` gives the `set` values a mode contributes (e.g. its mode bits): `"[reg]": { "mo... | `tests/test_instruction_set.cpp`: A family-based machine file loads with no problems |
+| SPEC-MF-83 | `opN` maps operand N's parts to fields: `reg1`, `reg2` (registers, in order) and `num1`... | `tests/test_instruction_set.cpp`: A family-based machine file loads with no problems |
 | SPEC-MF-84 | `patterns` are the forms the family accepts, each a sequence of operand sets or modes;... | `tests/test_instruction_set.cpp`: Load-time checks name what's wrong |
-| SPEC-MF-85 | `modeFrom` names the operand whose mode supplies the `modes` values and picks the forma... | `tests/test_instruction_set.cpp`: A family-based cpu.json loads with no problems |
+| SPEC-MF-85 | `modeFrom` names the operand whose mode supplies the `modes` values and picks the forma... | `tests/test_instruction_set.cpp`: A family-based machine file loads with no problems |
 | SPEC-MF-86 | `sem`, `semArgs` (§6.9) and `delaySlot` (§6.10) given here apply to every instruction o... | `tests/test_semantics.cpp`: RV32I's semantics load, from a string, a semSets entry or a mode set's template; `tests/test_semantics.cpp`: delaySlot: on a mode set or an instruction, kept on each form, and needs a write to PC |
-| SPEC-MF-87 | A mode with no register or number for a field picks a format that claims those bits `un... | `tests/test_instruction_set.cpp`: A family-based cpu.json loads with no problems; `tests/test_instruction_set.cpp`: Load-time checks name what's wrong |
-| SPEC-MF-88 | `set` \| Values for `set` fields (its opcode, ...); they win over the family's and the... | `tests/test_instruction_set.cpp`: A family-based cpu.json loads with no problems |
+| SPEC-MF-87 | A mode with no register or number for a field picks a format that claims those bits res... | `tests/test_instruction_set.cpp`: A family-based machine file loads with no problems; `tests/test_instruction_set.cpp`: Load-time checks name what's wrong |
+| SPEC-MF-88 | `set` \| Values for `set` fields (its opcode, ...); they win over the family's and the... | `tests/test_instruction_set.cpp`: A family-based machine file loads with no problems |
 | SPEC-MF-89 | `only` / `remove` \| Patterns limiting its forms; an entry that matches none of the fam... | `tests/test_instruction_set.cpp`: A form removed from a family can be added back as a hand-written override; `tests/test_instruction_set.cpp`: Load-time checks name what's wrong |
 | SPEC-MF-90 | `forms` \| Explicit encodings by form, which win over the family's: `format` (or an inl... | `tests/test_examples.cpp`: AMD64.asm -f elf matches the recorded golden output (a PIE function from clang's output, three data sections); `tests/test_instruction_set.cpp`: A form removed from a family can be added back as a hand-written override |
-| SPEC-MF-91 | Mnemonics are case-insensitive. When the file loads, every instruction form is built an... | `tests/test_instruction_set.cpp`: Load-time checks name what's wrong; `tests/test_instruction_set.cpp`: Forms: every cpu.json form parses, prints back as written, and finds its encoding |
-| SPEC-MF-92 | `scripts/migrate-cpu-json.py` converts a cpu.json written in the old `rules` format (ea... | inspection |
-| SPEC-MF-93 | Every problem found while loading a cpu.json is reported with the key, field, format, m... | `tests/test_diagnostics.cpp`: Diagnostics: -w makes encoding and config problems warnings, and nothing else; `tests/test_errors.cpp`: cpu.json problems are collected with the key or field they belong to; `tests/test_errors.cpp`: A cpu.json number too large for a double is invalid JSON, named by its file (issue 38); `tests/test_instruction_set.cpp`: Load-time checks name what's wrong |
-| SPEC-MF-94 | `format` \| The machine file format the file is written in, a whole number from 1; this... | `tests/test_machine_file.cpp`: format: a file in this ptasm's format, or an earlier one, loads; a later one is refused before its keys |
+| SPEC-MF-91 | Mnemonics are case-insensitive. When the file loads, every instruction form is built an... | `tests/test_instruction_set.cpp`: Load-time checks name what's wrong; `tests/test_instruction_set.cpp`: Forms: every machine file form parses, prints back as written, and finds its encoding |
+| SPEC-MF-92 | `scripts/migrate-cpu-json.py` converts a machine file written in the old `rules` format... | inspection |
+| SPEC-MF-93 | Every problem found while loading a machine file is reported with the key, field, forma... | `tests/test_diagnostics.cpp`: Diagnostics: -w makes encoding and config problems warnings, and nothing else; `tests/test_errors.cpp`: machine file problems are collected with the key or field they belong to; `tests/test_errors.cpp`: A machine file number too large for a double is invalid JSON, named by its file (issue 38); `tests/test_instruction_set.cpp`: Load-time checks name what's wrong |
+| SPEC-MF-94 | `kind`, `schemaVersion` \| What file this is, `"machine"`, and the schema version it is... | `tests/cmake/cli_options.cmake`; `tests/test_machine_file.cpp`: schemaVersion: a file at version 2 loads; version 1, another kind and a later version are refused first; `tests/test_machine_file.cpp`: schemaVersion: a version-1 system, board or catalogue is refused naming its renamed keys; tidyFile rewrites it |
 | SPEC-MF-95 | `att.extensions` and `intel.extensions` list the source files read in that syntax when... | `tests/test_cli.cpp`: A machine file's source extensions (plan 0.3:E7.A4): -s, then settings, then the machine, then .s; `tests/test_cli.cpp`: A machine file's source extensions: one syntax each, written without the dot |
 | SPEC-MF-96 | `spaces` \| The register spaces, each by its name with its addresses' width: `"spaces":... | `tests/test_machine_file.cpp`: Register spaces are declared (plan 0.3:E1.T1): a typo can't make a new one |
+| SPEC-MF-97 | Both kinds of reserved bit are written as 0; they differ for a decoder, as the CPU's ma... | `tests/test_instruction_set.cpp`: Reserved bits: \"zeros\" must be zero, \"ignored\" don't matter, \"unused\" reads as \"zeros\" |
+| SPEC-MF-98 | `debug` \| What debuggers need: `gdb`, GDB's target description, `{"feature": its name,... | `tests/test_machine_file.cpp`: debug.gdb (plan 0.3:E18.T18): GDB's registers in its order, each checked; `tests/test_machine_file.cpp`: The system file: debug.gdb's registers the machine file doesn't know are its |
 
 ## SEM
 
@@ -379,7 +386,7 @@ checks that it is current (`spec-trace`).
 | SPEC-SEM-27 | **Numbered labels in an expansion** (plan 0.2:E3.T1): a step may carry a numbered label... | `tests/test_elf.cpp`: RV32I's %pcrel_hi/%pcrel_lo pairs and numbered labels (plan 0.2:E3.T1): llvm-mc's bytes |
 | SPEC-SEM-28 | **A register by its address** (plan 0.3:E1.T1): `reg(space, a)` is the register at addr... | `tests/test_semantics.cpp`: reg(space, address) (plan 0.3:E1.T1): a register by its address, a value and a destination |
 | SPEC-SEM-29 | **A register field's number** (plan 0.3:E1.T1): `number(f)` is the number of the regist... | `tests/test_semantics.cpp`: number(field) (plan 0.3:E1.T1): the register number a register field encodes, not its value |
-| SPEC-SEM-30 | **Exceptions in the tester** (plan 0.3:E1.T1): with a system file beside the machine fi... | `CMakeLists.txt`: semantics-${cpu}; `CMakeLists.txt`: semantics-qemu-${cpu} |
+| SPEC-SEM-30 | **Exceptions in the tester** (plan 0.3:E1.T1): with a system file beside the machine fi... | `CMakeLists.txt`: semantics-${cpu}; `CMakeLists.txt`: semantics-${cpu}-known; `CMakeLists.txt`: semantics-qemu-${cpu} |
 | SPEC-SEM-31 | **Hidden registers, fields and `privileged`** (plan 0.3:E1.T1): a register with `"hidde... | `CMakeLists.txt`: semantics-${cpu}; `CMakeLists.txt`: semantics-qemu-${cpu}; `tests/test_semantics.cpp`: A hidden register and a register's field (plan 0.3:E1.T1): semantics only, and \"privileged\" |
 | SPEC-SEM-32 | **`eret`** (plan 0.3:E1.T2): a return from an exception reads as a jump through a regis... | `tests/test_semantics.cpp`: flow \"eret\" (plan 0.3:E1.T2): a return from an exception refines a worked-out jump |
 
@@ -387,26 +394,26 @@ checks that it is current (`spec-trace`).
 
 | ID | Statement | Checked by |
 |---|---|---|
-| SPEC-SYS-1 | **The file and its check.** `ptasm -m <CPU> --check-system` loads the cpu file, then re... | `tests/cmake/cli_options.cmake`; `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its cpu file |
-| SPEC-SYS-2 | **`exceptions`**: each exception by name, with its `number` (unique), `vector` (where i... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its cpu file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
-| SPEC-SYS-3 | **`registers`**: a register of the cpu file by its name, or one only the system file kn... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its cpu file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
-| SPEC-SYS-4 | **`privilege`**: `mode`, the register or field holding the current mode (`"SR.SM"`); `m... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its cpu file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
-| SPEC-SYS-5 | **`spaces`**: for a space the cpu file declares, what an address with no register does:... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its cpu file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
-| SPEC-SYS-6 | **`entry`**: what taking any exception does. `save`: each register or field by what it... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its cpu file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
-| SPEC-SYS-7 | **`memory` and `models`**: `"memory": {"misaligned": "allow"}` (the default), or `{"tra... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its cpu file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
+| SPEC-SYS-1 | **The file and its check.** `ptasm -m <CPU> --check-system` loads the machine file, the... | `tests/cmake/cli_options.cmake`; `tests/test_machine_file.cpp`: schemaVersion: a version-1 system, board or catalogue is refused naming its renamed keys; tidyFile rewrites it; `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its machine file |
+| SPEC-SYS-2 | **`exceptions`**: each exception by name, with its `number` (unique), `vector` (where i... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its machine file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
+| SPEC-SYS-3 | **`registers`**: a register of the machine file by its name, or one only the system fil... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its machine file; `tests/test_machine_file.cpp`: The system file: debug.gdb's registers the machine file doesn't know are its; `tests/test_machine_file.cpp`: The system file: each mistake is reported; `tests/test_machine_file.cpp`: The system file (plan 0.3:E18.T63): a tick timer, the mode rule, previousPc |
+| SPEC-SYS-4 | **`privilege`**: `mode`, the register or field holding the current mode (`"SR.SM"`); `m... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its machine file; `tests/test_machine_file.cpp`: The system file: each mistake is reported; `tests/test_machine_file.cpp`: The system file (plan 0.3:E18.T63): a tick timer, the mode rule, previousPc |
+| SPEC-SYS-5 | **`spaces`**: for a space the machine file declares, what an address with no register d... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its machine file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
+| SPEC-SYS-6 | **`entry`**: what taking any exception does. `save`: each register or field by what it... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its machine file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
+| SPEC-SYS-7 | **`memory` and `models`**: `"memory": {"misaligned": "allow"}` (the default), or `{"tra... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its machine file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
 | SPEC-SYS-8 | **RISC-V's forms**: an exception's `vector` may be a register or field, read in place (... | `tests/test_machine_file.cpp`: The system file: RISC-V's forms: a vector in a field, a number by mode, saves of fields |
-| SPEC-SYS-9 | **`interrupts`**: the CPU's interrupt inputs by name, the names a board file wires devi... | `tests/test_machine_file.cpp`: The system file: interrupts, the CPU's inputs a board wires devices to |
+| SPEC-SYS-9 | **`interrupts`**: the CPU's interrupt inputs by name, the names a board file wires devi... | `tests/test_machine_file.cpp`: The system file: interrupts, the CPU's inputs a board wires devices to; `tests/test_machine_file.cpp`: The system file (plan 0.3:E18.T63): a tick timer, the mode rule, previousPc |
 
 ## BRD
 
 | ID | Statement | Checked by |
 |---|---|---|
-| SPEC-BRD-1 | **The file and its check.** `ptasm --check-board BOARD` (SPEC-CLI-44) reads the board f... | `tests/cmake/cli_options.cmake`; `tests/test_machine_file.cpp`: The board file (plan 0.3:E1.T3): read against its processor and the catalogue |
+| SPEC-BRD-1 | **The file and its check.** `ptasm --check-board BOARD` (SPEC-CLI-44) reads the board f... | `tests/cmake/cli_options.cmake`; `tests/test_machine_file.cpp`: schemaVersion: a version-1 system, board or catalogue is refused naming its renamed keys; tidyFile rewrites it; `tests/test_machine_file.cpp`: The board file (plan 0.3:E1.T3): read against its processor and the catalogue |
 | SPEC-BRD-2 | **`memory`**: each region by name, with its `base`, an address of the processor's `addr... | `tests/test_machine_file.cpp`: The board file (plan 0.3:E1.T3): read against its processor and the catalogue |
 | SPEC-BRD-3 | **`devices`**: each instance by name, with its `type`, one of the catalogue's, and its... | `tests/test_machine_file.cpp`: The board file (plan 0.3:E1.T3): read against its processor and the catalogue |
-| SPEC-BRD-4 | **Interrupts**: a device's `irq` gives where each of its type's outputs goes, by the ou... | `tests/test_machine_file.cpp`: The board file (plan 0.3:E1.T3): read against its processor and the catalogue |
-| SPEC-BRD-5 | **Roles**: `"console"`, the device text goes out on; `"stop"`, the device a run ends wi... | `tests/test_machine_file.cpp`: The board file (plan 0.3:E1.T3): read against its processor and the catalogue |
-| SPEC-BRD-6 | **The device catalogue**: `"format"` (1) and `devices`, each type by name, with `compat... | `tests/test_machine_file.cpp`: The device catalogue (plan 0.3:E1.T3): facts only, each type by its devicetree name |
+| SPEC-BRD-4 | **Interrupts**: a device's `interrupts` gives where each of its type's outputs goes, by... | `tests/test_machine_file.cpp`: The board file (plan 0.3:E1.T3): read against its processor and the catalogue |
+| SPEC-BRD-5 | **Roles**: `"console"`, the device text goes out on; `"stop"`, the device a run ends wi... | `tests/test_machine_file.cpp`: The board file (plan 0.3:E1.T3): read against its processor and the catalogue; `tests/test_machine_file.cpp`: The board's reset address (plan 0.3:E18.T64): where the system file gives none |
+| SPEC-BRD-6 | **The device catalogue**: `"kind"` (`"devices"`), `"schemaVersion"` (2; SPEC-MF-94) and... | `tests/test_machine_file.cpp`: The device catalogue (plan 0.3:E1.T3): facts only, each type by its devicetree name |
 | SPEC-BRD-7 | **`exitCode`**: a register may give `"exitCode": {"shift": N}`, N from 0 to its bits le... | `tests/test_machine_file.cpp`: A register's exitCode: the shift an exit status is written at |
 
 ## ENC
@@ -458,7 +465,7 @@ checks that it is current (`spec-trace`).
 | SPEC-ELF-8 | A local label named `.L...` is left out, as GAS and llvm-mc do, | `CMakeLists.txt`: compiler-survey-${stem} |
 | SPEC-ELF-9 | A label ptasm places itself (a numbered label's, a `becomes` step's) is named `.Ltmp0`,... | `tests/test_elf.cpp`: RV32I's %pcrel_hi/%pcrel_lo pairs and numbered labels (plan 0.2:E3.T1): llvm-mc's bytes |
 | SPEC-ELF-10 | **Relocations** (`SHT_RELA`, one `.rela.<section>` per section that needs them): an ope... | `CMakeLists.txt`: compiler-survey-${stem}; `tests/test_elf.cpp`: A label plus or minus constants becomes one relocation with the constants as its addend |
-| SPEC-ELF-11 | Its type comes from the field's kind and width (`elf.relocations`, §6.2): an `addr` fie... | `tests/test_elf.cpp`: ELFCLASS32 -f elf: absolute labels relocate as addr16 (5), PC-relative ones as pcrel16 (2); `tests/test_elf.cpp`: A rel field to another section gets the cpu.json's PC-relative relocation; `tests/test_elf.cpp`: A relocation the cpu.json has no type for is reported; `tests/test_elf.cpp`: AMD64's sign-extended imm32 (REX.W ADD/AND/TEST): R_X86_64_32S, and a value must fit signed; `tests/test_elf.cpp`: In -f elf, a label in a data slot gets an addr relocation of the slot's width |
+| SPEC-ELF-11 | Its type comes from the field's kind and width (`elf.relocations`, §6.2): an `addr` fie... | `tests/test_elf.cpp`: ELFCLASS32 -f elf: absolute labels relocate as addr16 (5), PC-relative ones as pcrel16 (2); `tests/test_elf.cpp`: A rel field to another section gets the machine file's PC-relative relocation; `tests/test_elf.cpp`: A relocation the machine file has no type for is reported; `tests/test_elf.cpp`: AMD64's sign-extended imm32 (REX.W ADD/AND/TEST): R_X86_64_32S, and a value must fit signed; `tests/test_elf.cpp`: In -f elf, a label in a data slot gets an addr relocation of the slot's width |
 | SPEC-ELF-12 | A `.GLOBAL` label may be bound elsewhere at link time, so a `pcrel` reference to it rel... | `tests/test_elf.cpp`: In -f elf, a jump to a .GLOBAL label relocates; one to a local label doesn't; `tests/test_elf.cpp`: x86, globalJumps resolve: a jump resolves a .GLOBAL label in the same section; a call or data reference relocates (as GAS); `tests/test_elf.cpp`: OR1K: a jump, branch or call to a .GLOBAL label in the same section relocates (as GAS); `tests/test_elf.cpp`: RV32I: a jump, branch or call to a .GLOBAL label in the same section relocates (as GAS) |
 | SPEC-ELF-13 | A field with its own `relocation` type (§6.3) is relocated as RISC-V and OR1K relocatio... | `tests/test_elf.cpp`: A relocation field that isn't byte-aligned is reported for elf only; `tests/test_elf.cpp`: A field with its own relocation type relocates the whole instruction, against the symbol; `tests/test_elf.cpp`: RELA clears just a whole-instruction relocation's field; REL can't hold one |
 | SPEC-ELF-14 | ELF measures a PC-relative relocation from the field itself, so a `pcrel` addend also h... | `tests/test_elf.cpp`: machine.description.relOffset sets a pcrel relocation's addend |
@@ -497,7 +504,7 @@ checks that it is current (`spec-trace`).
 |---|---|---|
 | SPEC-DIAG-1 | All warnings and errors go to stderr: | `tests/test_errors.cpp`: Syntax errors are reported with line and column |
 | SPEC-DIAG-2 | A line of a file `.include` read (§4.3) is named by that file and its | `tests/test_source.cpp`: .include (plan 0.2:E2.A7): a file's lines in place, found as GNU as and llvm-mc find it |
-| SPEC-DIAG-3 | Problems in the cpu.json use the cpu.json's path (or `-m name (path)`) | `tests/test_errors.cpp`: cpu.json problems are collected with the key or field they belong to; `tests/test_errors.cpp`: A cpu.json number too large for a double is invalid JSON, named by its file (issue 38) |
+| SPEC-DIAG-3 | Problems in the machine file use the machine file's path (or `-m name (path)`) | `tests/test_errors.cpp`: machine file problems are collected with the key or field they belong to; `tests/test_errors.cpp`: A machine file number too large for a double is invalid JSON, named by its file (issue 38) |
 | SPEC-DIAG-4 | Assembly continues after an error so a run reports everything, with no limit on how man... | `CMakeLists.txt`: cli-errors-block-output; `tests/test_diagnostics.cpp`: Diagnostics: held until flushed; the summary and the destructor flush |
 | SPEC-DIAG-5 | Messages are printed together once the run ends (or fails), sorted: those with no sourc... | `tests/test_diagnostics.cpp`: Diagnostics: no-line messages first in report order, then by line and column, ties in report order; `tests/test_diagnostics.cpp`: Diagnostics: held until flushed; the summary and the destructor flush |
 | SPEC-DIAG-6 | Each message has a category, which decides its level: | `tests/test_diagnostics.cpp`: Diagnostics: -w makes encoding and config problems warnings, and nothing else |
@@ -528,7 +535,7 @@ checks that it is current (`spec-trace`).
 
 | ID | Statement | Checked by |
 |---|---|---|
-| SPEC-BSP-1 | `ptbsp BOARD -o DIR`. `BOARD` is a board file: a bare name is `<name>.board.json`, look... | `CMakeLists.txt`: ptbsp-cli; `tests/ptbsp/cli.cmake` |
+| SPEC-BSP-1 | `ptbsp --board BOARD -o DIR`. `BOARD` is a board file: a bare name is `<name>.board.jso... | `CMakeLists.txt`: ptbsp-cli; `tests/ptbsp/cli.cmake` |
 | SPEC-BSP-2 | `--version` prints `ptbsp` and its version, the same as `ptasm`'s, and `-h`/`--help` th... | `CMakeLists.txt`: ptbsp-cli; `tests/ptbsp/cli.cmake` |
 | SPEC-BSP-3 | **Memory**: `ENTRY(_start)`; `MEMORY` holds every region of the board under its own nam... | `CMakeLists.txt`: ${name}; `tests/ptbsp/cli.cmake`; `tests/ptbsp/link.cmake` |
 | SPEC-BSP-4 | **Sections**, all in the board's `load` region: `.vectors` (kept), `.text`, `.rodata` (... | `CMakeLists.txt`: ${name}; `tests/ptbsp/cli.cmake`; `tests/ptbsp/link.cmake` |
@@ -538,3 +545,31 @@ checks that it is current (`spec-trace`).
 | SPEC-BSP-8 | A template gives a reset entry that reaches `_start` (SPEC-BSP-4), a global `_start` an... | `CMakeLists.txt`: ${name}; `tests/ptbsp/run.cmake` |
 | SPEC-BSP-9 | After the start-up code, `start.asm` holds the trap entry: a comment naming the templat... | `CMakeLists.txt`: ${name}; `tests/ptbsp/cli.cmake` |
 | SPEC-BSP-10 | **The frame** (constants in `board.inc`, so an assembly or C handler uses the offsets),... | `CMakeLists.txt`: ${name}; `tests/ptbsp/cli.cmake` |
+
+## SIM
+
+| ID | Statement | Checked by |
+|---|---|---|
+| SPEC-SIM-1 | `ptsim qemu -m MACHINE -o DIR`, or `ptsim qemu --board BOARD -o DIR`. `MACHINE` is a ma... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-2 | `--version` prints `ptsim` and its version, the same as `ptasm`'s, and `-h`/`--help` th... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-3 | **One pattern per instruction**, in mnemonic order, named as QEMU names its own: the mn... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-decodetree; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-4 | **Each bit**, from the highest, is the bit its form's format gives it (SPEC.md §6.4): a... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-decodetree; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-5 | **An operand field** in one piece whose value starts at bit 0 is written in the pattern... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-decodetree; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-6 | **The header**: a comment naming the machine file and `ptsim`, the licence lines of SPE... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-7 | **What can't be decoded is an error**, naming the instruction and form, and nothing is... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-8 | Each file `ptsim` writes says that it was written by `ptsim`, carries an `SPDX-License-... | inspection |
+| SPEC-SIM-9 | **The files** are QEMU's `target/<name>/`: `insns.decode`, `translate.c`, `helper.h`, `... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake`; `tests/test_machine_file.cpp`: fill: each marker in one pass, whatever the keys' order; leftoverMarkers finds the rest |
+| SPEC-SIM-10 | **Reads before writes**: each value is computed into a temporary, reading the registers... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-11 | **Values**: an operand field is its register's value, or the number as the assembler wr... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-12 | **Jumps**: a write to `PC` sets the target, taken after the instruction and its `delayS... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-13 | **What isn't translated yet is an error**, naming the instruction and form, and nothing... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-14 | **The state** (`cpu.h`): the general registers; the PC; the jump waiting for its delay... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-15 | **A register space** has a read and a write helper: the register listed at the address... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-16 | **Exceptions**: a word that doesn't decode raises `decode`, and `trap(name)` its except... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-17 | **The CPU**: one model, `any` (`-cpu any`); every address is its own, with no MMU; GDB'... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-18 | **The configuration**: `configs/target.mak`, the target's system emulator (its name, it... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-19 | **The board**: with `--board`, `board/` is QEMU's `hw/<name>/`: a machine named as the... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-decode-qemu; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-20 | **Exceptions** are the system file's, by number. A `trap(name)`, a word that doesn't de... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-decode-qemu; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-21 | **The registers**: those only the system file knows, in a space, are kept in the state... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-decode-qemu; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-22 | **The target description** (plan 0.3:E18.T18): with the machine file's `debug.gdb` (SPE... | `tests/ptsim/cli.cmake` |
+| SPEC-SIM-23 | **Interrupts** (plan 0.3:E18.T63): each of the system file's interrupt inputs without a... | `CMakeLists.txt`: ptsim-decode-qemu |

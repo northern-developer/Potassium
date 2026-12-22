@@ -1,0 +1,49 @@
+# CodeQL: static analysis of ptasm's C++ on each push to main, each pull
+# request and weekly, with the security-extended queries; its findings go
+# to the repository's code scanning (the Security tab). It builds the two
+# tools only, not the tests.
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (C++)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: c-cpp
+          build-mode: manual
+          queries: security-extended
+
+      # The dependencies' sources outside the checkout, so their code isn't
+      # reported as ptasm's.
+      - name: Build
+        run: |
+          cmake --preset test -DCPM_SOURCE_CACHE="$RUNNER_TEMP/cpm"
+          cmake --build --preset test --target ptasm ptbsp ptsim
+
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:c-cpp

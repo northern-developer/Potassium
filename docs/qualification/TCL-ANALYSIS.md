@@ -139,6 +139,32 @@ The files `ptbsp` writes are built into the item, kept as written
   edited, recorded with its inputs and version) and `AoU-9`.
 - **TCL**: `[user: the conclusion]`
 
+## ptsim: a tool that checks
+
+`ptsim` writes an emulator's model of a CPU from its machine file (a
+QEMU target: its decoder, translator and CPU state;
+`docs/SPEC-ptsim.md`). Nothing it writes is built into the item: the
+model runs the item's software, so a person or a test can see what the
+software does on the CPU the machine file describes. ptasm's own tests
+run the same programs on `ptsim`'s OR1K model, on QEMU's own and on the
+semantics tester, and compare the results (`ptsim-qemu-model`).
+
+| # | Malfunction | What it can do |
+|---|---|---|
+| S1 | The model runs an instruction otherwise than the machine file's semantics say | a test of the item's software on the model passes where the CPU would fail it, or fails where it would pass |
+| S2 | The model follows a machine file that describes the CPU wrongly | as S1: the model agrees with the file, not the CPU (M5) |
+
+### UC6: the item's software tested on ptsim's model
+
+- **TI**: TI2 when the model's runs are evidence that the item's software
+  is right; TI1 when nothing is concluded from them.
+- **TD for S1**: the three-way comparison above, for the shipped OR1K
+  machine file and its programs; the item's own tests on the target
+  (`AoU-16`). `[user: the TD those give]`
+- **TD for S2**: only the item's tests on the target (`AoU-16`).
+  `[user: the TD that gives]`
+- **TCL**: `[user: the conclusion]`
+
 ## Toward qualification, for TCL2 or TCL3
 
 The standard's methods (clause 11.4.6), with what ptasm provides for

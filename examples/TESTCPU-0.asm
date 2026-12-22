@@ -2,7 +2,7 @@
 -- 		exercise every (operand count, addressing mode) combination of a general
 -- 		two-operand instruction format with eight addressing modes -- not a
 -- 		separate branch format. Mnemonics are sequential placeholders (AAA, AAB, AAC, ...)
--- 		and don't mean anything; there is deliberately no cpu.json for this file yet.
+-- 		and don't mean anything; there is deliberately no machine file for this file yet.
 --
 -- ArgType legend (matches include/ptasm/assembler/Bom.h's enum):
 -- 		1=reg  2=registerIndirect  3=immediate  4=direct  5=indexed  6=indexedIndirect
@@ -51,7 +51,7 @@ AAX [[PC + 0x0004]], R0           -- 2 operands, store, mode 8 (relativeindexed)
 -- 3 operands, all registers (e.g. RISC-V/ARM-style `ADD Rd, Rs1, Rs2`) --
 -- the first real exerciser of ASMline's collective args[kMaxArgs] array
 -- (previously hand-duplicated arg1/arg2 fields, which could only ever
--- reach 2 operands no matter what the grammar or any cpu.json allowed).
+-- reach 2 operands no matter what the grammar or any machine file allowed).
 AAY R1, R2, R3                    -- 3 operands, all registers
 
 -- One example of each '.' directive the grammar supports, appended here so

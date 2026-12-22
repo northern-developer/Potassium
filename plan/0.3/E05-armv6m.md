@@ -10,6 +10,10 @@ A machine file for ARMv6-M, the Cortex-M0's Thumb instruction set, checked again
 and llvm-mc, and run under QEMU (`microbit`) and Renode (its Cortex-M0 platforms). A
 first CPU with a 16-bit base encoding and a widely used embedded ABI.
 
+**From 0.3:E18.T62's F10:** ptsim promises 16-bit instructions that no CPU it is tested on
+has. This Epic adds its CPU to the three-way check, and the set of CPUs ptsim is tested
+on, to demo and verify the whole system, is selected then.
+
 ## Needs, beyond the file
 
 - **Register-list operands** (`push {r4-r7, lr}`): a grammar and operand-model change,

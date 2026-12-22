@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "ptasm/assembler/Diagnostics.h"
+#include "ptasm/util/Files.h"
 
 namespace ptasm {
 
@@ -58,15 +59,12 @@ std::string resolveBoardPath(const std::string& value) {
 	return resolveMachinePath(value + ".board.json");
 }
 
-std::string openFailureReason(const std::string& path) {
-	std::error_code error;
-	if (!std::filesystem::exists(path, error)) {
-		return "file not found";
+std::string resolveSystemPath(const std::string& value) {
+	if (std::filesystem::path(value).is_absolute() || value.find('/') != std::string::npos ||
+	    value.ends_with(".json")) {
+		return resolveMachinePath(value);
 	}
-	if (std::filesystem::is_directory(path, error)) {
-		return "is a directory, not a file";
-	}
-	return "could not be opened (check its permissions)";
+	return resolveMachinePath(value + ".system.json");
 }
 
 std::optional<nlohmann::json> readJsonFile(const std::string& path, const std::string& what,
