@@ -78,7 +78,10 @@ design and its tests cover.
   and the output checks of AoU-8, before using it. A custom machine
   file is checked again too: it loads (`ptasm -I -m <file>`), and its
   `--dump-forms` compared with the previous version's shows any change
-  in how it is read, which then needs AoU-5's review.
+  in how it is read, which then needs AoU-5's review. A file at an older
+  schema version is refused, naming each renamed key; `--tidy-machine`,
+  `--tidy-system` and `--tidy-board` print it at the current one, to
+  review and record as a new version of the file (AoU-4).
 
 ### The machine file
 
@@ -230,12 +233,14 @@ come from elsewhere:
   (`tests/semantics/ptsem.py`) runs programs from the machine file's
   own micro-operations; it checks the file's consistency, not the
   hardware.
-- **An emulator built from the same description** (ptsim, planned for
-  0.3) shares the machine file too; it becomes independent evidence
-  only once checked against the hardware or RTL. The planned way to check
-  it against the RTL is co-simulation: the CPU's RTL run inside Renode on
-  the same programs, compared register by register with the emulator
-  (plan 0.3:E2.A3).
+- **An emulator built from the same description** (`ptsim`'s QEMU
+  target, from 0.3.3) shares the machine file too; it becomes
+  independent evidence only once checked against the hardware or RTL.
+  ptasm's own three-way check compares it with QEMU's own model of the
+  same CPU and the semantics tester, which checks the generated model,
+  not the CPU. The planned way to check it against the RTL is
+  co-simulation: the CPU's RTL run inside Renode on the same programs,
+  compared register by register with the emulator (plan 0.3:E19.T27).
 
 The machine file then needs the same configuration management and
 review as any other specification of the item. `docs/USERS_GUIDE.md`,

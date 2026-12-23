@@ -16,6 +16,16 @@ GPL-2.0, so the files can be built into QEMU.)
 
 ## 1. Command line
 
+```
+ptsim qemu -m MACHINE [--model NAME] [--board BOARD] -o DIR [options]
+ptsim qemu --board BOARD -o DIR [options]
+ptsim --version
+ptsim --help
+```
+
+[SPEC-SIM-24] The man page, `docs/ptsim.1`, is this section, written by
+`scripts/gen-man.py` and installed with the binary (plan 0.3:E18.T69).
+
 [SPEC-SIM-1] `ptsim qemu -m MACHINE -o DIR`, or `ptsim qemu --board BOARD
 -o DIR`. `MACHINE` is a machine file, found as `ptasm`'s `-m` finds one (a
 bare name is `<name>.json` in the machine folders; anything with a `/` is

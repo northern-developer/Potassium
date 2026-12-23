@@ -1,6 +1,7 @@
 # Installs the build into a scratch prefix (cmake -P) and checks that the
 # installed ptasm finds a bare -m name in its own share/ptasm/machines, and
-# that $PTASM_MACHINES comes first.
+# that $PTASM_MACHINES comes first; that the man pages are installed; and
+# that register_qemu.py is, and runs from there (plan 0.3:E18.T69).
 # -D BUILD_DIR, SOURCE, WORK.
 
 cmake_minimum_required(VERSION 3.24)  # a -P script sets its own policies
@@ -13,7 +14,10 @@ if(NOT result EQUAL 0)
     message(FATAL_ERROR "cmake --install failed (${result}):\n${errors}")
 endif()
 set(installed "${prefix}/bin/ptasm")
-foreach(file "${installed}" "${prefix}/share/ptasm/machines/SAP-1.json" "${prefix}/share/doc/ptasm/LICENSE")
+set(register "${prefix}/share/ptasm/register_qemu.py")
+foreach(file "${installed}" "${prefix}/share/ptasm/machines/SAP-1.json" "${prefix}/share/doc/ptasm/LICENSE"
+             "${prefix}/share/man/man1/ptasm.1" "${prefix}/share/man/man1/ptbsp.1"
+             "${prefix}/share/man/man1/ptsim.1" "${register}")
     if(NOT EXISTS "${file}")
         message(FATAL_ERROR "not installed: ${file}")
     endif()
@@ -23,6 +27,12 @@ file(GLOB top RELATIVE "${prefix}" "${prefix}/*")
 list(SORT top)
 if(NOT top STREQUAL "bin;share")
     message(FATAL_ERROR "the ptasm component installed more than bin/ and share/: ${top}")
+endif()
+
+# The installed script runs as it is, and with no arguments prints its usage.
+execute_process(COMMAND "${register}" RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE errors)
+if(result EQUAL 0 OR NOT "${out}${errors}" MATCHES "Usage: register_qemu.py QEMU_SOURCE PTSIM_DIR NAME BESIDE")
+    message(FATAL_ERROR "the installed register_qemu.py didn't print its usage (${result}):\n${out}${errors}")
 endif()
 
 # The installed folder: -v names the machine file it found.

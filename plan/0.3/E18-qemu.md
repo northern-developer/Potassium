@@ -10,7 +10,7 @@ The open items of 0.3:E1, under a number unique in the project; its goal and his
 
 ## Tickets
 
-- E18.T44: The system layer -- In progress (2026-12-04) -- step 2's spaces, `reg()` and `number()` built; step 3's system file, its loader and OR1K's file built; the tester takes exceptions from it, checked against QEMU; RISC-V's system file (step 4) built and checked against QEMU: the recorded steps are done; "Done when" waits on the generated QEMU model (A3)
+- E18.T44: The system layer -- Completed (2026-12-22) -- the generated QEMU model takes OR1K's SPRs, exceptions and reset state from the system file, every program agreeing (ptsim-qemu-model); the units and the MMU stay a later session
 - E18.T16: A prototype CPU target as a backend -- Assigned
 - E18.T17: A generated QEMU CPU model -- Completed (2026-12-13) -- the design round: a new target, `or1ka`, beside QEMU's own as the oracle; split into T20, T57-T60, T18, T19 and T24
 - E18.T18: Debugging through QEMU's GDB server -- Completed (2026-12-21) -- debug.gdb in OR1K and RV32I; ptsim writes the target description; GDB and LLDB see or1ka and riscv32a as QEMU's own
@@ -27,5 +27,5 @@ The open items of 0.3:E1, under a number unique in the project; its goal and his
 - E18.T62: The interface, software and testing design review before 0.3.3's release -- Completed (2026-12-22) -- every finding decided and done: F1-F9, F11-F13; F10 is in E5 and E20, where its CPUs are added
 - E18.T63: Interrupts and the SPRs' side effects in the generated targets -- Completed (2026-12-21) -- interrupts, the tick timer, the effects, a CLINT and PLIC of ptsim's own; the tester follows jump, levelStatus, warl
 - E18.T64: The board sets the CPU's reset address -- Completed (2026-12-21) -- the board's "reset"; riscv32a starts at riscv-virt's RAM, as QEMU's own virt reaches it
-- E18.T69: Man pages for ptbsp and ptsim, and installing register_qemu.py -- Unassigned
+- E18.T69: Man pages for ptbsp and ptsim, and installing register_qemu.py -- Completed (2026-12-22) -- ptbsp.1 and ptsim.1 generated, checked and installed; register_qemu.py installed in share/ptasm/
 

@@ -3,6 +3,7 @@
 [![CI](https://github.com/northern-developer/Potassium/actions/workflows/ci.yml/badge.svg)](https://github.com/northern-developer/Potassium/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/northern-developer/Potassium)](https://github.com/northern-developer/Potassium/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18520/badge)](https://www.bestpractices.dev/projects/18520)
 
 **ptasm** ("potassium") is a prototype, table-driven assembler for
 custom CPUs. You describe a CPU in a JSON file -- its registers,
@@ -85,7 +86,9 @@ A bare `-m` name is looked up in `$PTASM_MACHINES`, then the installed
   refines each.
 - `docs/SPEC.md` -- the command line, source language, directives,
   the machine file format, output formats and diagnostics. Its command
-  line is also the man page, `ptasm.1` (`man ptasm` once installed).
+  line is also the man page, `ptasm.1` (`man ptasm` once installed);
+  `ptbsp.1` and `ptsim.1` are those of `docs/SPEC-ptbsp.md` and
+  `docs/SPEC-ptsim.md`.
 - `docs/USERS_GUIDE.md` -- writing a machine file for your own CPU.
 - `docs/cpus/` -- notes on each included target.
 - `docs/GETTING_STARTED.md` -- building, testing and contributing;

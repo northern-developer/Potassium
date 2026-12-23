@@ -9,6 +9,15 @@ files exactly as `ptasm` checks them. Its requirements are numbered
 
 ## 1. Command line
 
+```
+ptbsp --board BOARD -o DIR [--diagnostics-format FORMAT] [--fatal-warnings]
+ptbsp --version
+ptbsp --help
+```
+
+[SPEC-BSP-11] The man page, `docs/ptbsp.1`, is this section, written by
+`scripts/gen-man.py` and installed with the binary (plan 0.3:E18.T69).
+
 [SPEC-BSP-1] `ptbsp --board BOARD -o DIR`. `BOARD` is a board file: a bare name
 is `<name>.board.json`, looked up in the folders a bare `-m` name is
 (`$PTASM_MACHINES`, the installed folder, the source tree's); anything
@@ -22,7 +31,7 @@ writes goes into it under a fixed name, and the run exits 0.
 [SPEC-BSP-2] `--version` prints `ptbsp` and its version, the same as
 `ptasm`'s, and `-h`/`--help` the usage; each then exits 0. `--board` and
 `-o` are both required. `--diagnostics-format` and `--fatal-warnings` are
-`ptasm`'s (SPEC-CLI-42, and §9's formats; plan 0.3:E18.T62's N9).
+`ptasm`'s (SPEC-CLI-42, and SPEC.md §9's formats; plan 0.3:E18.T62's N9).
 
 ## 2. The linker script
 

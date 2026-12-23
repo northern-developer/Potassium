@@ -25,6 +25,8 @@ requirements predate requirement IDs.
 | 0.3:E18.T62 | The interface, software and testing design review before 0.3.3's release | change | SPEC-SIM-2, SPEC-SIM-9, SPEC-BSP-1, SPEC-BSP-4, CLI-45 and the format-2 | test (`ptbsp-cli`, `ptsim-cli`, `test_machine_file`, `cli-options`, |  |
 | 0.3:E18.T63 | Interrupts and the SPRs' side effects in the generated targets | change | REQ-23; SPEC-SYS-3, SPEC-SYS-4, SPEC-SYS-9, SPEC-SEM-30, SPEC-SIM-19, SPEC-SIM-20, SPEC-SIM-21, SPEC-SIM-23 | test_machine_file; semantics-or1k; semantics-rv32i; semantics-rv32i-known; ptsim-cli; ptbsp-run-or1k-uart; ptbsp-run-rv32i-uart; ptbsp-run-rv32i-software; ptsim-qemu-model |  |
 | 0.3:E18.T64 | The board sets the CPU's reset address | change | REQ-23; SPEC-BRD-5, SPEC-SIM-19, SPEC-SIM-21 | test_machine_file; ptsim-cli; validate-kit; ptsim-qemu-model |  |
+| 0.3:E18.T69 | Man pages for ptbsp and ptsim, and installing register_qemu.py | change | SPEC-BSP-11, SPEC-SIM-24 (added) | man-page-generated; man-page-lint-ptbsp; man-page-lint-ptsim; install-finds-machines; ptsim-qemu-model |  |
+| 0.3:E21.T75 | The Best Practices badge in the README | change | none: the README | inspection (the README's badge line) |  |
 | 0.3:E25.T50 | Check stages: static checks first, the slowest checks at release | change | none: the project's checks, not ptasm | inspection; `verify.sh` runs below |  |
 | 0.3:E25.T68 | A --lint-only option in verify.sh | change | none: the project's own check | inspection and use: `--lint-only` failed on a planted clang-tidy |  |
 | 0.3:E25.T70 | Valgrind at the release tier only | change | none: the project's own check | inspection: `ctest -N -LE '^release$'` selects 160 of the `test` |  |
@@ -63,7 +65,7 @@ requirements predate requirement IDs.
 | 0.3:E7.A4 | A machine file's source extensions | change | SPEC-MF-95 (added); SPEC-CLI-8, SPEC-SRC-2 (changed) | test_cli | yes |
 | 0.3:E7.T1 | Settings: a default for every option | change | SPEC-CLI-34, SPEC-CLI-35, SPEC-CLI-36, SPEC-CLI-37, SPEC-CLI-38, SPEC-CLI-39, SPEC-CLI-40, SPEC-CLI-41 (added); SPEC-CLI-2, SPEC-CLI-3, SPEC-CLI-4, SPEC-CLI-7, SPEC-CLI-8, SPEC-CLI-9, SPEC-CLI-11, SPEC-CLI-18, SPEC-CLI-19, SPEC-CLI-20, SPEC-CLI-21, SPEC-CLI-22, SPEC-CLI-23, SPEC-CLI-24 (changed) | test_cli; cli-options; cli-errors-block-output; man-page-generated |  |
 | 0.3:E8.T1 | The survey and design review | change | none: it changes the plan, not ptasm | review with the user |  |
-| 0.3:E18.T44 | The system layer | change | SPEC-MF-96, SPEC-SEM-28, SPEC-SEM-29, SPEC-SYS-1, SPEC-SYS-2, SPEC-SYS-3, SPEC-SYS-4, SPEC-SYS-5, SPEC-SYS-6, SPEC-SYS-7, SPEC-CLI-43, SPEC-SEM-30, SPEC-SEM-31, SPEC-SYS-8 (added); SPEC-MF-42, SPEC-SEM-3, SPEC-SEM-10, SPEC-OUT-8 (changed) | test_machine_file; test_semantics; cli-options; semantics-or1k; semantics-rv32i; semantics-qemu-or1k; semantics-qemu-rv32i | yes |
+| 0.3:E18.T44 | The system layer | change | SPEC-MF-96, SPEC-SEM-28, SPEC-SEM-29, SPEC-SYS-1, SPEC-SYS-2, SPEC-SYS-3, SPEC-SYS-4, SPEC-SYS-5, SPEC-SYS-6, SPEC-SYS-7, SPEC-CLI-43, SPEC-SEM-30, SPEC-SEM-31, SPEC-SYS-8 (added); SPEC-MF-42, SPEC-SEM-3, SPEC-SEM-10, SPEC-OUT-8 (changed) | test_machine_file; test_semantics; cli-options; semantics-or1k; semantics-rv32i; semantics-qemu-or1k; semantics-qemu-rv32i; ptsim-qemu-model (the "Done when", from 0.3.3) | yes |
 
 ## 0.2.5
 

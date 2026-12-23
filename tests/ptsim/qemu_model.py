@@ -9,7 +9,7 @@ Usage: qemu_model.py PTASM PTSIM SOURCE QEMU_SOURCE WORK [GCC [GDB [LLDB
 SOURCE is ptasm's source tree; QEMU_SOURCE a QEMU source tree at the
 pinned commit, copied once into WORK/qemu (WORK/qemu is used as it is
 after that: delete WORK for a new QEMU). ptsim writes each target with
-its board; tests/ptsim/register_qemu.py adds it beside QEMU's own; one
+its board; scripts/register_qemu.py adds it beside QEMU's own; one
 build, WORK/build, holds all four system emulators. Its job count is
 CMAKE_BUILD_PARALLEL_LEVEL's, and CMAKE_C_COMPILER_LAUNCHER, when set,
 runs its compiler, as for ptasm's own build.
@@ -93,7 +93,7 @@ def build_qemu(qemu_source, work, here):
 
         shutil.copytree(qemu_source, qemu, symlinks=True, ignore=top_level)
     for target in TARGETS:
-        run([sys.executable, "-I", os.path.join(here, "register_qemu.py"), qemu, os.path.join(work, target["name"]),
+        run([sys.executable, "-I", os.path.normpath(os.path.join(here, "..", "..", "scripts", "register_qemu.py")), qemu, os.path.join(work, target["name"]),
              target["name"], target["beside"], target["emulator"], target["poison"]])
     emulators = [name for target in TARGETS for name in (target["emulator"], target["name"])]
     build = os.path.join(work, "build")

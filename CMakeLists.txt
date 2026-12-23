@@ -801,10 +801,11 @@ if(BUILD_TESTING)
             set_tests_properties(gcc-unwind-${target} PROPERTIES LABELS compiler)
         endforeach()
     endif()
-    # The man page is what scripts/gen-man.py writes from SPEC section 1
-    # (plan 0.2:E4.A8), and groff reads it without a warning.
+    # The man pages are what scripts/gen-man.py writes from each tool's SPEC
+    # section 1 (plan 0.2:E4.A8, 0.3:E18.T69), and groff reads each without a
+    # warning.
     if(Python3_FOUND)
-        # SPEC-CLI-32
+        # SPEC-CLI-32, SPEC-BSP-11, SPEC-SIM-24
         add_test(NAME man-page-generated
                  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen-man.py --check)
     endif()
@@ -813,6 +814,12 @@ if(BUILD_TESTING)
         add_test(NAME man-page-lint
                  COMMAND ${PTASM_GROFF} -man -ww -z ${CMAKE_CURRENT_SOURCE_DIR}/docs/ptasm.1)
         set_tests_properties(man-page-lint PROPERTIES FAIL_REGULAR_EXPRESSION "warning|error")
+        foreach(tool ptbsp ptsim)
+            # SPEC-BSP-11, SPEC-SIM-24
+            add_test(NAME man-page-lint-${tool}
+                     COMMAND ${PTASM_GROFF} -man -ww -z ${CMAKE_CURRENT_SOURCE_DIR}/docs/${tool}.1)
+            set_tests_properties(man-page-lint-${tool} PROPERTIES FAIL_REGULAR_EXPRESSION "warning|error|can't open")
+        endforeach()
     endif()
     # AMD64.json is what scripts/gen-amd64.py writes.
     if(Python3_FOUND)
@@ -1273,7 +1280,9 @@ install(TARGETS ptasm ptbsp ptsim RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} CO
 install(DIRECTORY machines/ DESTINATION ${CMAKE_INSTALL_DATADIR}/ptasm/machines COMPONENT ptasm
         FILES_MATCHING PATTERN "*.json" PATTERN "*.start.asm" PATTERN "*.trap.asm")
 install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ptasm COMPONENT ptasm)
-install(FILES docs/ptasm.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1 COMPONENT ptasm)
+install(FILES docs/ptasm.1 docs/ptbsp.1 docs/ptsim.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1 COMPONENT ptasm)
+# The step that puts ptsim's target into a QEMU tree (plan 0.3:E18.T69).
+install(PROGRAMS scripts/register_qemu.py DESTINATION ${CMAKE_INSTALL_DATADIR}/ptasm COMPONENT ptasm)
 if(BUILD_TESTING)
     # SPEC-BSP-1, SPEC-BSP-2
     add_test(NAME ptbsp-cli
@@ -1542,7 +1551,7 @@ if(BUILD_TESTING)
         endif()
         # The checks of the repository's own files, which need no build:
         # scripts/verify.sh runs them first.
-        if(ptasm_test MATCHES "^(cpu-json-schema|ticket-tracker-in-sync|sbom-in-sync|spec-trace|trace-self-test|change-record|compliance-map|records-self-test|man-page-generated|man-page-lint|amd64-json-generated|citation-version)$")
+        if(ptasm_test MATCHES "^(cpu-json-schema|ticket-tracker-in-sync|sbom-in-sync|spec-trace|trace-self-test|change-record|compliance-map|records-self-test|man-page-generated|man-page-lint|man-page-lint-ptbsp|man-page-lint-ptsim|amd64-json-generated|citation-version)$")
             list(APPEND ptasm_labels static)
         endif()
         string(TOLOWER "${ptasm_test}" ptasm_lower)

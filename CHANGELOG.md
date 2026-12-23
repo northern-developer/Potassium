@@ -14,7 +14,7 @@ entry in `docs/KNOWN_DEFECTS.md`. Changes to the listing alone are
 marked as such; new features that only accept what was an error aren't
 listed.
 
-## [0.3.3] -- unreleased
+## [0.3.3] -- 2026-12-23
 
 ### Added
 - **Signed release files**: each file of a GitHub Release, from 0.3.1,
@@ -50,7 +50,7 @@ listed.
   `or1ka`). (0.3:E18.T58)
 - **`or1ka` builds in QEMU**: with `--board`, `ptsim` writes the board
   from its board file, with QEMU's own devices, and QEMU's configuration;
-  `tests/ptsim/register_qemu.py` adds the target beside `or1k`. The
+  `register_qemu.py` adds the target beside `or1k`. The
   three-way check, `ctest -L qemu-model` (at release, or with
   `-DPTASM_QEMU_MODEL=ON`), runs the OR1K semantics programs and GCC's
   output on the semantics tester, QEMU's `or1k` and `or1ka`.
@@ -94,6 +94,11 @@ listed.
   leaves it to the implementation; `riscv-virt` resets at `ram`, and
   `riscv32a` starts there as QEMU's own `virt` reaches it. The kit's
   layout check finds `_start` there. (0.3:E18.T64)
+- **Man pages for `ptbsp` and `ptsim`**, `ptbsp.1` and `ptsim.1`,
+  generated from their specifications' command lines as `ptasm.1` is,
+  and installed beside it; `register_qemu.py`, which puts `ptsim`'s
+  target into a QEMU source tree, installed in `share/ptasm/`.
+  (0.3:E18.T69)
 
 ### Changed
 - **The compilers ptasm needs are named and checked** (0.3:E25.T72): GCC 13

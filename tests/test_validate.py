@@ -119,6 +119,17 @@ expect("0.2.5 has only KD-13", newest == ["KD-" + "13"], newest)
 expect("0.3.1 has none of them", validate_module.unresolved_defects((0, 3, 1)) == [],
        validate_module.unresolved_defects((0, 3, 1)))
 
+# A cached tool that is a file, not a program (QEMU's decodetree.py and an
+# insns.decode, which the tests read), is named, not run: its path, and an
+# error naming it, would otherwise reach the published report.
+with tempfile.TemporaryDirectory() as folder:
+    data = pathlib.Path(folder) / "insns.decode"
+    data.write_text("# a decode file\n", encoding="utf-8")
+    found = validate_module.versions(sys.argv[1], {"PTASM_QEMU_OR1K_DECODE": str(data)})
+    entry = found.get("PTASM_QEMU_OR1K_DECODE", "")
+    expect("a file that isn't a program is named, not run",
+           entry.startswith("insns.decode: ") and folder not in entry and "Errno" not in entry, entry)
+
 # The layout check finds _start at the board's reset address, where the board
 # gives one (plan 0.3:E18.T64), else at the load region's base.
 validate_module.read_elf = lambda elf: ([], {"_start": 0x80000000}, b"")

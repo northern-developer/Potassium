@@ -11,4 +11,5 @@ The open items of 0.3:E9, under a number unique in the project; its goal and his
 ## Tickets
 
 - E21.T45: Public CI and the release page -- In progress (2026-12-22)
+- E21.T75: The Best Practices badge in the README -- Completed (2026-12-22) -- the badge after the License badge in the README
 

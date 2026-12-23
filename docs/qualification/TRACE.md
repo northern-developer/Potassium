@@ -34,10 +34,10 @@ checks that it is current (`spec-trace`).
 | REQ-17 | A command line for builds | CLI | 45: 45 tested |
 | REQ-18 | Views of a machine file for its review | CLI, OUT | 60: 60 tested |
 | REQ-19 | Its limits stated | LIM | 8: 7 tested, 1 by inspection |
-| REQ-20 | Board support from the same files | SPEC-BSP-1, SPEC-BSP-2, SPEC-BSP-3, SPEC-BSP-4, SPEC-BSP-5, SPEC-BSP-6 | 6: 6 tested |
+| REQ-20 | Board support from the same files | SPEC-BSP-1, SPEC-BSP-2, SPEC-BSP-3, SPEC-BSP-4, SPEC-BSP-5, SPEC-BSP-6, SPEC-BSP-11 | 7: 7 tested |
 | REQ-21 | Start-up code from the board | SPEC-BSP-7, SPEC-BSP-8 | 2: 2 tested |
 | REQ-22 | A trap entry from the system file | SPEC-BSP-9, SPEC-BSP-10 | 2: 2 tested |
-| REQ-23 | An emulator's decoder from the same file | SPEC-SIM-1, SPEC-SIM-2, SPEC-SIM-3, SPEC-SIM-4, SPEC-SIM-5, SPEC-SIM-6, SPEC-SIM-7, SPEC-SIM-8, SPEC-SIM-9, SPEC-SIM-10, SPEC-SIM-11, SPEC-SIM-12, SPEC-SIM-13, SPEC-SIM-14, SPEC-SIM-15, SPEC-SIM-16, SPEC-SIM-17, SPEC-SIM-18, SPEC-SIM-19, SPEC-SIM-20, SPEC-SIM-21, SPEC-SIM-22, SPEC-SIM-23 | 23: 22 tested, 1 by inspection |
+| REQ-23 | An emulator's decoder from the same file | SPEC-SIM-1, SPEC-SIM-2, SPEC-SIM-3, SPEC-SIM-4, SPEC-SIM-5, SPEC-SIM-6, SPEC-SIM-7, SPEC-SIM-8, SPEC-SIM-9, SPEC-SIM-10, SPEC-SIM-11, SPEC-SIM-12, SPEC-SIM-13, SPEC-SIM-14, SPEC-SIM-15, SPEC-SIM-16, SPEC-SIM-17, SPEC-SIM-18, SPEC-SIM-19, SPEC-SIM-20, SPEC-SIM-21, SPEC-SIM-22, SPEC-SIM-23, SPEC-SIM-24 | 24: 23 tested, 1 by inspection |
 
 ## Architecture
 
@@ -76,7 +76,7 @@ checks that it is current (`spec-trace`).
 
 ## SPEC's requirements
 
-411 requirements: 406 tested, 5 by inspection.
+413 requirements: 408 tested, 5 by inspection.
 
 ## CLI
 
@@ -545,6 +545,7 @@ checks that it is current (`spec-trace`).
 | SPEC-BSP-8 | A template gives a reset entry that reaches `_start` (SPEC-BSP-4), a global `_start` an... | `CMakeLists.txt`: ${name}; `tests/ptbsp/run.cmake` |
 | SPEC-BSP-9 | After the start-up code, `start.asm` holds the trap entry: a comment naming the templat... | `CMakeLists.txt`: ${name}; `tests/ptbsp/cli.cmake` |
 | SPEC-BSP-10 | **The frame** (constants in `board.inc`, so an assembly or C handler uses the offsets),... | `CMakeLists.txt`: ${name}; `tests/ptbsp/cli.cmake` |
+| SPEC-BSP-11 | The man page, `docs/ptbsp.1`, is this section, written by `scripts/gen-man.py` and inst... | `CMakeLists.txt`: man-page-generated; `CMakeLists.txt`: man-page-lint-${tool} |
 
 ## SIM
 
@@ -573,3 +574,4 @@ checks that it is current (`spec-trace`).
 | SPEC-SIM-21 | **The registers**: those only the system file knows, in a space, are kept in the state... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-decode-qemu; `tests/ptsim/cli.cmake` |
 | SPEC-SIM-22 | **The target description** (plan 0.3:E18.T18): with the machine file's `debug.gdb` (SPE... | `tests/ptsim/cli.cmake` |
 | SPEC-SIM-23 | **Interrupts** (plan 0.3:E18.T63): each of the system file's interrupt inputs without a... | `CMakeLists.txt`: ptsim-decode-qemu |
+| SPEC-SIM-24 | The man page, `docs/ptsim.1`, is this section, written by `scripts/gen-man.py` and inst... | `CMakeLists.txt`: man-page-generated; `CMakeLists.txt`: man-page-lint-${tool} |

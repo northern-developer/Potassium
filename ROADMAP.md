@@ -56,7 +56,7 @@ What is released when; each release's README has the detail.
 | **0.2.5** | **The documentation release**, the end of 0.2: everything tool qualification needs (0.2:E13), the API documentation (E13.A8), RV32I's privileged instructions (E3.A14), the work products by Automotive SPICE 4.0 (E14) | published 2026-12-03 |
 | 0.3.1 | The layers: 0.3's design pass, the command line's settings, the machine file's system and board layers, and board support (`ptbsp`'s start-up code, linker scripts, vectors) | published 2026-12-07 |
 | 0.3.2 | The plan and its checks: work IDs unique per project, every C++ target linted | published 2026-12-11 |
-| 0.3.3 | The generated QEMU model | planned |
+| 0.3.3 | The generated QEMU model | published 2026-12-23 |
 | 0.3.4 | Renode; RISC-V's Ibex as the first CPU checked three ways | planned |
 | 0.3.5 | The Ghidra processor module; ARMv6-M | planned |
 | 0.4 | The LLVM backend (`ptllvm`) | planned |

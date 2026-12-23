@@ -47,6 +47,7 @@ import argparse
 import datetime
 import importlib.util
 import json
+import os
 import pathlib
 import platform
 import re
@@ -137,7 +138,10 @@ def versions(ptasm, cache):
             found[key] = f"{cache[key]}: {version_of(cache[key])}"
     for key, value in sorted(cache.items()):
         if key.startswith("PTASM_") and pathlib.Path(value).is_file() and value != ptasm:
-            found[key] = f"{pathlib.Path(value).name}: {version_of(value)}"
+            # A file the tests read, not run (QEMU's decodetree.py, an insns.decode),
+            # has no version to ask for.
+            runs = os.access(value, os.X_OK)
+            found[key] = f"{pathlib.Path(value).name}: {version_of(value) if runs else '(a file the tests read)'}"
     return found
 
 

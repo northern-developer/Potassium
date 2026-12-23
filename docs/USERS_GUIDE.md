@@ -412,9 +412,10 @@ RV32I's (`tests/ptsim/qemu_model.py`; QEMU 11.1).
    board, the machine file it names and that file's system file, and
    writes the target's folder. Its name is your CPU's `cpuName` in lower
    case with `a` after it (`or1ka`), or `--name NAME`.
-2. **Add it to a copy of QEMU's source.** From ptasm's source tree,
-   `python3 tests/ptsim/register_qemu.py QEMU_SOURCE DIR NAME BESIDE
-   [EMULATOR [POISON]]` copies the files where QEMU keeps a target's and
+2. **Add it to a copy of QEMU's source.** `register_qemu.py
+   QEMU_SOURCE DIR NAME BESIDE [EMULATOR [POISON]]`, installed in
+   `share/ptasm/` beside the machine files (in ptasm's source tree,
+   `scripts/register_qemu.py`), copies the files where QEMU keeps a target's and
    adds NAME to QEMU's lists beside a reference target's: BESIDE is that
    target's folder, EMULATOR its system emulator's name (BESIDE unless
    given) and POISON its `TARGET_` macro in `poison.h` (BESIDE in
