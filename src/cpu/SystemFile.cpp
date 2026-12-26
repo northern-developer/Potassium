@@ -61,6 +61,30 @@ const Value* findAnyCase(const std::map<std::string, Value>& names, const std::s
 	return found == names.end() ? nullptr : &found->second;
 }
 
+// The applied model's own reset values and misaligned access, over the
+// file's (SPEC-SYS-7); a base model's entry isn't inherited.
+void applyModel(System& system, const std::string& model) {
+	auto const own = system.models.find(model);
+	if (own == system.models.end()) {
+		return;
+	}
+	for (const auto& [name, value] : own->second.reset) {
+		if (upper(name) == "PC") {
+			system.resetPc = value;
+			system.hasResetPc = true;
+			continue;
+		}
+		for (auto& [written, entry] : system.registers) {
+			if (upper(written) == upper(name)) {
+				entry.reset = value;
+			}
+		}
+	}
+	if (own->second.misaligned) {
+		system.misaligned = *own->second.misaligned;
+	}
+}
+
 // {"trap": name}: the exception's name; nothing for any other value.
 std::optional<std::string> trapOf(const Json& value) {
 	if (value.is_object() && value.size() == 1 && value.contains("trap") && value.at("trap").is_string()) {
@@ -1017,7 +1041,9 @@ std::string systemPathFor(const std::string& cpuPath) {
 }
 
 System loadSystem(const nlohmann::json& json, const LoadedCpu& cpu, const std::string& name, Problems& problems) {
-	return Reader(cpu, problems).run(json, name);
+	System system = Reader(cpu, problems).run(json, name);
+	applyModel(system, cpu.model);
+	return system;
 }
 
 std::optional<System> loadSystemFile(const std::string& cpuPath, const LoadedCpu& cpu, Diagnostics& diagnostics) {

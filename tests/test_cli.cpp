@@ -293,9 +293,13 @@ TEST_CASE("Cli: --list-machines needs no source; every folder is listed, the sou
     listMachines(out);
     const std::string text = out.str();
     CHECK(text.find("installed: ") != std::string::npos);
+#ifdef PTASM_SOURCE_TREE_LOOKUP
     auto const tree = text.find("source tree: ");
     REQUIRE(tree != std::string::npos);
     CHECK(text.find("\n  RV32I", tree) != std::string::npos);
+#else
+    CHECK(text.find("source tree: ") == std::string::npos);
+#endif
     CHECK(text.find("machine_schema") == std::string::npos); // not a machine file
 }
 

@@ -2,9 +2,12 @@
 #include "DecodeTree.h"
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -32,12 +35,26 @@ struct Pattern {
     std::string bits;
     std::vector<int> segment;
     std::set<std::string> fields;
+    std::set<std::string> nonzero; ///< operand fields whose 0 is reserved
 };
 
 // A field is written in the pattern itself (`rD:5`) when it is one piece
 // whose value starts at bit 0; otherwise it is a `%field` of its own.
 bool isInline(const ptasm::FieldDef& field) {
-    return field.pieces.size() == 1 && field.pieces.front().valueLsb == 0;
+    return field.pieces.size() == 1 && field.pieces.front().valueLsb == 0 && !field.registerClass;
+}
+
+// The bits a pattern fixes, and their values.
+std::pair<uint32_t, uint32_t> fixedBits(const Pattern& pattern) {
+    uint32_t mask = 0;
+    uint32_t value = 0;
+    for (size_t bit = 0; bit < pattern.bits.size() && bit < std::numeric_limits<uint32_t>::digits; ++bit) {
+        if (pattern.bits[bit] == '0' || pattern.bits[bit] == '1') {
+            mask |= 1U << bit;
+            value |= (pattern.bits[bit] == '1' ? 1U : 0U) << bit;
+        }
+    }
+    return {mask, value};
 }
 
 bool isSigned(const ptasm::FieldDef& field) { return field.isSigned || field.build == ptasm::Build::pcrel; }
@@ -54,6 +71,9 @@ std::string patternName(const std::string& mnemonic) {
 // Whether every instruction `wide` matches, `narrow` matches too: each bit
 // `wide` fixes, `narrow` fixes the same way.
 bool covers(const Pattern& wide, const Pattern& narrow) {
+    if (wide.bits.size() != narrow.bits.size()) {
+        return false;
+    }
     for (size_t bit = 0; bit < wide.bits.size(); ++bit) {
         char const fixed = wide.bits[bit];
         if ((fixed == '0' || fixed == '1') && narrow.bits[bit] != fixed) {
@@ -61,6 +81,12 @@ bool covers(const Pattern& wide, const Pattern& narrow) {
         }
     }
     return true;
+}
+
+// `wide` takes `narrow`'s place: a reserved 0 stays one only if `narrow`
+// reserves it too (C.NOP's immediate is 0, which C.NOP's other form refuses).
+void absorb(Pattern& wide, const Pattern& narrow) {
+    std::erase_if(wide.nonzero, [&](const std::string& field) { return !narrow.nonzero.contains(field); });
 }
 
 // What a bit of a pattern is: its character, and the run it belongs to.
@@ -78,7 +104,6 @@ public:
     std::optional<Pattern> pattern(const std::string& where, const ptasm::Encoding& encoding);
     std::string fieldDefinition(const std::string& name);
     [[nodiscard]] std::string line(const std::string& name, const Pattern& pattern) const;
-    [[nodiscard]] int width() const { return bits; }
 
 private:
     bool fits(const std::string& where, const ptasm::Encoding& encoding);
@@ -92,11 +117,11 @@ private:
 
     const ptasm::InstructionSet* isa;
     Problems* problems;
-    int bits = 0; ///< the instruction width, from the first form
+    int bits = 0; ///< the width of the form in hand
 };
 
 // Whether the form can be one decodetree pattern: fields, not bytes; no
-// optional byte; the width of the first.
+// optional byte.
 bool Writer::fits(const std::string& where, const ptasm::Encoding& encoding) {
     if (!encoding.bytes.empty()) {
         problem(where, "written as bytes, so its reserved bits aren't known; write it with fields");
@@ -106,13 +131,7 @@ bool Writer::fits(const std::string& where, const ptasm::Encoding& encoding) {
         problem(where, "an optional byte makes its length vary; decodetree's are fixed");
         return false;
     }
-    int const size = encoding.format.size * kBitsPerByte;
-    if (bits == 0) {
-        bits = size;
-    } else if (size != bits) {
-        problem(where, std::to_string(size) + " bits, where the first form has " + std::to_string(bits));
-        return false;
-    }
+    bits = encoding.format.size * kBitsPerByte;
     return true;
 }
 
@@ -171,7 +190,8 @@ std::optional<Pattern> Writer::pattern(const std::string& where, const ptasm::En
     }
     Pattern pattern{.bits = std::string(static_cast<size_t>(bits), kUnclaimed),
                     .segment = std::vector<int>(static_cast<size_t>(bits), -1),
-                    .fields = {}};
+                    .fields = {},
+                    .nonzero = {}};
     int segment = 0;
     claimRanges(pattern, encoding.format.zeros, '0', segment, where);
     claimRanges(pattern, encoding.format.ignored, '-', segment, where);
@@ -181,6 +201,11 @@ std::optional<Pattern> Writer::pattern(const std::string& where, const ptasm::En
     if (pattern.bits.find(kUnclaimed) != std::string::npos) {
         problem(where, "a bit belongs to no field or reserved range");
         return std::nullopt;
+    }
+    for (const std::string& name : encoding.nonzero) {
+        if (pattern.fields.contains(name)) {
+            pattern.nonzero.insert(name);
+        }
     }
     return pattern;
 }
@@ -231,7 +256,7 @@ bool Writer::writeInline(std::ostringstream& text, const Pattern& pattern, int& 
 std::string Writer::line(const std::string& name, const Pattern& pattern) const {
     std::ostringstream text;
     text << name;
-    int bit = bits - 1;
+    int bit = static_cast<int>(pattern.bits.size()) - 1;
     while (bit >= 0) {
         text << ' ';
         if (writeInline(text, pattern, bit)) {
@@ -262,10 +287,22 @@ std::vector<std::pair<Pattern, const ptasm::Form*>> candidatePatterns(
         }
         std::optional<Pattern> found =
             writer.pattern("instruction '" + mnemonic + "' form '" + ptasm::formText(form) + "'", encoding);
-        if (!found || std::ranges::any_of(kept, [&](const auto& other) { return covers(other.first, *found); })) {
+        if (!found) {
             continue;
         }
-        std::erase_if(kept, [&](const auto& other) { return covers(*found, other.first); });
+        auto const wider =
+            std::ranges::find_if(kept, [&](const auto& other) { return covers(other.first, *found); });
+        if (wider != kept.end()) {
+            absorb(wider->first, *found);
+            continue;
+        }
+        std::erase_if(kept, [&](const auto& other) {
+            bool const covered = covers(*found, other.first);
+            if (covered) {
+                absorb(*found, other.first);
+            }
+            return covered;
+        });
         kept.emplace_back(*found, &form);
     }
     return kept;
@@ -317,15 +354,34 @@ std::vector<Kept> keptPatterns(const ptasm::InstructionSet& isa, Writer& writer,
     return patterns;
 }
 
-} // namespace
+// Each pattern's group: those of which one covers another share a number.
+std::vector<size_t> groups(const std::vector<const Kept*>& patterns) {
+    std::vector<size_t> group(patterns.size());
+    for (size_t index = 0; index < group.size(); ++index) {
+        group[index] = index;
+    }
+    for (size_t one = 0; one < patterns.size(); ++one) {
+        for (size_t two = 0; two < one; ++two) {
+            const Pattern& left = patterns[one]->pattern;
+            const Pattern& right = patterns[two]->pattern;
+            if (fixedBits(left) != fixedBits(right) && (covers(left, right) || covers(right, left))) {
+                size_t const from = group[one];
+                size_t const into = group[two];
+                std::ranges::replace(group, from, into);
+            }
+        }
+    }
+    return group;
+}
 
-std::string decodeTree(const LoadedCpu& cpu, const std::string& source, Problems& problems) {
-    const ptasm::InstructionSet& isa = cpu.cpu.isa();
-    Writer writer(isa, problems);
-    std::vector<Kept> const patterns = keptPatterns(isa, writer, problems);
+// One width's file. Patterns one of which covers another are a group, the
+// more specific first: its trans_ refuses a reserved word, and decodetree
+// then tries the next.
+std::string decodeFile(const ptasm::InstructionSet& isa, Writer& writer, const std::vector<const Kept*>& patterns,
+                       int width, const std::string& source) {
     std::set<std::string> separate;
-    for (const Kept& kept : patterns) {
-        for (const std::string& field : kept.pattern.fields) {
+    for (const Kept* kept : patterns) {
+        for (const std::string& field : kept->pattern.fields) {
             if (!isInline(*isa.field(field))) {
                 separate.insert(field);
             }
@@ -336,7 +392,7 @@ std::string decodeTree(const LoadedCpu& cpu, const std::string& source, Problems
          << "# SPDX-License-Identifier: MIT\n"
          << "# The machine file it was written from keeps its own licence.\n"
          << "#\n"
-         << "# " << writer.width() << "-bit instructions.\n";
+         << "# " << width << "-bit instructions.\n";
     if (!separate.empty()) {
         text << '\n';
         for (const std::string& field : separate) {
@@ -344,10 +400,51 @@ std::string decodeTree(const LoadedCpu& cpu, const std::string& source, Problems
         }
     }
     text << '\n';
-    for (const Kept& kept : patterns) {
-        text << writer.line(kept.name, kept.pattern) << '\n';
+    std::vector<size_t> const group = groups(patterns);
+    std::set<size_t> written;
+    for (size_t index = 0; index < patterns.size(); ++index) {
+        if (!written.insert(group[index]).second) {
+            continue;
+        }
+        std::vector<const Kept*> members;
+        for (size_t member = index; member < patterns.size(); ++member) {
+            if (group[member] == group[index]) {
+                members.push_back(patterns[member]);
+            }
+        }
+        if (members.size() == 1) {
+            text << writer.line(members.front()->name, members.front()->pattern) << '\n';
+            continue;
+        }
+        std::ranges::stable_sort(members, std::ranges::greater{}, [](const Kept* kept) {
+            return std::popcount(fixedBits(kept->pattern).first);
+        });
+        text << "{\n";
+        for (const Kept* kept : members) {
+            text << "  " << writer.line(kept->name, kept->pattern) << '\n';
+        }
+        text << "}\n";
     }
     return text.str();
+}
+
+} // namespace
+
+std::map<std::string, std::string> decodeTrees(const LoadedCpu& cpu, const std::string& source, Problems& problems) {
+    const ptasm::InstructionSet& isa = cpu.cpu.isa();
+    Writer writer(isa, problems);
+    std::vector<Kept> const patterns = keptPatterns(isa, writer, problems);
+    std::map<int, std::vector<const Kept*>> widths;
+    for (const Kept& kept : patterns) {
+        widths[static_cast<int>(kept.pattern.bits.size())].push_back(&kept);
+    }
+    std::map<std::string, std::string> files;
+    for (const auto& [width, members] : widths) {
+        std::string const name =
+            width == widths.rbegin()->first ? "insns.decode" : "insns" + std::to_string(width) + ".decode";
+        files[name] = decodeFile(isa, writer, members, width, source);
+    }
+    return files;
 }
 
 std::vector<DecodedInstruction> decodedInstructions(const LoadedCpu& cpu, Problems& problems) {
@@ -355,8 +452,11 @@ std::vector<DecodedInstruction> decodedInstructions(const LoadedCpu& cpu, Proble
     Writer writer(isa, problems);
     std::vector<DecodedInstruction> decoded;
     for (const Kept& kept : keptPatterns(isa, writer, problems)) {
+        auto const [mask, value] = fixedBits(kept.pattern);
         decoded.push_back({.pattern = kept.name, .mnemonic = kept.mnemonic, .form = *kept.form,
-                           .encoding = &isa.formsMap(kept.mnemonic)->at(*kept.form), .width = writer.width()});
+                           .encoding = &isa.formsMap(kept.mnemonic)->at(*kept.form),
+                           .width = static_cast<int>(kept.pattern.bits.size()), .nonzero = kept.pattern.nonzero,
+                           .fixedMask = mask, .fixedValue = value});
     }
     return decoded;
 }

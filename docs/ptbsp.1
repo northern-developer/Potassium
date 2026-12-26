@@ -4,14 +4,14 @@
 ptbsp \- board support from a board file: what a program needs to start on the board
 .SH SYNOPSIS
 .nf
-ptbsp \-\-board BOARD \-o DIR [\-\-diagnostics\-format FORMAT] [\-\-fatal\-warnings]
+ptbsp \-\-board BOARD \-o DIR [\-\-renode\-cpu NAME] [\-\-diagnostics\-format FORMAT] [\-\-fatal\-warnings]
 ptbsp \-\-version
 ptbsp \-\-help
 .fi
 .SH DESCRIPTION
 \fBptbsp --board BOARD -o DIR\fR. \fBBOARD\fR is a board file: a bare name is \fB<name>.board.json\fR, looked up in the folders a bare \fB-m\fR name is (\fB$PTASM_MACHINES\fR, the installed folder, the source tree's); anything with a \fB/\fR, or ending \fB.json\fR, is a path. The board is checked first, as \fBptasm --check-board\fR checks it (its processor's machine and system files and \fBdevices.json\fR, all beside it), and each problem is reported at the file it is in, as \fBptbsp\fR's; with any error (a warning too, with \fB--fatal-warnings\fR) nothing is written and the run exits 1. Otherwise \fBDIR\fR is made if it isn't there, each file \fBptbsp\fR writes goes into it under a fixed name, and the run exits 0.
 .PP
-\fB--version\fR prints \fBptbsp\fR and its version, the same as \fBptasm\fR's, and \fB-h\fR/\fB--help\fR the usage; each then exits 0. \fB--board\fR and \fB-o\fR are both required. \fB--diagnostics-format\fR and \fB--fatal-warnings\fR are \fBptasm\fR's (SPEC-CLI-42, and SPEC \(sc9's formats; plan 0.3:E18.T62's N9).
+\fB--version\fR prints \fBptbsp\fR and its version, the same as \fBptasm\fR's, and \fB-h\fR/\fB--help\fR the usage; each then exits 0. \fB--board\fR and \fB-o\fR are both required. \fB--diagnostics-format\fR and \fB--fatal-warnings\fR are \fBptasm\fR's (SPEC-CLI-42, and SPEC \(sc9's formats; plan 0.3:E18.T62's N9). \fB--renode-cpu NAME\fR names the Renode CPU class the platform's CPU is, instead of Renode's own for the processor (SPEC-BSP-12).
 .SH ENVIRONMENT
 .TP
 \fBPTASM_MACHINES\fR

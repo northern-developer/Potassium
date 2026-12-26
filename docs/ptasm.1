@@ -18,7 +18,7 @@ The machine file, not the assembler, gives the instructions, their encodings and
 Source file to assemble. Required (except \fB-I\fR).
 .TP
 \fB\-m\fR, \fB\-\-machine\fR
-machine file: a bare name is looked up as \fB<name>.json\fR (\fB.json\fR appended if missing) in \fB$PTASM_MACHINES\fR, then the installed \fBshare/ptasm/machines\fR beside the binary's \fBbin/\fR, then the source tree's \fBmachines/\fR; the first folder that has it wins. Anything containing \fB/\fR, or absolute, is used as a path. \fBptasm-settings\fR names the settings file, never a machine. Required, unless the settings file gives a default (SPEC \(sc1.1).
+machine file: a bare name is looked up as \fB<name>.json\fR (\fB.json\fR appended if missing) in \fB$PTASM_MACHINES\fR, then the installed \fBshare/ptasm/machines\fR beside the binary's \fBbin/\fR, then, in a development build only, the source tree's \fBmachines/\fR (a release build, the \fBrelease\fR preset, leaves that folder out, so its binaries hold no path of the machine that built them); the first folder that has it wins. Anything containing \fB/\fR, or absolute, is used as a path. \fBptasm-settings\fR names the settings file, never a machine. Required, unless the settings file gives a default (SPEC \(sc1.1).
 .TP
 \fB\-\-model\fR \fINAME\fR
 Apply the machine file's model \fBNAME\fR in place of its \fBdefaultModel\fR (SPEC \(sc6.1); the file's \fBcpuName\fR applies its globals alone. An instruction from a model not applied is then unknown, as with GCC's and LLVM's \fB-mcpu\fR. A name that is neither a model nor the \fBcpuName\fR is an error; \fB--model default\fR is the \fBdefaultModel\fR itself. Default: the file's \fBdefaultModel\fR.
@@ -99,7 +99,7 @@ Also write a make rule naming the files the run read: \fBoutput: source machine-
 With \fB-MD\fR: the rule's file; \fB-\fR for stdout. Without \fB-MD\fR it is an error, and \fB-MD\fR with \fB-o -\fR needs it. Default: the output's path with its extension replaced by \fB.d\fR.
 .TP
 \fB\-\-list\-machines\fR
-Print each folder a bare \fB-m\fR name is looked up in, in order (\fB$PTASM_MACHINES\fR if set, the installed folder, the source tree's), marked "(not found)" if missing, then the machine files in it (those with a \fBcpuName\fR, after their includes are merged, SPEC \(sc6.1), each with its \fBcpuName\fR; a name an earlier folder already has is marked "(shadowed by ...)". Then exit; no source needed.
+Print each folder a bare \fB-m\fR name is looked up in, in order (\fB$PTASM_MACHINES\fR if set, the installed folder, the source tree's in a development build), marked "(not found)" if missing, then the machine files in it (those with a \fBcpuName\fR, after their includes are merged, SPEC \(sc6.1), each with its \fBcpuName\fR; a name an earlier folder already has is marked "(shadowed by ...)". Then exit; no source needed.
 .TP
 \fB\-\-fatal\-warnings\fR
 Every warning is an error: nothing is written and the run exits 1 (SPEC \(sc9.1). With \fB-w\fR it is an error. \fB--no-fatal-warnings\fR undoes a default (SPEC \(sc1.1). Default: off.

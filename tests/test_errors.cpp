@@ -36,10 +36,10 @@ TEST_CASE("An unknown mnemonic is an error, or a warning with -w") {
     const std::string base = PTASM_SOURCE_DIR;
     std::string diagnosticsText;
     assembleText(".ORG 0\n    NOPE R1\n", base + "/machines/TESTCPU-0.json", diagnosticsText);
-    CHECK(diagnosticsText == "test.asm:2: error: 'NOPE' isn't an instruction of TESTCPU-0 (coverage fixture -- not a real CPU, see examples/TESTCPU-0.asm) eMachine:0\n");
+    CHECK(diagnosticsText == "test.asm:2: error: 'NOPE' isn't an instruction of TESTCPU-0 (an invented CPU for tests and demos) eMachine:0\n");
 
     assembleText(".ORG 0\n    NOPE R1\n", base + "/machines/TESTCPU-0.json", diagnosticsText, {.warnOnly = true});
-    CHECK(diagnosticsText == "test.asm:2: warning: 'NOPE' isn't an instruction of TESTCPU-0 (coverage fixture -- not a real CPU, see examples/TESTCPU-0.asm) eMachine:0\n");
+    CHECK(diagnosticsText == "test.asm:2: warning: 'NOPE' isn't an instruction of TESTCPU-0 (an invented CPU for tests and demos) eMachine:0\n");
 }
 
 // SPEC-SRC-25, SPEC-ELF-22, SPEC-DIAG-7

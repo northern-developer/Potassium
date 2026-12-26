@@ -27,7 +27,9 @@ std::vector<MachineFolder> machineFolders() {
 		folders.push_back(
 		    {.label = "installed", .path = (binary.parent_path().parent_path() / "share" / "ptasm" / "machines").string()});
 	}
+#ifdef PTASM_SOURCE_DIR
 	folders.push_back({.label = "source tree", .path = std::string(PTASM_SOURCE_DIR) + "/machines"});
+#endif
 	return folders;
 }
 
@@ -46,8 +48,11 @@ std::string resolveMachinePath(const std::string& value) {
 			return (std::filesystem::path(folder.path) / name).string();
 		}
 	}
-	// Not found anywhere: name it in the last folder, the source tree's, so
-	// the error says what was looked for.
+	// Not found anywhere: name it in the last folder, so the error says what
+	// was looked for; with no folder at all, the bare file name.
+	if (folders.empty()) {
+		return name;
+	}
 	return (std::filesystem::path(folders.back().path) / name).string();
 }
 

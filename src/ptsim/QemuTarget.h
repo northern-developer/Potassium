@@ -14,6 +14,7 @@
 #include "ptasm/cpu/SystemFile.h"
 
 #include "DecodeTree.h"
+#include "Emulator.h"
 #include "ptasm/util/Bits.h"
 #include "ptasm/util/Text.h"
 
@@ -92,7 +93,11 @@ struct QemuTarget {
     std::string cpuName; ///< the machine file's
     int regCount{}; ///< general registers R0 to R<regCount-1>
     int regBits{}; ///< their width
-    int insnBits{}; ///< the instructions' width
+    int insnBits{}; ///< the widest instructions' width
+    int shortBits{}; ///< the narrower width of a CPU with two; 0 with one
+    /// With two widths, the bits of an instruction's first halfword that are
+    /// all 1 in a 32-bit instruction only; 0 when no such rule exists.
+    uint32_t longMask = 0;
     bool bigEndian = false; ///< the byte order of numbers in memory
     bool relAfter = false; ///< a pcrel field counts from the next instruction
     std::map<int, int64_t> constants; ///< a general register that reads as a constant (OR1K's r0), by number
@@ -123,9 +128,28 @@ struct QemuTarget {
 /// translator's loop.
 [[nodiscard]] std::string translateC(const QemuTarget& target, Problems& problems);
 
+/// One instruction's `trans_` function, its names (constants, the CPU
+/// state, temporaries' release) the emulator's: the body `translateC`
+/// writes, for another emulator's frame.
+[[nodiscard]] std::string translateInstruction(const QemuTarget& target, const DecodedInstruction& decoded,
+                                               Problems& problems, const Emulator& emulator);
+
 /// The target's other files, by name: the CPU state (cpu.h, cpu.c and
 /// their parameters), the helpers, and QEMU's build files for the folder.
 [[nodiscard]] std::map<std::string, std::string> cpuFiles(const QemuTarget& target, Problems& problems);
+
+/// The pieces cpu.h, cpu.c and helper.c are filled from, by their templates'
+/// keys: the state, the system file's parts, the access helpers. Another
+/// emulator's frame takes the pieces it shares.
+[[nodiscard]] std::map<std::string, std::string> cpuValues(const QemuTarget& target, Problems& problems);
+
+/// tlib's translate.c (Renode's translation library): the same instruction
+/// bodies in tlib's names, in tlib's loop.
+[[nodiscard]] std::string translateTlibC(const QemuTarget& target, Problems& problems);
+
+/// The files of tlib's `arch/<name>/` (Renode's translation library), by
+/// name: everything `ptsim renode` writes but the decoder.
+[[nodiscard]] std::map<std::string, std::string> renodeFiles(const QemuTarget& target, Problems& problems);
 
 /// A register's value as C reads it from the state (`env`).
 [[nodiscard]] std::string readOf(const QemuTarget& target, const TargetRegister& reg);

@@ -34,10 +34,6 @@
 #include <variant>
 #include <vector>
 
-#ifndef PTASM_SOURCE_DIR
-#define PTASM_SOURCE_DIR "."
-#endif
-
 namespace {
 
 // The flags as CLI11 fills them, before anything is resolved.

@@ -11,7 +11,9 @@ the start through GDB (QEMU's loader can't start a CPU at address 0, where
 OR1K's RAM is), a GDB breakpoint at the tester's last PC. A program that
 places itself with .ORG, as one with exception handlers at their
 vectors, says where its first byte is in a comment, `; org: 0x100`, and is
-assembled without --org (which would override its .ORGs). Then QEMU's
+assembled without --org (which would override its .ORGs); one that needs
+another model than the default says `; model: virt` (ptsem.py); one whose
+model needs more of QEMU's CPU says which properties, `; cpu: c=true`. Then QEMU's
 registers (read through its GDB server), the flags, and every byte the
 program stored must equal the tester's. A tester that only checks the
 machine file against itself can't find the file's errors; this can.
@@ -30,18 +32,22 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves it out
+from ptsem import model_of  # noqa: E402
+
 # QEMU's own names, which a board file doesn't hold: the machine each
 # board is, by the board's name, and, by processor, how many registers
 # GDB sends after the GPRs, which of them is the PC and which the flags
 # register (RV32I: pc; OR1K: ppc, npc and sr, npc the PC).
 # RISC-V's CPU is the bare RV32I with what RV32I.system.json describes:
-# Zicsr, Zifencei, supervisor and user modes, PMP, and the 1.12
+# M and C (the board's model has them), Zicsr, Zifencei, supervisor and user modes, PMP, and the 1.12
 # privileged spec (an MRET or SRET below machine mode clears MPRV).
 QEMU_MACHINES = {
     "riscv-virt": ["-M", "virt", "-bios", "none",
-                   "-cpu", "rv32i,zicsr=true,zifencei=true,s=true,u=true,pmp=true,priv_spec=v1.12.0"],
+                   "-cpu", "rv32i,m=true,c=true,zicsr=true,zifencei=true,s=true,u=true,pmp=true,priv_spec=v1.12.0"],
     "or1k-virt": ["-M", "virt"],
 }
+MODEL_CPUS = {("--model", "ibex"): "lowrisc-ibex"}
 GDB_REGISTERS = {"RV32I": {"extra": 1, "pc": 0}, "OR1K": {"extra": 3, "pc": 1, "sr": 2}}
 # A generated target's: the PC, then its flags register, if it has one.
 GENERATED_REGISTERS = {"extra": 1, "pc": 0}
@@ -125,6 +131,9 @@ def board_of(machine_path, board_path, generated=False):
         board_file = json.load(handle)
     with open(machine_path) as handle:
         machine = json.load(handle)
+    if "description" not in machine:  # a test's file on a shipped one
+        with open(os.path.join(os.path.dirname(machine_path), machine["include"][0])) as handle:
+            machine = json.load(handle)
     name = os.path.basename(board_path)[:-len(".board.json")]
     processor = board_file["machine"]
     machine_options = ["-M", name] if generated else QEMU_MACHINES[name]
@@ -160,7 +169,19 @@ def gdb_layout(machine):
 
 def check(ptasm, machine_path, program, qemu, board, work):
     with open(program) as handle:
-        placed = re.search(r";\s*org:\s*(\S+)", handle.read())
+        source = handle.read()
+    placed = re.search(r";\s*org:\s*(\S+)", source)
+    needs = re.search(r";\s*cpu:\s*(\S+)", source)
+    # A model that is a CPU QEMU has: that CPU, not the board's.
+    cpu = MODEL_CPUS.get(tuple(model_of(program)))
+    if cpu and "-cpu" in board["machine"]:
+        options = list(board["machine"])
+        options[options.index("-cpu") + 1] = cpu
+        board = {**board, "machine": options}
+    if needs and "-cpu" in board["machine"]:
+        options = list(board["machine"])
+        options[options.index("-cpu") + 1] += "," + needs.group(1)
+        board = {**board, "machine": options}
     org = int(placed.group(1), 0) if placed else board["org"]
     at = [] if placed else ["--org", str(org)]
     state_path = os.path.join(work, "state.json")
@@ -172,7 +193,7 @@ def check(ptasm, machine_path, program, qemu, board, work):
     with open(state_path) as handle:
         state = json.load(handle)
     binary = os.path.join(work, "program.bin")
-    built = subprocess.run([ptasm, program, "-m", machine_path, "-f", "bin", *at,
+    built = subprocess.run([ptasm, program, "-m", machine_path, *model_of(program), "-f", "bin", *at,
                             "-o", binary], capture_output=True, text=True)
     if built.returncode != 0:
         return ["ptasm: " + built.stderr.strip()]

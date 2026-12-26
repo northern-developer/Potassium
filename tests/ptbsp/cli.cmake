@@ -42,6 +42,62 @@ foreach(board riscv-virt or1k-virt)
     endif()
 endforeach()
 
+# SPEC-BSP-12: riscv-virt's board.repl, Renode's platform, as recorded
+# (regenerate with the real ptbsp: `ptbsp --board riscv-virt -o DIR`, then
+# DIR/board.repl to tests/ptbsp/golden/riscv-virt.repl), and with
+# --renode-cpu Riscva its CPU line names that class (riscv-virt-riscva.repl).
+file(READ "${WORK}/riscv-virt/board.repl" written)
+file(READ "${GOLDEN}/riscv-virt.repl" expected)
+if(NOT written STREQUAL expected)
+    message(FATAL_ERROR "ptbsp riscv-virt: board.repl differs from ${GOLDEN}/riscv-virt.repl:\n${written}")
+endif()
+ptbsp(0 --board riscv-virt -o "${WORK}/riscv-virt-riscva" --renode-cpu Riscva)
+file(READ "${WORK}/riscv-virt-riscva/board.repl" written)
+file(READ "${GOLDEN}/riscv-virt-riscva.repl" expected)
+if(NOT written STREQUAL expected)
+    message(FATAL_ERROR "ptbsp --renode-cpu Riscva: board.repl differs from ${GOLDEN}/riscv-virt-riscva.repl:\n${written}")
+endif()
+# SPEC-BSP-12: the class's name is one C# can have; nothing is written otherwise.
+foreach(name "a b" 9x a-b)
+    ptbsp(1 --board riscv-virt -o "${WORK}/bad-class" --renode-cpu "${name}")
+    has("--renode-cpu: '${name}' isn't a class name" "${err}" "ptbsp --renode-cpu '${name}'")
+endforeach()
+if(EXISTS "${WORK}/bad-class")
+    message(FATAL_ERROR "ptbsp --renode-cpu with a bad name: the output folder was made")
+endif()
+# SPEC-BSP-12: cpuType names M and C only when the board's model has them.
+file(MAKE_DIRECTORY "${WORK}/no-m")
+file(COPY "${MACHINES}/RV32I.json" "${MACHINES}/RV32I.system.json" "${MACHINES}/devices.json"
+     "${MACHINES}/RV32I.start.asm" "${MACHINES}/RV32I.trap.asm" DESTINATION "${WORK}/no-m")
+file(READ "${MACHINES}/riscv-virt.board.json" board)
+string(JSON board SET "${board}" "model" "\"bare-metal\"")
+file(WRITE "${WORK}/no-m/riscv-virt.board.json" "${board}")
+ptbsp(0 --board "${WORK}/no-m/riscv-virt.board.json" -o "${WORK}/no-m-out")
+file(READ "${WORK}/no-m-out/board.repl" written)
+has("cpuType: \"rv32i_zicsr_zifencei\"" "${written}" "board.repl for a model without M")
+# SPEC-BSP-12: a processor Renode has no stock CPU for (OR1K) gets no board.repl.
+if(EXISTS "${WORK}/or1k-virt/board.repl")
+    message(FATAL_ERROR "or1k-virt: a board.repl was written")
+endif()
+# SPEC-BSP-13: a device whose type has no "renode" entry is a warning that
+# names the device and the type; board.repl alone is left out. With
+# --fatal-warnings it is an error, and nothing is written.
+file(MAKE_DIRECTORY "${WORK}/norenode")
+file(COPY "${MACHINES}/RV32I.json" "${MACHINES}/RV32I.system.json" "${MACHINES}/riscv-virt.board.json"
+     "${MACHINES}/RV32I.start.asm" "${MACHINES}/RV32I.trap.asm" DESTINATION "${WORK}/norenode")
+file(READ "${MACHINES}/devices.json" catalogue)
+string(JSON catalogue REMOVE "${catalogue}" "devices" "sifive_test" "renode")
+file(WRITE "${WORK}/norenode/devices.json" "${catalogue}")
+ptbsp(0 --board "${WORK}/norenode/riscv-virt.board.json" -o "${WORK}/norenode-out")
+has("device 'test' (type 'sifive_test') has no \"renode\" entry" "${err}" "a device without a Renode entry")
+if(EXISTS "${WORK}/norenode-out/board.repl" OR NOT EXISTS "${WORK}/norenode-out/link.ld")
+    message(FATAL_ERROR "a device without a Renode entry: board.repl written, or link.ld not")
+endif()
+ptbsp(1 --board "${WORK}/norenode/riscv-virt.board.json" -o "${WORK}/norenode-fatal" --fatal-warnings)
+if(EXISTS "${WORK}/norenode-fatal")
+    message(FATAL_ERROR "a device without a Renode entry, --fatal-warnings: the output folder was made")
+endif()
+
 # SPEC-BSP-7: start.asm, a header of the board's constants, then the
 # processor's template; a processor without one gets link.ld alone, and a
 # warning at the template's path.

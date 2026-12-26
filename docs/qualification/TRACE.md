@@ -15,29 +15,29 @@ checks that it is current (`spec-trace`).
 
 | ID | Requirement | Refined by | SPEC requirements |
 |---|---|---|---|
-| REQ-1 | Any CPU, from a file | MF, ENC | 108: 105 tested, 3 by inspection |
-| REQ-2 | A machine file checked before it is used | MF, DIAG | 113: 111 tested, 2 by inspection |
-| REQ-3 | A CPU family in one place | MF | 98: 96 tested, 2 by inspection |
+| REQ-1 | Any CPU, from a file | MF, ENC | 110: 107 tested, 3 by inspection |
+| REQ-2 | A machine file checked before it is used | MF, DIAG | 115: 113 tested, 2 by inspection |
+| REQ-3 | A CPU family in one place | MF | 100: 98 tested, 2 by inspection |
 | REQ-4 | What each instruction does, for the other tools | SEM, SYS, BRD, OUT, CLI | 108: 108 tested |
 | REQ-5 | Pseudo-instructions | SEM | 32: 32 tested |
 | REQ-6 | Familiar source | SRC, EXPR | 47: 47 tested |
-| REQ-7 | Compiler output, unmodified | DIR, ELF | 78: 78 tested |
+| REQ-7 | Compiler output, unmodified | DIR, ELF | 79: 79 tested |
 | REQ-8 | Sections and symbols as GNU as has them | SEC, SRC | 32: 32 tested |
 | REQ-9 | No silent errors | ENC, DIAG | 25: 24 tested, 1 by inspection |
 | REQ-10 | Encodings settled before they are written | ENC | 10: 9 tested, 1 by inspection |
 | REQ-11 | Images for programmers, loaders and ROMs | OUT | 15: 15 tested |
 | REQ-12 | Objects for standard linkers | ELF | 30: 30 tested |
-| REQ-13 | Debugging and unwinding | ELF, DIR | 78: 78 tested |
+| REQ-13 | Debugging and unwinding | ELF, DIR | 79: 79 tested |
 | REQ-14 | A listing for review | LST | 7: 7 tested |
 | REQ-15 | The same input, the same output, and its maker named | OUT, ELF, CLI | 90: 90 tested |
 | REQ-16 | Every problem reported, and nothing written after an error | DIAG | 15: 15 tested |
 | REQ-17 | A command line for builds | CLI | 45: 45 tested |
 | REQ-18 | Views of a machine file for its review | CLI, OUT | 60: 60 tested |
 | REQ-19 | Its limits stated | LIM | 8: 7 tested, 1 by inspection |
-| REQ-20 | Board support from the same files | SPEC-BSP-1, SPEC-BSP-2, SPEC-BSP-3, SPEC-BSP-4, SPEC-BSP-5, SPEC-BSP-6, SPEC-BSP-11 | 7: 7 tested |
+| REQ-20 | Board support from the same files | SPEC-BSP-1, SPEC-BSP-2, SPEC-BSP-3, SPEC-BSP-4, SPEC-BSP-5, SPEC-BSP-6, SPEC-BSP-11, SPEC-BSP-12, SPEC-BSP-13 | 9: 9 tested |
 | REQ-21 | Start-up code from the board | SPEC-BSP-7, SPEC-BSP-8 | 2: 2 tested |
 | REQ-22 | A trap entry from the system file | SPEC-BSP-9, SPEC-BSP-10 | 2: 2 tested |
-| REQ-23 | An emulator's decoder from the same file | SPEC-SIM-1, SPEC-SIM-2, SPEC-SIM-3, SPEC-SIM-4, SPEC-SIM-5, SPEC-SIM-6, SPEC-SIM-7, SPEC-SIM-8, SPEC-SIM-9, SPEC-SIM-10, SPEC-SIM-11, SPEC-SIM-12, SPEC-SIM-13, SPEC-SIM-14, SPEC-SIM-15, SPEC-SIM-16, SPEC-SIM-17, SPEC-SIM-18, SPEC-SIM-19, SPEC-SIM-20, SPEC-SIM-21, SPEC-SIM-22, SPEC-SIM-23, SPEC-SIM-24 | 24: 23 tested, 1 by inspection |
+| REQ-23 | An emulator's decoder from the same file | SPEC-SIM-1, SPEC-SIM-2, SPEC-SIM-3, SPEC-SIM-4, SPEC-SIM-5, SPEC-SIM-6, SPEC-SIM-7, SPEC-SIM-8, SPEC-SIM-9, SPEC-SIM-10, SPEC-SIM-11, SPEC-SIM-12, SPEC-SIM-13, SPEC-SIM-14, SPEC-SIM-15, SPEC-SIM-16, SPEC-SIM-17, SPEC-SIM-18, SPEC-SIM-19, SPEC-SIM-20, SPEC-SIM-21, SPEC-SIM-22, SPEC-SIM-23, SPEC-SIM-24, SPEC-SIM-25, SPEC-SIM-26 | 26: 25 tested, 1 by inspection |
 
 ## Architecture
 
@@ -55,8 +55,8 @@ checks that it is current (`spec-trace`).
 | ARCH-21 | Machine-file lookup | CLI, BSP | `src/cpu/MachineFiles.cpp`, `include/ptasm/cpu/MachineFiles.h` |
 | ARCH-24 | Shared helpers | SYS, BRD, SIM, BSP | `src/util/Text.cpp`, `src/util/Files.cpp`, `include/ptasm/writers/Labels.h`, `include/ptasm/util/Text.h`, `include/ptasm/util/Files.h`, `include/ptasm/util/Bits.h`, `include/ptasm/util/DiagnosticsOptions.h`, `src/cpu/Reading.cpp`, `src/cpu/Reading.h` |
 | ARCH-25 | Format file versions | MF, SYS, BRD, CLI | `src/cpu/FileKind.cpp`, `include/ptasm/cpu/FileKind.h` |
-| ARCH-22 | ptbsp | BSP | `src/ptbsp/main.cpp`, `src/ptbsp/LinkerScript.cpp`, `src/ptbsp/LinkerScript.h`, `src/ptbsp/StartCode.cpp`, `src/ptbsp/StartCode.h` |
-| ARCH-23 | ptsim | SIM | `src/ptsim/main.cpp`, `src/ptsim/Problem.h`, `src/ptsim/DecodeTree.cpp`, `src/ptsim/DecodeTree.h`, `src/ptsim/QemuTarget.cpp`, `src/ptsim/QemuTarget.h`, `src/ptsim/Translate.cpp`, `src/ptsim/CpuFiles.cpp`, `src/ptsim/SystemParts.cpp`, `src/ptsim/InterruptParts.cpp`, `src/ptsim/BoardFiles.cpp`, `src/ptsim/DeviceFiles.cpp` |
+| ARCH-22 | ptbsp | BSP | `src/ptbsp/main.cpp`, `src/ptbsp/LinkerScript.cpp`, `src/ptbsp/LinkerScript.h`, `src/ptbsp/StartCode.cpp`, `src/ptbsp/StartCode.h`, `src/ptbsp/RenodePlatform.cpp`, `src/ptbsp/RenodePlatform.h` |
+| ARCH-23 | ptsim | SIM | `src/ptsim/main.cpp`, `src/ptsim/Problem.h`, `src/ptsim/DecodeTree.cpp`, `src/ptsim/DecodeTree.h`, `src/ptsim/QemuTarget.cpp`, `src/ptsim/RenodeTarget.cpp`, `src/ptsim/QemuTarget.h`, `src/ptsim/Translate.cpp`, `src/ptsim/Emulator.cpp`, `src/ptsim/Emulator.h`, `src/ptsim/CpuFiles.cpp`, `src/ptsim/SystemParts.cpp`, `src/ptsim/InterruptParts.cpp`, `src/ptsim/BoardFiles.cpp`, `src/ptsim/DeviceFiles.cpp` |
 | ARCH-6 | Machine views | OUT, CLI | `src/cpu/FormsJson.cpp`, `src/cpu/TidyMachine.cpp`, `include/ptasm/cpu/TidyMachine.h` |
 | ARCH-7 | Source parser | SRC, EXPR, DIR | `src/grammar/ptasm.g4`, `src/assembler/AsmParser.cpp`, `src/assembler/GasDirectives.cpp`, `src/assembler/Includes.cpp`, `include/ptasm/assembler/AsmParser.h`, `include/ptasm/assembler/SourceMap.h`, `include/ptasm/assembler/Syntax.h`, `include/ptasm/assembler/SyntaxErrorListener.h` |
 | ARCH-8 | Assembler passes | SRC, SEC, ENC, DIR, LIM | `src/assembler/Assembler.cpp`, `src/assembler/SymbolTable.cpp`, `src/assembler/Layout.cpp`, `include/ptasm/assembler/Assembler.h`, `include/ptasm/assembler/SymbolTable.h`, `include/ptasm/assembler/Layout.h` |
@@ -76,7 +76,7 @@ checks that it is current (`spec-trace`).
 
 ## SPEC's requirements
 
-413 requirements: 408 tested, 5 by inspection.
+420 requirements: 415 tested, 5 by inspection.
 
 ## CLI
 
@@ -237,6 +237,7 @@ checks that it is current (`spec-trace`).
 | SPEC-DIR-46 | A `.cfi_*` register is a register's name (`%rbp`, `ra`, `R1`), its DWARF number its ent... | `tests/test_frames.cpp`: A frame's rules sit at the line after them, by DWARF number; AMD64's numbers are LLVM's; `tests/test_frames.cpp`: .cfi_* errors |
 | SPEC-DIR-47 | `.option push`, `.option pop` \| `push` saves the state of `.option pic`/`nopic` (`--pi... | `tests/test_elf.cpp`: .option push and .option pop (plan 0.3:E7.A2): pic's state saved and restored, as GNU as and llvm-mc |
 | SPEC-DIR-48 | `.weak name, ...` \| The names are weak (an ELF `STB_WEAK` symbol), defined or not, eve... | `tests/test_elf.cpp`: elf.weak makes STB_WEAK symbols among the globals, defined or not, in either order with .GLOBAL; `tests/test_elf.cpp`: elf.weak and .local on one name is an error at the later line, in either order |
+| SPEC-DIR-49 | `.option norvc`, `.option rvc` \| Where compressed forms are on (SPEC-MF-100, RV32I's m... | `tests/riscv_c.py` |
 
 ## SEC
 
@@ -352,6 +353,8 @@ checks that it is current (`spec-trace`).
 | SPEC-MF-96 | `spaces` \| The register spaces, each by its name with its addresses' width: `"spaces":... | `tests/test_machine_file.cpp`: Register spaces are declared (plan 0.3:E1.T1): a typo can't make a new one |
 | SPEC-MF-97 | Both kinds of reserved bit are written as 0; they differ for a decoder, as the CPU's ma... | `tests/test_instruction_set.cpp`: Reserved bits: \"zeros\" must be zero, \"ignored\" don't matter, \"unused\" reads as \"zeros\" |
 | SPEC-MF-98 | `debug` \| What debuggers need: `gdb`, GDB's target description, `{"feature": its name,... | `tests/test_machine_file.cpp`: debug.gdb (plan 0.3:E18.T18): GDB's registers in its order, each checked; `tests/test_machine_file.cpp`: The system file: debug.gdb's registers the machine file doesn't know are its |
+| SPEC-MF-99 | `class` \| A `reg` field's register class (plan 0.3:E20.T29): a name in the top-level `... | `tests/test_machine_file.cpp`: classes: a reg field takes a class's registers as their low bits; bad classes are reported; `tests/test_machine_file.cpp`: class and nonzero: the assembler writes the low bits, and rejects a register or number that can't fit; `tests/test_machine_file.cpp`: class and nonzero: InstructionSet::encode rejects as the assembler does; --dump-forms names the class |
+| SPEC-MF-100 | `same`, `nonzero` \| `same`, on an instruction with `operands` (as for `becomes`), `for... | `tests/riscv_c.py`; `tests/test_machine_file.cpp`: same: a form's semantics are its base instruction's, its operands put in; `tests/test_machine_file.cpp`: class and nonzero: the assembler writes the low bits, and rejects a register or number that can't fit; `tests/test_machine_file.cpp`: class and nonzero: InstructionSet::encode rejects as the assembler does; --dump-forms names the class; `tests/test_machine_file.cpp`: RV32I's c model: each form written directly, at its limits; signedFrom, hint and EF_RISCV_RVC |
 
 ## SEM
 
@@ -363,7 +366,7 @@ checks that it is current (`spec-trace`).
 | SPEC-SEM-4 | Operations. "Defined when" is the condition under which the result is defined; outside... | `CMakeLists.txt`: semantics-${cpu}; `tests/test_semantics.cpp`: Semantics problems are reported with the column and a clear message; `tests/test_semantics.cpp`: RV32I's own semantics load, on every form |
 | SPEC-SEM-5 | `t0`, `t1`, ... \| Temporaries, local to the instruction; set before they are read. A n... | `tests/test_semantics.cpp`: Semantics problems are reported with the column and a clear message |
 | SPEC-SEM-6 | Any operation may give a width as a suffix, `rotr.17(x, n)`; values are otherwise the r... | `CMakeLists.txt`: semantics-${cpu}; `tests/test_machine_file.cpp`: Grammar: every language accepts its examples and rejects bad syntax |
-| SPEC-SEM-7 | **Reads see the state before the instruction**: every value is computed from the regist... | `CMakeLists.txt`: semantics-${cpu}; `CMakeLists.txt`: semantics-qemu-${cpu} |
+| SPEC-SEM-7 | **Reads see the state before the instruction**: every value is computed from the regist... | `CMakeLists.txt`: semantics-${cpu}; `CMakeLists.txt`: semantics-qemu-${cpu}; `CMakeLists.txt`: ptsim-sail |
 | SPEC-SEM-8 | **What is worked out.** From each form's semantics, ptasm works out the facts the write... | `tests/test_semantics.cpp`: Facts are worked out from the semantics: roles, flow, memory, commutes, targets |
 | SPEC-SEM-9 | An instruction may write `target`, `commutes` (two fields, or `false`), `sideEffects` o... | `tests/test_semantics.cpp`: A written fact must agree with the semantics, or be in replace; `tests/test_semantics.cpp`: flow \"eret\" (plan 0.3:E1.T2): a return from an exception refines a worked-out jump |
 | SPEC-SEM-10 | **Helpers**: an operation the vocabulary can't express (a block move, waiting for an in... | `tests/test_semantics.cpp`: Flags on the register list, and helpers, are names semantics may use |
@@ -374,7 +377,7 @@ checks that it is current (`spec-trace`).
 | SPEC-SEM-15 | `tests/abi/check-abi.py` checks a block against the CPU's GCC (ctest label `abi`), and... | `CMakeLists.txt`: abi-rv32i; `CMakeLists.txt`: abi-or1k |
 | SPEC-SEM-16 | `unwind` \| The frame description's facts (plan 0.2:E4.T3), each worked out when left o... | `tests/test_frames.cpp`: The CIE's facts: worked out from abi where left out, as written where given |
 | SPEC-SEM-17 | **The semantics tester**, `tests/semantics/ptsem.py` (ctest label `semantics`), runs pr... | `CMakeLists.txt`: semantics-${cpu}; `CMakeLists.txt`: semantics-${cpu}-fail |
-| SPEC-SEM-18 | `tests/semantics/qemu_check.py` runs the same programs under QEMU's system emulator and... | `CMakeLists.txt`: semantics-qemu-${cpu} |
+| SPEC-SEM-18 | `tests/semantics/qemu_check.py` runs the same programs under QEMU's system emulator and... | `CMakeLists.txt`: semantics-qemu-${cpu}; `CMakeLists.txt`: ptsim-sail |
 | SPEC-SEM-19 | `operands` is an operand pattern (§6.5) with every operand named; a line must match one... | `tests/test_semantics.cpp`: becomes: a pseudo-instruction assembles as its real instructions; `tests/test_semantics.cpp`: becomes: problems in a pseudo-instruction's definition |
 | SPEC-SEM-20 | `becomes` is assembly text, in Intel order whatever the source's syntax, instructions s... | `tests/test_elf.cpp`: isPic() (plan 0.2:E2.A5): .option pic and --pic make RISC-V's la the GOT's, as GNU as and llvm-mc; `tests/test_elf.cpp`: RV32I's lla of a constant (plan 0.2:E3.A13): li's instructions, as GNU as and llvm-mc write them; `tests/test_semantics.cpp`: becomes: a pseudo-instruction assembles as its real instructions; `tests/test_semantics.cpp`: becomes: problems in a pseudo-instruction's definition; `tests/test_semantics.cpp`: becomes: a bound displacement keeps its sign |
 | SPEC-SEM-21 | The choice is made in pass 1: a `when` is tested only on a value pass 1 knows (numbers,... | `tests/test_elf.cpp`: isPic() (plan 0.2:E2.A5): .option pic and --pic make RISC-V's la the GOT's, as GNU as and llvm-mc; `tests/test_elf.cpp`: RV32I's lla of a constant (plan 0.2:E3.A13): li's instructions, as GNU as and llvm-mc write them; `tests/test_semantics.cpp`: becomes: a pseudo-instruction assembles as its real instructions |
@@ -386,8 +389,8 @@ checks that it is current (`spec-trace`).
 | SPEC-SEM-27 | **Numbered labels in an expansion** (plan 0.2:E3.T1): a step may carry a numbered label... | `tests/test_elf.cpp`: RV32I's %pcrel_hi/%pcrel_lo pairs and numbered labels (plan 0.2:E3.T1): llvm-mc's bytes |
 | SPEC-SEM-28 | **A register by its address** (plan 0.3:E1.T1): `reg(space, a)` is the register at addr... | `tests/test_semantics.cpp`: reg(space, address) (plan 0.3:E1.T1): a register by its address, a value and a destination |
 | SPEC-SEM-29 | **A register field's number** (plan 0.3:E1.T1): `number(f)` is the number of the regist... | `tests/test_semantics.cpp`: number(field) (plan 0.3:E1.T1): the register number a register field encodes, not its value |
-| SPEC-SEM-30 | **Exceptions in the tester** (plan 0.3:E1.T1): with a system file beside the machine fi... | `CMakeLists.txt`: semantics-${cpu}; `CMakeLists.txt`: semantics-${cpu}-known; `CMakeLists.txt`: semantics-qemu-${cpu} |
-| SPEC-SEM-31 | **Hidden registers, fields and `privileged`** (plan 0.3:E1.T1): a register with `"hidde... | `CMakeLists.txt`: semantics-${cpu}; `CMakeLists.txt`: semantics-qemu-${cpu}; `tests/test_semantics.cpp`: A hidden register and a register's field (plan 0.3:E1.T1): semantics only, and \"privileged\" |
+| SPEC-SEM-30 | **Exceptions in the tester** (plan 0.3:E1.T1): with a system file beside the machine fi... | `CMakeLists.txt`: semantics-${cpu}; `CMakeLists.txt`: semantics-${cpu}-known; `CMakeLists.txt`: semantics-qemu-${cpu}; `CMakeLists.txt`: ptsim-sail |
+| SPEC-SEM-31 | **Hidden registers, fields and `privileged`** (plan 0.3:E1.T1): a register with `"hidde... | `CMakeLists.txt`: semantics-${cpu}; `CMakeLists.txt`: semantics-qemu-${cpu}; `CMakeLists.txt`: ptsim-sail; `tests/test_semantics.cpp`: A hidden register and a register's field (plan 0.3:E1.T1): semantics only, and \"privileged\" |
 | SPEC-SEM-32 | **`eret`** (plan 0.3:E1.T2): a return from an exception reads as a jump through a regis... | `tests/test_semantics.cpp`: flow \"eret\" (plan 0.3:E1.T2): a return from an exception refines a worked-out jump |
 
 ## SYS
@@ -400,7 +403,7 @@ checks that it is current (`spec-trace`).
 | SPEC-SYS-4 | **`privilege`**: `mode`, the register or field holding the current mode (`"SR.SM"`); `m... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its machine file; `tests/test_machine_file.cpp`: The system file: each mistake is reported; `tests/test_machine_file.cpp`: The system file (plan 0.3:E18.T63): a tick timer, the mode rule, previousPc |
 | SPEC-SYS-5 | **`spaces`**: for a space the machine file declares, what an address with no register d... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its machine file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
 | SPEC-SYS-6 | **`entry`**: what taking any exception does. `save`: each register or field by what it... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its machine file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
-| SPEC-SYS-7 | **`memory` and `models`**: `"memory": {"misaligned": "allow"}` (the default), or `{"tra... | `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its machine file; `tests/test_machine_file.cpp`: The system file: each mistake is reported |
+| SPEC-SYS-7 | **`memory` and `models`**: `"memory": {"misaligned": "allow"}` (the default), or `{"tra... | `tests/ptsim/cli.cmake`; `tests/semantics/ptsem.py`; `tests/test_machine_file.cpp`: The system file (plan 0.3:E1.T1): OR1K's loads, every name checked against its machine file; `tests/test_machine_file.cpp`: The system file: each mistake is reported; `tests/test_ptsim.cpp`: a system file's \"models\": the applied model's reset and memory (SPEC-SYS-7) |
 | SPEC-SYS-8 | **RISC-V's forms**: an exception's `vector` may be a register or field, read in place (... | `tests/test_machine_file.cpp`: The system file: RISC-V's forms: a vector in a field, a number by mode, saves of fields |
 | SPEC-SYS-9 | **`interrupts`**: the CPU's interrupt inputs by name, the names a board file wires devi... | `tests/test_machine_file.cpp`: The system file: interrupts, the CPU's inputs a board wires devices to; `tests/test_machine_file.cpp`: The system file (plan 0.3:E18.T63): a tick timer, the mode rule, previousPc |
 
@@ -444,12 +447,12 @@ checks that it is current (`spec-trace`).
 | SPEC-OUT-7 | A line with bytes above 0xFFFFFFFF is an error. | `tests/test_errors.cpp`: hex and srec report an address beyond 32 bits |
 | SPEC-OUT-8 | **Top level:** `cpuName`; `description`, with §6.2's keys (`regCount`, `regBits`, `addr... | `tests/test_semantics.cpp`: --dump-forms' keys: the top level, a form, its fields and facts, a pseudo-instruction; `tests/test_semantics.cpp`: --dump-forms' registers: width, DWARF number, parts, roles, spaces, flags |
 | SPEC-OUT-9 | **`registers`:** the register list (§6.1), one object per name, in name order, an alias... | `tests/test_semantics.cpp`: --dump-forms' registers: width, DWARF number, parts, roles, spaces, flags |
-| SPEC-OUT-10 | **`forms`:** one object per instruction form, as expanded (§6.6, §6.7): `mnemonic`, `fo... | `tests/test_semantics.cpp`: --dump-forms' keys: the top level, a form, its fields and facts, a pseudo-instruction |
+| SPEC-OUT-10 | **`forms`:** one object per instruction form, as expanded (§6.6, §6.7): `mnemonic`, `fo... | `tests/test_machine_file.cpp`: class and nonzero: InstructionSet::encode rejects as the assembler does; --dump-forms names the class; `tests/test_semantics.cpp`: --dump-forms' keys: the top level, a form, its fields and facts, a pseudo-instruction |
 | SPEC-OUT-11 | **A form's fields:** `fields` maps each field of its format to its `build` (§6.3), `sig... | `tests/test_semantics.cpp`: --dump-forms' keys: the top level, a form, its fields and facts, a pseudo-instruction |
 | SPEC-OUT-12 | **`facts`:** what is worked out from the semantics (§6.9): `uses`, `defs`, `roles`, `fl... | `tests/test_semantics.cpp`: --dump-forms' keys: the top level, a form, its fields and facts, a pseudo-instruction |
 | SPEC-OUT-13 | **`pseudos`:** each pseudo-instruction (§6.11) by mnemonic: its `operands` (their names... | `tests/test_semantics.cpp`: --dump-forms' keys: the top level, a form, its fields and facts, a pseudo-instruction |
 | SPEC-OUT-14 | Every format is deterministic: the same source, machine file, options and ptasm build g... | `CMakeLists.txt`: example-checks-amd64 |
-| SPEC-OUT-15 | **ptasm's identity.** Every format with room for text names the ptasm that made it and... | `CMakeLists.txt`: ident-rv32i; `CMakeLists.txt`: ident-testcpu-0 |
+| SPEC-OUT-15 | **ptasm's identity.** Every format with room for text names the ptasm that made it and... | `CMakeLists.txt`: ident-rv32i; `CMakeLists.txt`: ident-testcpu-0; `tests/cmake/version_without_git.cmake` |
 
 ## ELF
 
@@ -546,6 +549,8 @@ checks that it is current (`spec-trace`).
 | SPEC-BSP-9 | After the start-up code, `start.asm` holds the trap entry: a comment naming the templat... | `CMakeLists.txt`: ${name}; `tests/ptbsp/cli.cmake` |
 | SPEC-BSP-10 | **The frame** (constants in `board.inc`, so an assembly or C handler uses the offsets),... | `CMakeLists.txt`: ${name}; `tests/ptbsp/cli.cmake` |
 | SPEC-BSP-11 | The man page, `docs/ptbsp.1`, is this section, written by `scripts/gen-man.py` and inst... | `CMakeLists.txt`: man-page-generated; `CMakeLists.txt`: man-page-lint-${tool} |
+| SPEC-BSP-12 | `board.repl`, Renode's platform description for the board, written beside `link.ld` whe... | `CMakeLists.txt`: ptbsp-cli; `CMakeLists.txt`: ptbsp-renode-riscv-virt; `CMakeLists.txt`: ptbsp-renode-riscva; `tests/ptbsp/cli.cmake` |
+| SPEC-BSP-13 | A device type's `renode` entry in `devices.json` gives `type`, the Renode peripheral's... | `CMakeLists.txt`: ptbsp-cli; `tests/ptbsp/cli.cmake` |
 
 ## SIM
 
@@ -569,9 +574,11 @@ checks that it is current (`spec-trace`).
 | SPEC-SIM-16 | **Exceptions**: a word that doesn't decode raises `decode`, and `trap(name)` its except... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
 | SPEC-SIM-17 | **The CPU**: one model, `any` (`-cpu any`); every address is its own, with no MMU; GDB'... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
 | SPEC-SIM-18 | **The configuration**: `configs/target.mak`, the target's system emulator (its name, it... | `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |
-| SPEC-SIM-19 | **The board**: with `--board`, `board/` is QEMU's `hw/<name>/`: a machine named as the... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-decode-qemu; `tests/ptsim/cli.cmake` |
-| SPEC-SIM-20 | **Exceptions** are the system file's, by number. A `trap(name)`, a word that doesn't de... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-decode-qemu; `tests/ptsim/cli.cmake` |
-| SPEC-SIM-21 | **The registers**: those only the system file knows, in a space, are kept in the state... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-decode-qemu; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-19 | **The board**: with `--board`, `board/` is QEMU's `hw/<name>/`: a machine named as the... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-qemu-model; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-20 | **Exceptions** are the system file's, by number. A `trap(name)`, a word that doesn't de... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-qemu-model; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-21 | **The registers**: those only the system file knows, in a space, are kept in the state... | `CMakeLists.txt`: ptsim-cli; `CMakeLists.txt`: ptsim-qemu-model; `tests/ptsim/cli.cmake` |
 | SPEC-SIM-22 | **The target description** (plan 0.3:E18.T18): with the machine file's `debug.gdb` (SPE... | `tests/ptsim/cli.cmake` |
-| SPEC-SIM-23 | **Interrupts** (plan 0.3:E18.T63): each of the system file's interrupt inputs without a... | `CMakeLists.txt`: ptsim-decode-qemu |
+| SPEC-SIM-23 | **Interrupts** (plan 0.3:E18.T63): each of the system file's interrupt inputs without a... | `CMakeLists.txt`: ptsim-qemu-model |
 | SPEC-SIM-24 | The man page, `docs/ptsim.1`, is this section, written by `scripts/gen-man.py` and inst... | `CMakeLists.txt`: man-page-generated; `CMakeLists.txt`: man-page-lint-${tool} |
+| SPEC-SIM-25 | `ptsim renode -m MACHINE -o DIR [--name NAME] [--model NAME]` writes a Renode target (p... | `CMakeLists.txt`: ptsim-renode-build; `CMakeLists.txt`: ptsim-renode-run; `CMakeLists.txt`: ptsim-renode-stock; `tests/ptsim/cli.cmake` |
+| SPEC-SIM-26 | **Debugging in Renode** (plan 0.3:E19.T26): with the machine file's `debug.gdb` (SPEC-S... | `CMakeLists.txt`: ${name}; `CMakeLists.txt`: ptsim-cli; `tests/ptsim/cli.cmake` |

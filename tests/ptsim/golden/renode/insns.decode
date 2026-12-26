@@ -1,0 +1,60 @@
+# The decoder for RV32I.json, for QEMU's decodetree, written by ptsim; don't edit it.
+# SPDX-License-Identifier: MIT
+# The machine file it was written from keeps its own licence.
+#
+# 32-bit instructions.
+
+%b_off 31:s1 7:1 25:6 8:4 !function=ex_shift_1
+%j_off 31:s1 12:8 20:1 21:10 !function=ex_shift_1
+%s_imm 25:s7 7:5
+
+add 0000000 rs2:5 rs1:5 000 rd:5 0110011
+addi i_imm:s12 rs1:5 000 rd:5 0010011
+and 0000000 rs2:5 rs1:5 111 rd:5 0110011
+andi i_imm:s12 rs1:5 111 rd:5 0010011
+auipc u_imm:20 rd:5 0010111
+beq . ...... rs2:5 rs1:5 000 .... . 1100011 %b_off
+bge . ...... rs2:5 rs1:5 101 .... . 1100011 %b_off
+bgeu . ...... rs2:5 rs1:5 111 .... . 1100011 %b_off
+blt . ...... rs2:5 rs1:5 100 .... . 1100011 %b_off
+bltu . ...... rs2:5 rs1:5 110 .... . 1100011 %b_off
+bne . ...... rs2:5 rs1:5 001 .... . 1100011 %b_off
+csrrc csr:12 rs1:5 011 rd:5 1110011
+csrrci csr:12 zimm:5 111 rd:5 1110011
+csrrs csr:12 rs1:5 010 rd:5 1110011
+csrrsi csr:12 zimm:5 110 rd:5 1110011
+csrrw csr:12 rs1:5 001 rd:5 1110011
+csrrwi csr:12 zimm:5 101 rd:5 1110011
+ebreak 000000000001 00000 000 00000 1110011
+ecall 000000000000 00000 000 00000 1110011
+fence ---- fence_pred:4 fence_succ:4 ----- 000 ----- 0001111
+fence_i ----------------- 001 ----- 0001111
+jal . .......... . ........ rd:5 1101111 %j_off
+jalr i_imm:s12 rs1:5 000 rd:5 1100111
+lb i_imm:s12 rs1:5 000 rd:5 0000011
+lbu i_imm:s12 rs1:5 100 rd:5 0000011
+lh i_imm:s12 rs1:5 001 rd:5 0000011
+lhu i_imm:s12 rs1:5 101 rd:5 0000011
+lui u_imm:20 rd:5 0110111
+lw i_imm:s12 rs1:5 010 rd:5 0000011
+mret 001100000010 00000 000 00000 1110011
+or 0000000 rs2:5 rs1:5 110 rd:5 0110011
+ori i_imm:s12 rs1:5 110 rd:5 0010011
+sb ....... rs2:5 rs1:5 000 ..... 0100011 %s_imm
+sh ....... rs2:5 rs1:5 001 ..... 0100011 %s_imm
+sll 0000000 rs2:5 rs1:5 001 rd:5 0110011
+slli 0000000 shamt:5 rs1:5 001 rd:5 0010011
+slt 0000000 rs2:5 rs1:5 010 rd:5 0110011
+slti i_imm:s12 rs1:5 010 rd:5 0010011
+sltiu i_imm:s12 rs1:5 011 rd:5 0010011
+sltu 0000000 rs2:5 rs1:5 011 rd:5 0110011
+sra 0100000 rs2:5 rs1:5 101 rd:5 0110011
+srai 0100000 shamt:5 rs1:5 101 rd:5 0010011
+sret 000100000010 00000 000 00000 1110011
+srl 0000000 rs2:5 rs1:5 101 rd:5 0110011
+srli 0000000 shamt:5 rs1:5 101 rd:5 0010011
+sub 0100000 rs2:5 rs1:5 000 rd:5 0110011
+sw ....... rs2:5 rs1:5 010 ..... 0100011 %s_imm
+wfi 000100000101 00000 000 00000 1110011
+xor 0000000 rs2:5 rs1:5 100 rd:5 0110011
+xori i_imm:s12 rs1:5 100 rd:5 0010011

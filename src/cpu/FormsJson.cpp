@@ -38,8 +38,17 @@ Json fieldJson(const ptasm::FieldDef& field) {
         pieces.push_back({{"bits", piece.bits}, {"lsb", piece.lsb}, {"valueLsb", piece.valueLsb}});
     }
     Json json = {{"build", buildName(field.build)}, {"signed", field.isSigned}, {"pieces", pieces}};
+    if (field.unsignedOnly) {
+        json["unsigned"] = true;
+    }
+    if (field.signedFrom) {
+        json["signedFrom"] = *field.signedFrom;
+    }
     if (field.build == ptasm::Build::con) {
         json["value"] = field.value;
+    }
+    if (field.registerClass) {
+        json["class"] = field.registerClass->name;
     }
     return json;
 }
@@ -80,6 +89,9 @@ Json formJson(const ptasm::InstructionSet& isa, const std::string& mnemonic, con
     if (encoding.privileged) {
         json["privileged"] = encoding.privileged->empty() ? Json(true) : Json(*encoding.privileged);
     }
+    if (!encoding.hint.empty()) {
+        json["hint"] = encoding.hint;
+    }
     json["semantics"] = encoding.semantics ? Json(*encoding.semantics) : Json(nullptr);
     json["facts"] = factsJson(encoding);
     if (!encoding.bytes.empty()) {
@@ -101,6 +113,9 @@ Json formJson(const ptasm::InstructionSet& isa, const std::string& mnemonic, con
         operands[field] = "op" + std::to_string(part.position + 1) + "." + part.part;
     }
     json["operands"] = operands;
+    if (!encoding.nonzero.empty()) {
+        json["nonzero"] = encoding.nonzero;
+    }
     return json;
 }
 

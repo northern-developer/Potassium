@@ -52,6 +52,11 @@ struct FieldDef {
     /// is looked up as "addr<W>:signed" (e.g. R_X86_64_32S), never the
     /// zero-extending "addr<W>".
     bool isSigned = false;
+    /// An imm field that takes no negative number (machine file "unsigned").
+    bool unsignedOnly = false;
+    /// The operand's width, which the field's value is sign-extended to
+    /// (machine file "signedFrom").
+    std::optional<int> signedFrom;
     /// A high address part whose low part is sign-extended (machine file
     /// "round"): half of its lowest taken bit's unit is added first, as
     /// RISC-V's %hi and OR1K's ha do.
@@ -84,7 +89,20 @@ struct FieldDef {
     /// byte is 0, unless a register operand requires it (machine file
     /// "optional", plan 0.2:E1.T2: x86's REX prefix).
     bool optional = false;
+
+    /// A reg field's register class (machine file "class", plan 0.3:E20.T29):
+    /// the field holds the low bits of the register's number.
+    struct Class {
+        std::string name;                 ///< as "classes" names it
+        std::string members;              ///< its registers as written, for messages
+        std::map<uint64_t, int> numbers;  ///< each register's number, by the field's value for it
+    };
+    std::optional<Class> registerClass; ///< none: the field holds the number as it is
 };
+
+/// The value `field`, which has a register class, holds for register
+/// `number`; nothing if the register is outside the class.
+std::optional<uint64_t> classValue(const FieldDef& field, int64_t number);
 
 /// A named instruction layout ("formats").
 struct Format {
@@ -135,6 +153,8 @@ struct Encoding {
     Format format; ///< the layout
     std::map<std::string, uint64_t> setValues; ///< each set field's value
     std::map<std::string, OperandPart> operandFields; ///< which operand part fills each field
+    std::set<std::string> hint;    ///< the operand fields that, at 0, make the form a HINT (machine file "hint")
+    std::set<std::string> nonzero; ///< the reg and imm fields that must not be 0 (machine file "nonzero")
     std::vector<uint8_t> bytes; ///< a literal-bytes override; empty otherwise
 
     /// What it does (plan 0.2:E5.T1), checked and in the standard spelling;
@@ -252,6 +272,17 @@ struct OperandValues {
     std::vector<int64_t> numbers; ///< its numbers' values, by index
 };
 
+/// A compressed form an instruction may be written as (plan 0.3:E20.T106):
+/// one "same" entry of the compressed mnemonic.
+struct Compression {
+    /// The compressed form's mnemonic.
+    std::string mnemonic;
+    /// The instruction it means; its operands index the compressed form's.
+    Pseudo::Step same;
+    /// The instruction's two operand positions that may swap ("commutes").
+    std::optional<std::pair<size_t, size_t>> swap;
+};
+
 /// Every instruction of a machine file, each form expanded and checked when it loads.
 class InstructionSet {
 public:
@@ -266,6 +297,12 @@ public:
     /// Whether any form names a width (plan 0.2:E1.T2: reg32, imm8,
     /// [reg + imm]:32); only then is a line's form matched by them.
     [[nodiscard]] bool usesWidths() const { return anyWidths; }
+    /// Whether any mnemonic has compressed forms (the "c" model is on).
+    [[nodiscard]] bool compresses() const { return !compressionMap.empty(); }
+    /// The compressed forms of a base mnemonic; nullptr for none.
+    [[nodiscard]] const std::vector<Compression>* compressions(const std::string& mnemonic) const;
+    /// The first "same" instruction of a compressed mnemonic; nullptr otherwise.
+    [[nodiscard]] const Pseudo::Step* sameOf(const std::string& mnemonic) const;
     /// The same, for a form written as a machine file writes it.
     [[nodiscard]] const Encoding* find(const std::string& mnemonic, std::string_view form) const;
     /// Whether the machine file has the mnemonic.
@@ -293,6 +330,7 @@ public:
 private:
     void addShortForm(Encoding& encoding, const std::string& context, Problems& problems);
     bool anyWidths = false;
+    std::map<std::string, std::vector<Compression>> compressionMap; ///< by base mnemonic
     std::set<std::string> spaces; ///< the register spaces' names, each a word in a form (plan 0.2:E1.A5)
     std::map<std::string, FieldDef> fields;
     std::map<std::string, std::map<Form, Encoding>> encodings; ///< mnemonic -> form -> encoding
@@ -311,6 +349,9 @@ ModeParts partsOf(const std::string& mode, const std::set<std::string>& spaces =
 /// Whether an operand number fits a field: everything above the kept top
 /// bit is all 0s, or that bit and everything above it are all 1s.
 bool fitsField(const FieldDef& field, int64_t value);
+/// The value a "signedFrom" field holds for `value`: nothing if `value` isn't
+/// a number of that width that equals the field's value sign-extended to it.
+std::optional<int64_t> signExtendedNumber(const FieldDef& field, int64_t value);
 /// Whether a signed distance (a pcrel value) fits: two's complement only,
 /// low bits below the field's first taken bit zero.
 bool fitsDistance(const FieldDef& field, int64_t value);

@@ -2,6 +2,8 @@
 // program needs to start on that board, as files a project builds (plan
 // 0.3:E6).
 
+#include <algorithm>
+#include <cctype>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -11,6 +13,8 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 #include <CLI/CLI.hpp>
 
@@ -19,6 +23,7 @@
 #include "ptasm/cpu/MachineFiles.h"
 
 #include "LinkerScript.h"
+#include "RenodePlatform.h"
 #include "StartCode.h"
 #include "ptasm/util/DiagnosticsOptions.h"
 #include "ptasm/util/Files.h"
@@ -30,6 +35,7 @@ using ptasm::writeFile;
 struct Options {
     std::string board; // --board: a bare name or a path
     std::string outputDir;
+    std::string renodeCpu; // --renode-cpu: the CPU class of board.repl, else Renode's own
     ptasm::DiagnosticsOptions diagnostics;
 };
 
@@ -62,9 +68,39 @@ void addStartCode(const ptasm::BoardFiles& files, std::map<std::string, std::str
     written["start.asm"] = code;
 }
 
+// board.repl, when Renode has a CPU for the processor. A device the
+// catalogue doesn't tell Renode how to model is a warning at the catalogue,
+// and board.repl alone is left out: the board's other files don't need Renode.
+void addRenodePlatform(const ptasm::BoardFiles& files, const std::string& cpuClass,
+                       std::map<std::string, std::string>& written, Diagnostics& diagnostics) {
+    std::vector<std::string> problems;
+    std::string text = ptbsp::renodePlatform(files, cpuClass, problems);
+    for (const std::string& problem : problems) {
+        diagnostics.configWarning(problem + "; board.repl is not written", ptasm::cataloguePathFor(files.path));
+    }
+    if (!text.empty() && problems.empty()) {
+        written["board.repl"] = std::move(text);
+    }
+}
+
+// Whether `name` can be a C# class's, as board.repl names it.
+bool isClassName(const std::string& name) {
+    auto const letter = [](char character) {
+        return std::isalpha(static_cast<unsigned char>(character)) != 0 || character == '_';
+    };
+    return !name.empty() && letter(name.front()) && std::ranges::all_of(name, [&](char character) {
+        return letter(character) || (character >= '0' && character <= '9');
+    });
+}
+
 // The board, checked, then each file ptbsp writes, into the output folder:
 // none, when anything was an error (a warning, with --fatal-warnings).
 int run(const Options& options, Diagnostics& diagnostics) {
+    if (!options.renodeCpu.empty() && !isClassName(options.renodeCpu)) {
+        diagnostics.systemError("--renode-cpu: '" + options.renodeCpu +
+                                "' isn't a class name: a letter or '_', then letters, digits or '_'");
+        return 1;
+    }
     std::optional<ptasm::BoardFiles> const files =
         ptasm::loadBoardFiles(ptasm::resolveBoardPath(options.board), diagnostics);
     if (!files) {
@@ -78,6 +114,7 @@ int run(const Options& options, Diagnostics& diagnostics) {
     }
     std::map<std::string, std::string> written{{"link.ld", ptbsp::linkerScript(*files)}};
     addStartCode(*files, written, diagnostics);
+    addRenodePlatform(*files, options.renodeCpu, written, diagnostics);
     if (diagnostics.errorCount() > 0) {
         diagnostics.printFailureSummary();
         return 1;
@@ -108,6 +145,8 @@ int main(int argc, char* argv[]) {
                        "The board file: a bare name, looked up as <name>.board.json as ptasm's -m names are, or a "
                        "path")
             ->required();
+        app.add_option("--renode-cpu", options.renodeCpu,
+                       "The Renode CPU class board.repl names, as one ptsim renode generates, instead of Renode's own");
         app.add_option("-o,--output", options.outputDir, "The folder the files are written into")->required();
         ptasm::addDiagnosticsOptions(app, options.diagnostics);
         app.set_version_flag("--version", std::string("ptbsp ") + PTASM_VERSION, "Print the version, then exit.");

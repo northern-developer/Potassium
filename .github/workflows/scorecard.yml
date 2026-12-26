@@ -1,6 +1,7 @@
-# OpenSSF Scorecard: the repository's security practices, scored. Results
-# aren't published (no badge, no entry in the public Scorecard API); they are
-# kept as this run's artifact.
+# OpenSSF Scorecard: the repository's security practices, scored. Results are
+# published to the public Scorecard API, which the README's badge reads, and
+# kept as this run's artifact. Publishing allows only these steps in the job,
+# no env or defaults, and id-token: write on this job alone.
 name: Scorecard
 
 on:
@@ -20,6 +21,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +31,7 @@ jobs:
         with:
           results_file: scorecard.json
           results_format: json
-          publish_results: false
+          publish_results: true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

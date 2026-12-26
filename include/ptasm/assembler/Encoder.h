@@ -119,6 +119,15 @@ private:
 	// field says so; false, reported, if the address doesn't fit.
 	bool storePart(const ptasm::FieldDef& field, const Operand& arg, int64_t value, Statement& line,
 	               const std::function<void(uint64_t)>& store);
+	// False, reported, for a `value` of 0 in one of the form's "nonzero"
+	// fields.
+	bool zeroAllowed(const std::string& name, const ptasm::Encoding& encoding, int64_t value, const Statement& line);
+	// Whether a number fits its field, `value` made the field's own ("signedFrom").
+	bool fitNumber(const std::string& name, const ptasm::FieldDef& field, int64_t& value, const Statement& line);
+	// A reg field with a register class: false, reported, for a register
+	// outside it.
+	bool storeClassRegister(const ptasm::FieldDef& field, const Operand& arg, const Statement& line,
+	                        const std::function<void(uint64_t)>& store);
 	// Bytes from the line's start to the field's first byte, in memory order.
 	[[nodiscard]] int fieldStartOffset(int lsb, int bits, const Statement& line) const;
 	[[nodiscard]] bool resolvesGlobalJump(ptasm::Target target) const;
@@ -181,6 +190,17 @@ public:
                                          const Reach* reach = nullptr, size_t atLeast = 0) const;
     // The size a line takes in `form`.
     [[nodiscard]] size_t sizeOf(const Statement& line, const ptasm::Form& form) const;
+    // Compression (plan 0.3:E20.T106). The instruction as `entry`'s form,
+    // with the number of operands it fixes; nothing if it doesn't match or
+    // a register or number doesn't fit. `swapped`: the commuting pair swapped.
+    [[nodiscard]] std::optional<std::pair<Instruction, size_t>> compressed(
+        const Instruction& instruction, const std::vector<std::optional<int64_t>>& constants,
+        const ptasm::Compression& entry, bool swapped) const;
+    // Whether a form of the mnemonic has a pc-relative field.
+    [[nodiscard]] bool hasTarget(const std::string& mnemonic) const;
+    // Whether the line's compressed jump reaches: a local target in range.
+    [[nodiscard]] bool fitsTargets(const Statement& line, const ptasm::Form& form,
+                                   const std::vector<std::optional<int64_t>>& targets) const;
     // Whether operand `position` of that form fills a call or jump field.
     [[nodiscard]] bool feedsBranch(const std::string& mnemonic, const ptasm::Form& form, size_t position) const;
     // Both use line.form (set by Assembler): computeSize picks the

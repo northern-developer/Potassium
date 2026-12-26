@@ -914,8 +914,11 @@ TEST_CASE("isPic() (plan 0.2:E2.A5): .option pic and --pic make RISC-V's la the 
     CHECK(diagnosticsText.empty());
     // Another .option is still an error.
     assembleText(".text\n.option rvc\n", base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
+    CHECK(diagnosticsText == "test.asm:2: error: .option rvc needs the compressed forms: assemble with --model c\n");
+    diagnosticsText.clear();
+    assembleText(".text\n.option relax\n", base + "/machines/RV32I.json", diagnosticsText, {.format = "elf"});
     CHECK(diagnosticsText ==
-          "test.asm:2: error: .option is read as .option pic, nopic, norelax, push or pop only\n");
+          "test.asm:2: error: .option is read as .option pic, nopic, rvc, norvc, norelax, push or pop only\n");
 }
 
 // SPEC-DIR-47

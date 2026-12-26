@@ -27,7 +27,8 @@
           "replace": { "type": "object" },
           "fields": { "type": "object" }, "formats": { "type": "object" }, "modes": { "type": "object" },
           "operandSets": { "type": "object" }, "modeSets": { "type": "object" }, "instructions": { "type": "object" },
-          "semSets": { "type": "object" }, "helpers": { "type": "object" }
+          "semSets": { "type": "object" }, "helpers": { "type": "object" }, "classes": { "type": "object" },
+          "nops": { "type": "array", "items": { "type": "string" } }
         },
         "additionalProperties": false
       }
@@ -44,6 +45,12 @@
       "type": "object",
       "description": "The register list: each name, with its number, or an object.",
       "additionalProperties": { "$ref": "#/$defs/register" }
+    },
+    "classes": {
+      "type": "object",
+      "description": "Register classes, each a list of general registers by name: a reg field's \"class\" names one.",
+      "propertyNames": { "pattern": "^[A-Za-z0-9_]+$" },
+      "additionalProperties": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
     },
     "fields": { "type": "object" },
     "formats": { "type": "object" },
@@ -344,6 +351,8 @@
       "additionalProperties": false,
       "properties": {
         "build": { "enum": ["con", "set", "reg", "imm", "pcrel", "addr", "scl"] },
+        "signedFrom": { "type": "integer", "description": "On a signed imm field: the operand is a number of this width that equals the field's value sign-extended to it." },
+        "class": { "type": "string", "description": "A reg field's register class, one of \"classes\": only its registers fit, and the field takes the low bits of the register's number." },
         "bits": { "type": "integer", "minimum": 1, "maximum": 64 },
         "lsb": { "type": "integer", "minimum": 0 },
         "valueLsb": { "type": "integer", "minimum": 0, "maximum": 63 },
@@ -351,6 +360,7 @@
         "value": { "$ref": "#/$defs/value" },
         "target": { "enum": ["data", "call", "jump"] },
         "signed": { "type": "boolean" },
+        "unsigned": { "type": "boolean", "description": "An imm field that takes no negative number; not with \"signed\": true." },
         "round": { "type": "boolean" },
         "optional": { "type": "boolean", "description": "A con field whose byte is left out when every other bit of it is 0, unless a register operand requires it (x86's REX)." },
         "relocation": { "type": "integer", "minimum": 0 },
@@ -443,6 +453,8 @@
           "additionalProperties": { "type": "string", "pattern": "^op[1-9]\\.(reg|num)[12]$" }
         },
         "bytes": { "type": "string", "pattern": "^\\s*(0[xX][0-9a-fA-F]{1,2}|[0-9]{1,3})(\\s+(0[xX][0-9a-fA-F]{1,2}|[0-9]{1,3}))*\\s*$" },
+        "hint": { "type": "array", "items": { "type": "string" }, "description": "The operand fields that, at 0, make the form a HINT: it assembles when written." },
+        "nonzero": { "type": "array", "items": { "type": "string" }, "description": "reg and imm fields that must not be 0: the assembler rejects such an operand." },
         "error": { "type": "string", "description": "A form that isn't allowed: the message a line taking it gets (plan 0.2:E1.A2)." },
         "sem": { "$ref": "#/$defs/sem" },
         "semArgs": { "$ref": "#/$defs/semArgs" }
@@ -465,7 +477,12 @@
         "commutes": { "$ref": "#/$defs/commutes" },
         "sideEffects": { "type": "boolean", "description": "Worked out from the semantics; written plainly it must agree, so an override goes in \"replace\"." },
         "flow": { "enum": ["call", "branch", "return", "jump", "trap", "eret"], "description": "Worked out from the semantics; written plainly it must agree, except \"eret\", a return from an exception, which refines a worked-out \"jump\"." },
-        "operands": { "type": "string", "description": "A pseudo-instruction's operand pattern, each operand named for \"becomes\": \"rd:reg, value:imm\"." },
+        "same": { "description": "An encoded instruction meaning what another does: that instruction in assembly text, as \"becomes\" writes it (\"ADDI rd, rd, imm\"), or a list whose first gives the semantics. With \"operands\", \"format\", \"set\" and \"from\".", "oneOf": [ { "type": "string" }, { "type": "array", "items": { "type": "string" }, "minItems": 1 } ] },
+        "format": { "type": "string", "description": "A \"same\" instruction's format." },
+        "from": { "type": "object", "additionalProperties": { "type": "string" }, "description": "A \"same\" instruction's fields, each the operand part that fills it." },
+        "hint": { "type": "array", "items": { "type": "string" }, "description": "The operand fields that, at 0, make the form a HINT: it assembles when written." },
+        "nonzero": { "type": "array", "items": { "type": "string" }, "description": "reg and imm fields that must not be 0: the assembler rejects such an operand." },
+        "operands": { "type": "string", "description": "A pseudo-instruction's or a \"same\" instruction's operand pattern, each operand named for \"becomes\": \"rd:reg, value:imm\"." },
         "becomes": {
           "description": "A pseudo-instruction: what it is assembled as, in assembly text (Intel order; instructions separated by ';'), or alternatives tried in order, each with a \"when\" (fits(name, bits) or fitsu(name, bits)) but the last.",
           "oneOf": [

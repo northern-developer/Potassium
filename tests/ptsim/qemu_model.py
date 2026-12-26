@@ -76,6 +76,19 @@ TARGETS = [
         "interrupts": ["RV32I-timer.asm", "RV32I-uart.asm", "RV32I-software.asm"], "linker": ["-melf32lriscv"],
         "stock": ["-M", "virt", "-bios", "none"],
     },
+    # RV32I's ibex model (plan 0.3:E20.T30), beside the same QEMU target,
+    # whose -cpu lowrisc-ibex qemu_check.py picks for its programs. Its
+    # debugger and interrupts are RV32I's, checked above.
+    {
+        "cpu": "RV32I", "model": "ibex", "name": "riscv32ibex", "board": "riscv-virt",
+        "beside": "riscv", "emulator": "riscv32", "poison": "-",
+        "folder": "rv32i-ibex", "known": {}, "interrupts": [],
+        "departs": {
+            "ibex-csrs.asm": ({"R6", "R7", "R8", "R9", "R10", "R15", "R16", "R20", "R21", "R26"},
+                              "lowrisc-ibex reads time, which Ibex hasn't, traps cpuctrlsts and mnval, which it "
+                              "has, and resets misa, marchid, mstatus and mtvec to other values"),
+        },
+    },
 ]
 
 
@@ -85,7 +98,8 @@ def run(command, **options):
 
 
 def build_qemu(qemu_source, work, here):
-    """One build holding each CPU's two system emulators: their paths, by CPU."""
+    """One build holding each target's two system emulators: their paths, by
+    the target's name."""
     qemu = os.path.join(work, "qemu")
     if not os.path.isdir(qemu):
         def top_level(folder, names):  # the source's own history and build, not its files
@@ -95,21 +109,30 @@ def build_qemu(qemu_source, work, here):
     for target in TARGETS:
         run([sys.executable, "-I", os.path.normpath(os.path.join(here, "..", "..", "scripts", "register_qemu.py")), qemu, os.path.join(work, target["name"]),
              target["name"], target["beside"], target["emulator"], target["poison"]])
-    emulators = [name for target in TARGETS for name in (target["emulator"], target["name"])]
+    emulators = list(dict.fromkeys(name for target in TARGETS for name in (target["emulator"], target["name"])))
     build = os.path.join(work, "build")
-    if not os.path.exists(os.path.join(build, "build.ninja")):
+    # Configured again when the target list changed, so that an existing build gets a new target.
+    targets = "--target-list=" + ",".join(name + "-softmmu" for name in emulators)
+    configured = os.path.join(build, "target-list")
+    before = None
+    if os.path.exists(os.path.join(build, "build.ninja")) and os.path.exists(configured):
+        with open(configured) as handle:
+            before = handle.read()
+    if before != targets:
         os.makedirs(build, exist_ok=True)
         configure = [os.path.join(qemu, "configure"),
-                     "--target-list=" + ",".join(name + "-softmmu" for name in emulators),
+                     targets,
                      "--disable-rust", "--disable-docs", "--disable-tools", "--disable-guest-agent"]
         launcher = os.environ.get("CMAKE_C_COMPILER_LAUNCHER")
         if launcher:
             configure.append("--cc=%s cc" % launcher)
         run(configure, cwd=build)
+        with open(configured, "w") as handle:
+            handle.write(targets)
     jobs = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL")
     run(["ninja"] + (["-j", jobs] if jobs else []) + ["qemu-system-" + name for name in emulators], cwd=build)
-    return {target["cpu"]: (os.path.join(build, "qemu-system-" + target["emulator"]),
-                            os.path.join(build, "qemu-system-" + target["name"])) for target in TARGETS}
+    return {target["name"]: (os.path.join(build, "qemu-system-" + target["emulator"]),
+                             os.path.join(build, "qemu-system-" + target["name"])) for target in TARGETS}
 
 
 def gcc_programs(gcc, work, here):
@@ -255,22 +278,29 @@ def main():
     for target in TARGETS:
         made = os.path.join(work, target["name"])
         shutil.rmtree(made, ignore_errors=True)
-        run([ptsim, "qemu", "-m", target["cpu"], "--board", target["board"], "--name", target["name"], "-o", made])
+        # No -m: the board names its machine file and model, RV32I's with M.
+        # A target of another model names both.
+        model = ["-m", target["cpu"], "--model", target["model"]] if "model" in target else []
+        run([ptsim, "qemu", *model, "--board", target["board"], "--name", target["name"], "-o", made])
     emulators = build_qemu(qemu_source, work, here)
     gcc_folder = gcc_programs(gcc, work, here) if gcc else None
     failures = 0
     for target in TARGETS:
         folders = [os.path.join(source, "tests", "semantics", target["folder"])]
+        if os.path.isdir(folders[0] + "-c"):  # its 16-bit forms
+            folders.append(folders[0] + "-c")
         if gcc_folder and target["cpu"] == "OR1K":
             folders.append(gcc_folder)
-        stock, generated = emulators[target["cpu"]]
+        stock, generated = emulators[target["name"]]
         for qemu, is_generated in ((stock, False), (generated, True)):
             failures += check_departures(ptasm, source, target, qemu, is_generated)
             failures += check_programs(ptasm, source, target, folders, qemu, is_generated)
-        failures += check_debugger(ptasm, source, target, emulators[target["cpu"]], gdbs, lldb)
+        if "model" in target:
+            continue
+        failures += check_debugger(ptasm, source, target, emulators[target["name"]], gdbs, lldb)
         if ptbsp and linkers.get(target["cpu"], "-") != "-":
             failures += check_interrupts(ptasm, ptbsp, linkers[target["cpu"]], source, work, target,
-                                         emulators[target["cpu"]])
+                                         emulators[target["name"]])
     sys.exit(1 if failures else 0)
 
 

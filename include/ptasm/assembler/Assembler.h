@@ -93,7 +93,8 @@ private:
 	std::shared_ptr<SourceMap> sourceMap;
 	size_t expansionLabels = 0; // labels placed for "becomes" steps (plan 0.2:E3.T1)
 	bool pic = false; // what isPic() tests: --pic, then each .option pic/nopic (plan 0.2:E2.A5)
-	std::vector<bool> pushedPic; // .option push's saved states, the last on top
+	bool rvc = true; // .option rvc / norvc (plan 0.3:E20.T106)
+	std::vector<std::pair<bool, bool>> pushedOptions; // .option push\'s saved pic and rvc, the last on top
 	const Cpu* cpu;
 	Bom* bom; // owned by the caller; holds the Machine, filled by getBom
 	Encoder encoder;
@@ -111,6 +112,8 @@ private:
 
 	// Running the statement list, one kind each.
 	bool addStatement(Statement line);
+	// A line's form as `pseudo` lists it: without register widths, if so listed.
+	[[nodiscard]] ptasm::Form pseudoForm(const Statement& line, const ptasm::Pseudo& pseudo) const;
 	// A pseudo-instruction's line: its form matched, an alternative chosen
 	// from what pass 1 knows, and its instructions added in its place.
 	bool expandPseudo(const Statement& line, const ptasm::Pseudo& pseudo);
@@ -145,6 +148,15 @@ private:
 	void run(const directive::ElfFlag& flag);
 	void run(const directive::Pic& option);
 	void run(const directive::OptionStack& option);
+	void run(const directive::Compression& option);
+	// Whether a line's size can change once later lines are in.
+	[[nodiscard]] bool variableSizes() const { return encoder.usesWidths() || cpu->isa().compresses(); }
+	// Writes an instruction in its compressed form where one fits.
+	void compress(Statement& line);
+	[[nodiscard]] Instruction numberParts(const Statement& line, std::vector<std::optional<int64_t>>& constants);
+	// A jump written compressed keeps the 32-bit instruction it means.
+	void keepWide(Instruction& instruction, const ptasm::Pseudo::Step& same) const;
+	static std::shared_ptr<const Instruction> widened(const Instruction& instruction, const ptasm::Pseudo::Step& same);
 	// .size's, evaluated once the layout is known.
 	std::vector<directive::SymbolSize> pendingSizes;
 	void markUndefinedExternal();

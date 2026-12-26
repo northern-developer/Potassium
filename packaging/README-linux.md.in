@@ -1,0 +1,100 @@
+# ptasm @PTASM_VERSION@ for Linux
+
+ptasm ("potassium") is an assembler for custom CPUs: you describe a CPU in a
+machine file (JSON), and ptasm assembles programs for it, in Intel or AT&T
+syntax. This archive holds the programs, the machine files for the CPUs it
+knows, two examples and the man pages.
+
+## What is in the archive
+
+- `bin/ptasm`: the assembler.
+- `bin/ptbsp`: writes a CPU's board-support files (start-up code, linker script).
+- `bin/ptsim`: writes an emulator model of a CPU, for QEMU or Renode.
+- `share/ptasm/machines/`: the machine files, one per CPU, and the `*.start.asm`
+  and `*.trap.asm` templates (see below).
+- `share/ptasm/examples/`: `SAP-1.asm` and `RV32I.asm`.
+- `share/ptasm/register_qemu.py`: puts `ptsim`'s target into a QEMU source tree.
+- `share/ptasm/register_renode.py`: puts `ptsim renode`'s target into a Renode source tree and builds it.
+- `share/man/man1/`: the man pages `ptasm.1`, `ptbsp.1` and `ptsim.1`.
+- `share/doc/ptasm/`: the licenses.
+
+## What it needs
+
+A 64-bit Linux on x86-64 with glibc 2.28 or later (RHEL 8, Debian 10, Ubuntu 20.04
+and later). The programs are self-contained: nothing else to install to assemble.
+Python 3 and a QEMU source tree are needed only for `ptsim`'s QEMU target (below).
+
+## Using it in place
+
+Nothing needs installing. Put `bin/` on your `PATH`:
+
+```sh
+export PATH=<this folder>/bin:$PATH
+```
+
+Move or copy the folder whole: the programs find `share/` beside `bin/`.
+
+## A first run
+
+```sh
+ptasm --list-machines
+ptasm share/ptasm/examples/SAP-1.asm -m SAP-1 -f bin -o sap1.bin
+ptasm share/ptasm/examples/RV32I.asm -m RV32I -f elf -o rv32i.o
+```
+
+The first lists the CPUs ptasm knows. The second assembles a small program
+for the SAP-1, a teaching CPU, into its 16 bytes. The third assembles a
+RISC-V RV32I program into an ELF object file.
+
+## The man pages
+
+`man` finds the pages through `PATH`, since `bin/` has `share/man` beside it:
+`man ptasm`, `man ptbsp`, `man ptsim`. A minimal system (a container image,
+say) may print a notice that the system has been minimized and show no pages;
+run `unminimize` to get them, or read a page directly:
+
+```sh
+groff -man -Tutf8 share/man/man1/ptasm.1 | less
+```
+
+## The `*.start.asm` and `*.trap.asm` files
+
+In `share/ptasm/machines/`, these are not programs to assemble by themselves.
+They are the templates `ptbsp` fills in to write a CPU's start-up code
+(`<CPU>.start.asm`: reset, the stack, `main`) and its trap handler
+(`<CPU>.trap.asm`).
+
+## `ptsim`'s QEMU target
+
+`ptsim` writes a QEMU target for a CPU; the target is built inside QEMU's
+source, which this archive does not hold (get it from <https://www.qemu.org>).
+`register_qemu.py` needs Python 3 (`sudo apt install python3` on a minimal
+system):
+
+```sh
+python3 share/ptasm/register_qemu.py QEMU_SOURCE PTSIM_DIR NAME BESIDE [EMULATOR [POISON]]
+```
+
+- `QEMU_SOURCE`: the folder of QEMU's source.
+- `PTSIM_DIR`: the folder `ptsim qemu -o` wrote.
+- `NAME`: the new target's name (for OpenRISC, `or1ka`).
+- `BESIDE`: the folder name of an existing QEMU target it sits beside (`or1k`).
+- `EMULATOR`: that target's system emulator's name, `BESIDE` unless given.
+- `POISON`: that target's `TARGET_` macro in `poison.h`, `BESIDE` in capitals
+  unless given; `-` where it has none.
+
+Then build QEMU as usual. The steps, with examples, are in
+[Building the target in QEMU](https://github.com/northern-developer/Potassium/blob/v@PTASM_VERSION@/docs/USERS_GUIDE.md#building-the-target-in-qemu).
+
+## Checking the download
+
+Each file of the release has a signature beside it. The command to check one
+is in
+[Checking a download](https://github.com/northern-developer/Potassium/blob/v@PTASM_VERSION@/SECURITY.md#checking-a-download).
+
+## Where the documentation is
+
+- [Users' guide](https://github.com/northern-developer/Potassium/blob/v@PTASM_VERSION@/docs/USERS_GUIDE.md): writing a machine file for your CPU.
+- [Specification](https://github.com/northern-developer/Potassium/blob/v@PTASM_VERSION@/docs/SPEC.md): the command line, the source language, directives and outputs.
+- [CPU notes](https://github.com/northern-developer/Potassium/blob/v@PTASM_VERSION@/docs/cpus/README.md): one per machine file.
+- [Changelog](https://github.com/northern-developer/Potassium/blob/v@PTASM_VERSION@/CHANGELOG.md).

@@ -655,6 +655,12 @@ bool Encoder::writeField(const std::string& name, const ptasm::Encoding& encodin
         // The PC a pcrel distance is measured from, per machine.description.relOffset.
         int64_t const pc = line.address + (machine->description.relOffset == RelOffset::before ? 0
                                                                            : static_cast<int64_t>(line.size));
+        if (!zeroAllowed(name, encoding, value, line)) {
+            return false;
+        }
+        if (field.registerClass) {
+            return storeClassRegister(field, *arg, line, store);
+        }
         switch (field.build) {
             case ptasm::Build::scl:
                 if (value < 1 || value > kMaxScale || !std::has_single_bit(static_cast<uint64_t>(value))) {
@@ -694,15 +700,57 @@ bool Encoder::writeField(const std::string& name, const ptasm::Encoding& encodin
         if (!arg->part.empty()) {
             return storePart(field, *arg, value, line, store);
         }
-        bool const fits = field.isSigned ? ptasm::fitsDistance(field, value) : ptasm::fitsField(field, value);
-        if (!fits) {
-            diagnostics->error(line.lineNumber, std::to_string(value) + " doesn't fit field '" + shownField(name) + "' of '" +
-                                                    instructionOf(line)->mnemonic + "'");
+        if (!fitNumber(name, field, value, line)) {
             return false;
         }
         store(static_cast<uint64_t>(value));
         return true;
     }
+
+bool Encoder::fitNumber(const std::string& name, const ptasm::FieldDef& field, int64_t& value,
+                        const Statement& line) {
+    std::optional<int64_t> const own = field.signedFrom ? ptasm::signExtendedNumber(field, value) : value;
+    bool const fits =
+        own && (field.isSigned ? ptasm::fitsDistance(field, *own) : ptasm::fitsField(field, *own));
+    if (!fits) {
+        diagnostics->error(line.lineNumber, std::to_string(value) + " doesn't fit field '" + shownField(name) +
+                                                "' of '" + instructionOf(line)->mnemonic + "'");
+        return false;
+    }
+    value = *own;
+    return true;
+}
+
+bool Encoder::zeroAllowed(const std::string& name, const ptasm::Encoding& encoding, int64_t value,
+                          const Statement& line) {
+    if (value != 0 || !encoding.nonzero.contains(name)) {
+        return true;
+    }
+    bool const isRegister = cpu->isa().field(name)->build == ptasm::Build::reg;
+    diagnostics->error(line.lineNumber, "'" + instructionOf(line)->mnemonic + "': the " +
+                                            (isRegister ? "register" : "number") + " in field '" + shownField(name) +
+                                            "' must not be 0");
+    return false;
+}
+
+// A reg field with a register class: the low bits of a register in it.
+bool Encoder::storeClassRegister(const ptasm::FieldDef& field, const Operand& arg, const Statement& line,
+                                 const std::function<void(uint64_t)>& store) {
+    std::optional<uint64_t> const low = ptasm::classValue(field, arg.value);
+    if (low) {
+        store(*low);
+        return true;
+    }
+    std::string const written = arg.regEntry && *arg.regEntry < machine->registers.size()
+                                    ? machine->registers[*arg.regEntry].name
+                                    : "R" + std::to_string(arg.value);
+    if (field.registerClass) {
+        diagnostics->error(line.lineNumber, "'" + instructionOf(line)->mnemonic + "': " + written +
+                                                " isn't in register class '" + field.registerClass->name + "' (" +
+                                                field.registerClass->members + ")");
+    }
+    return false;
+}
 
 // A field naming its own relocation type relocates the whole instruction,
 // as RISC-V and OR1K relocations do; any other is relocated in place.
@@ -973,3 +1021,267 @@ void Encoder::recordRelocation(const std::string& relocSymbol, FieldLayout layou
             .aligned = aligned,
         });
     };
+
+namespace {
+
+bool isMemory(const Operand& arg) {
+    return arg.type == ArgType::registerIndirect || arg.type == ArgType::indexed;
+}
+
+int64_t sumOf(const std::vector<ptasm::Pseudo::StepTerm>& terms) {
+    int64_t sum = 0;
+    for (const auto& term : terms) {
+        sum += term.negated ? -term.value : term.value;
+    }
+    return sum;
+}
+
+} // namespace
+
+bool Encoder::hasTarget(const std::string& mnemonic) const {
+    const std::map<ptasm::Form, ptasm::Encoding>* forms = cpu->isa().formsMap(mnemonic);
+    return forms != nullptr && std::ranges::any_of(*forms, [&](const auto& form) {
+               return std::ranges::any_of(form.second.operandFields, [&](const auto& entry) {
+                   const ptasm::FieldDef* field = cpu->isa().field(entry.first);
+                   return field != nullptr && field->build == ptasm::Build::pcrel;
+               });
+           });
+}
+
+bool Encoder::fitsTargets(const Statement& line, const ptasm::Form& form,
+                          const std::vector<std::optional<int64_t>>& targets) const {
+    const std::string& mnemonic = instructionOf(line)->mnemonic;
+    const ptasm::Form* matched = matchForm(mnemonic, form, instructionOf(line));
+    const ptasm::Encoding* encoding = findEncoding(mnemonic, matched != nullptr ? *matched : form);
+    if (encoding == nullptr) {
+        return false;
+    }
+    // Only a bare label of this section: a number, `label+2` or another
+    // section's takes the 32-bit form, as llvm-mc (but it compresses a number).
+    for (const auto& [name, where] : encoding->operandFields) {
+        const ptasm::FieldDef* field = cpu->isa().field(name);
+        if (field == nullptr || field->build != ptasm::Build::pcrel) {
+            continue;
+        }
+        for (const Operand& arg : instructionOf(line)->operands) {
+            if (!std::cmp_equal(arg.operand, where.position)) {
+                continue;
+            }
+            bool const bare = arg.terms.size() == 1 && !arg.terms.front().label.empty();
+            if (!bare || arg.operand >= targets.size() || !targets[arg.operand]) {
+                return false;
+            }
+        }
+    }
+    return reaches(*encoding, {.line = &line, .targets = targets});
+}
+
+namespace {
+
+// What each operand of a compressed form is bound to, and how many the
+// "same" entry and the form fix.
+struct Binding {
+    std::vector<std::optional<Operand>> bound;
+    std::vector<std::optional<int64_t>> numbers;
+    size_t fixed = 0;
+};
+
+bool bindOperand(Binding& binding,
+                 size_t index,
+                 const Operand& arg,
+                 std::optional<int64_t> number) {
+    if (index >= binding.bound.size()) {
+        return false;
+    }
+    std::optional<Operand>& held = binding.bound[index];
+    if (!held) {
+        held.emplace(arg).operand = index;
+        binding.numbers[index] = number;
+        return true;
+    }
+    if (held->type == ArgType::reg) {
+        return arg.type == ArgType::reg && arg.value == held->value;
+    }
+    return number && binding.numbers[index] == number;
+}
+
+// The line's operand at each of the entry's positions; false if they don't pair up.
+bool placeOperands(const Instruction& instruction,
+                   const std::vector<std::optional<int64_t>>& constants,
+                   const ptasm::Compression& entry,
+                   bool swapped,
+                   std::vector<const Operand*>& line,
+                   std::vector<std::optional<int64_t>>& values) {
+    for (const Operand& arg : instruction.operands) {
+        if (arg.type == ArgType::none) {
+            continue;
+        }
+        size_t position = arg.operand;
+        if (swapped && entry.swap) {
+            auto const [first, second] = *entry.swap;
+            if (position == first) {
+                position = second;
+            } else if (position == second) {
+                position = first;
+            }
+        }
+        if (position >= line.size() || line[position] != nullptr) {
+            return false;
+        }
+        line[position] = &arg;
+        values[position] = arg.operand < constants.size() ? constants[arg.operand] : std::nullopt;
+    }
+    return true;
+}
+
+// One operand of a "same" entry against the line's.
+bool matchStep(const ptasm::Pseudo::StepOperand& want,
+               const Operand& operand,
+               std::optional<int64_t> value,
+               Binding& binding) {
+    const Operand* arg = &operand;
+    bool matches = true;
+    if (want.whole) {
+        matches = bindOperand(binding, *want.whole, *arg, value);
+    } else if (want.depth > 0) {
+        matches = isMemory(*arg) && want.reg && arg->value == *want.reg &&
+                  (arg->type == ArgType::registerIndirect || value == sumOf(want.terms));
+        if (!want.reg && want.regOperand && isMemory(*arg) &&
+            (arg->type == ArgType::registerIndirect || value == sumOf(want.terms))) {
+            Operand base = *arg;
+            base.type = ArgType::reg;
+            base.terms.clear();
+            matches = bindOperand(binding, *want.regOperand, base, std::nullopt);
+        }
+    } else if (want.regOperand) {
+        matches =
+            arg->type == ArgType::reg && bindOperand(binding, *want.regOperand, *arg, std::nullopt);
+    } else if (want.reg) {
+        matches = arg->type == ArgType::reg && arg->value == *want.reg;
+        ++binding.fixed;
+    } else if (want.terms.size() == 1 && want.terms.front().operand) {
+        matches = bindOperand(binding, *want.terms.front().operand, *arg, value);
+    } else {
+        matches = arg->type == ArgType::immediate && value == sumOf(want.terms);
+        ++binding.fixed;
+    }
+    return matches;
+}
+
+// Whether each operand of the form takes what is bound to it.
+using Lookup = std::function<std::optional<std::pair<int, int>>(const std::string&)>;
+bool formTakes(const ptasm::Form& form, Binding& binding, const Lookup& namedRegister) {
+    bool matches = true;
+    for (size_t index = 0; matches && index < form.size(); ++index) {
+        if (!binding.bound[index]) {
+            return false;
+        }
+        const ptasm::Mode& mode = form[index];
+        const std::optional<Operand>& held = binding.bound[index];
+        if (!held) {
+            return false;
+        }
+        const Operand& arg = *held;
+        if (std::string const named = ptasm::namedOf(mode, 0); !named.empty() && mode.depth == 0) {
+            std::optional<std::pair<int, int>> const wanted = namedRegister(named);
+            matches = arg.type == ArgType::reg && wanted && arg.value == wanted->first;
+            ++binding.fixed;
+        } else if (mode.depth > 0) {
+            std::string const base = ptasm::namedOf(mode, 0);
+            matches =
+                isMemory(arg) && binding.numbers[index].has_value() &&
+                (base.empty() || arg.value == namedRegister(base).value_or(std::pair{-1, 0}).first);
+            binding.fixed += base.empty() ? 0 : 1;
+            if (arg.type == ArgType::registerIndirect) {
+                matches = false; // written with its 0 displacement below
+            }
+        } else if (mode.words.size() == 1 && mode.words.front() == ptasm::Word::reg) {
+            matches = arg.type == ArgType::reg;
+        }
+    }
+    return matches;
+}
+
+// Every field takes its register or number, and no HINT is made.
+// NOLINTNEXTLINE(readability-function-cognitive-complexity): one loop, one check per kind of field
+bool fieldsTake(const ptasm::InstructionSet& isa,
+                const ptasm::Encoding& encoding,
+                const Binding& binding) {
+    bool matches = true;
+    for (const auto& [name, where] : encoding.operandFields) {
+        const ptasm::FieldDef* field = isa.field(name);
+        auto const index = static_cast<size_t>(where.position);
+        if (field == nullptr || index >= binding.bound.size()) {
+            return false;
+        }
+        const std::optional<Operand>& held = binding.bound[index];
+        if (!held) {
+            return false;
+        }
+        const Operand& arg = *held;
+        bool const forbidsZero = encoding.nonzero.contains(name) || encoding.hint.contains(name);
+        if (field->build == ptasm::Build::pcrel) {
+            continue; // the layout's
+        }
+        if (where.part.starts_with("reg")) {
+            bool const inClass =
+                !field->registerClass || ptasm::classValue(*field, arg.value).has_value();
+            matches = inClass && (!forbidsZero || arg.value != 0);
+        } else {
+            std::optional<int64_t> const value = binding.numbers[index];
+            // Known now: a number, or an earlier .equ; a label's address isn't.
+            bool const plain = value.has_value();
+            std::optional<int64_t> const own =
+                plain && field->signedFrom ? ptasm::signExtendedNumber(*field, *value) : value;
+            matches = plain && own &&
+                      (field->isSigned ? ptasm::fitsDistance(*field, *own) :
+                                         ptasm::fitsField(*field, *own)) &&
+                      (!forbidsZero || *own != 0);
+        }
+        if (!matches) {
+            break;
+        }
+    }
+    return matches;
+}
+
+} // namespace
+
+std::optional<std::pair<Instruction, size_t>> Encoder::compressed(
+    const Instruction& instruction,
+    const std::vector<std::optional<int64_t>>& constants,
+    const ptasm::Compression& entry,
+    bool swapped) const {
+    const std::map<ptasm::Form, ptasm::Encoding>* forms = cpu->isa().formsMap(entry.mnemonic);
+    if (forms == nullptr) {
+        return std::nullopt;
+    }
+    size_t const count = entry.same.operands.size();
+    std::vector<const Operand*> line(count, nullptr);
+    std::vector<std::optional<int64_t>> values(count);
+    if (!placeOperands(instruction, constants, entry, swapped, line, values)) {
+        return std::nullopt;
+    }
+    for (const auto& [form, encoding] : *forms) {
+        Binding binding{.bound = std::vector<std::optional<Operand>>(form.size()),
+                        .numbers = std::vector<std::optional<int64_t>>(form.size())};
+        bool matches = true;
+        for (size_t position = 0; matches && position < count; ++position) {
+            matches =
+                line[position] != nullptr && matchStep(entry.same.operands[position],
+                                                       *line[position], values[position], binding);
+        }
+        if (!matches ||
+            !formTakes(form, binding,
+                       [this](const std::string& name) { return namedRegister(name); }) ||
+            !fieldsTake(cpu->isa(), encoding, binding)) {
+            continue;
+        }
+        Instruction result{.mnemonic = entry.mnemonic, .form = {}, .operands = {}};
+        for (const std::optional<Operand>& arg : binding.bound) {
+            result.operands.push_back(arg.value_or(Operand{}));
+        }
+        return std::pair{std::move(result), binding.fixed};
+    }
+    return std::nullopt;
+}

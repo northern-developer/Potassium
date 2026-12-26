@@ -1003,7 +1003,7 @@ void readHeader(const nlohmann::json& json, Machine& machine, int& maxOperands, 
                                                      "modes",    "operandSets", "modeSets",    "instructions",
                                                      "semSets",  "helpers",     "abi",
                                                      "operandSemantics", "syntaxes", "nops", "spaces",
-                                                     "debug"};
+                                                     "debug",    "classes"};
     for (const auto& [key, value] : json.items()) {
         if (!kKnownKeys.contains(key)) {
             ProblemsAt const scope(problems, (nlohmann::json::json_pointer() / key).to_string());

@@ -49,8 +49,8 @@ encoder never sees the command line.
 
 | Folder | Holds |
 |---|---|
-| `src/ptbsp/` | `ptbsp`'s `main`; `LinkerScript` (`link.ld`); `StartCode` (`start.asm` from the processor's templates, with its trap entry; `board.inc`). |
-| `src/ptsim/` | `ptsim`'s `main`; `DecodeTree` (`insns.decode`, QEMU's decodetree); `QemuTarget`, `Translate` (`translate.c`), `CpuFiles` (the CPU state, helpers and build files), `SystemParts` (what the system file gives them: exceptions, reset, access), `InterruptParts` (the interrupt inputs and the timer), `BoardFiles` (QEMU's configuration, the board) and `DeviceFiles` (the board's own device models). |
+| `src/ptbsp/` | `ptbsp`'s `main`; `LinkerScript` (`link.ld`); `StartCode` (`start.asm` from the processor's templates, with its trap entry; `board.inc`); `RenodePlatform` (`board.repl`, Renode's platform for the board). |
+| `src/ptsim/` | `ptsim`'s `main`; `DecodeTree` (`insns.decode`, QEMU's decodetree, one for each instruction width); `QemuTarget`, `Translate` (`translate.c`), `Emulator` (the names in which QEMU and Renode's tlib differ), `RenodeTarget` (the CPU as a tlib target, with its C# class), `CpuFiles` (the CPU state, helpers and build files), `SystemParts` (what the system file gives them: exceptions, reset, access), `InterruptParts` (the interrupt inputs and the timer), `BoardFiles` (QEMU's configuration, the board) and `DeviceFiles` (the board's own device models). |
 | `src/cli/` | `main`, `Cli` (command line -> `Options`), `Formats` (the `-f` table: name, extension, writer), `Settings` (the settings file: found, read, checked, written), `Identity` (the identity string, with its SHA-256). |
 | `src/cpu/` | `Cpu` and `Machine` (`loadCpuFile`, `loadCpu`); `MachineFile` (`include`, `replace`, models: the files merged into one before it is read); `InstructionSet` (fields, formats, modes, mode sets, instructions, `becomes`; every form built and checked at load), `Form`; `Semantics` (each form's micro-ops, checked, and the facts worked out from them), `Abi`; `MachineGrammar` (the small languages' parser); `FormsJson` (`--dump-forms`), `TidyMachine` (`--tidy-machine`, `--tidy-system`, `--tidy-board`); `FileKind` (each format file's `kind` and `schemaVersion`, checked, and a version-1 file rewritten); `Reading` (what the system and board readers share: unknown keys, numbers). |
 | `src/util/` | What every tool shares, each once: `Text` (`upper`, `lower`, `hex`, `ident`, `fill`), `Files` (opening and writing files), the header-only `Bits.h` (`mask`, the address-space check) and `DiagnosticsOptions.h` (`--diagnostics-format` and `--fatal-warnings` for ptbsp and ptsim); `include/ptasm/writers/Labels.h`, which labels the writers hide. |
@@ -59,7 +59,7 @@ encoder never sees the command line.
 | `src/grammar/` | `ptasm.g4` (the source language) and `ptasmMachine.g4` (the small languages inside a machine file's strings: operand patterns, semantics, conditions, `becomes` text), with their committed generated parsers (`generated/`, rebuilt by the `regen-parser` target). |
 | `include/ptasm/` | Headers, mirroring `src/`. |
 | `machines/` | The machine files `-m` loads, and `machine_schema.json`; a CPU's system file, `<CPU>.system.json`, and `system_schema.json`; the boards, `<board>.board.json`, the device catalogue, `devices.json`, and their schemas; `ptbsp`'s templates, `<CPU>.start.asm` and `<CPU>.trap.asm`; `settings_schema.json`. |
-| `tests/` | doctest suites, `tests/cmake/` scripted checks, `fixtures/`, `golden/`, `link/`, `compiler/` (compiler output and its reference comparison), `semantics/`, `abi/`, `debug/` (LLDB sessions), `fuzz/`, `perf/`, `ptbsp/` (its command line, its files linked and run on QEMU from reset), `ptsim/` (its command line, its decoder against QEMU's, the three-way check of its target built in QEMU). |
+| `tests/` | doctest suites, `tests/cmake/` scripted checks, `fixtures/`, `golden/`, `link/`, `compiler/` (compiler output and its reference comparison), `semantics/`, `abi/`, `debug/` (LLDB sessions), `fuzz/`, `perf/`, `ptbsp/` (its command line, its files linked and run on QEMU from reset), `ptsim/` (its command line, its decoder against QEMU's, the three-way check of its target built in QEMU, its Renode CPU built and compared), `rtl/` (programs compared with a CPU's own RTL). |
 | `scripts/` | `verify.sh` (the test tiers), `trace.py` (the requirement, architecture, assumption and defect IDs against the documents and tests), `validate.py` (the validation kit), `verification-report.py` (each release's verification report), `records.py` (the change record), `compliance.py` (the compliance map), `gen-sbom.py`, `gen-man.py`, `update-tracker.py`, `fuzz.sh`; helpers for writing machine files and tests: `gen-amd64.py`, `migrate-cpu-json.py`, `to_att.py`. |
 
 Two static libraries. **`libptasm`** (the CMake target `ptasm-lib`) is
@@ -203,7 +203,8 @@ the writers are 0.3-0.5's, `ptbsp` starting in 0.3): they link `libptasm`, load 
 | Real tools | Link with `ld`/`ld.lld` and run (QEMU for RV32I, OR1K); bytes against GNU as and llvm-mc (`isa-*`); disassembler round trips and randomized encodings | `tests/cmake/`, `tests/link/`, `tests/isa_roundtrip.py`, `tests/isa_random.py` |
 | Compiler output | GCC's and clang's output assembled and compared object for object with GNU as's or llvm-mc's (`gcc-*`, `compiler-*`) | `tests/compiler/`, `compare_elf.py` |
 | Debugging | DWARF line information checked; programs debugged with LLDB under QEMU and Renode | `tests/debug/` |
-| Semantics | Programs run from a machine file's micro-ops, and the same under QEMU; each `abi` block against GCC | `tests/semantics/` (`ptsem.py`, `qemu_check.py`), `tests/abi/check-abi.py` |
+| Semantics | Programs run from a machine file's micro-ops, and the same under QEMU and, for RV32I, Sail, RISC-V's formal specification; each `abi` block against GCC | `tests/semantics/` (`ptsem.py`, `qemu_check.py`, `sail_check.py`), `tests/abi/check-abi.py` |
+| Emulators and RTL | `ptsim`'s QEMU and Renode CPUs against the stock ones; MSP430 and I386 programs against openMSP430 and ao486, instruction by instruction | `tests/ptsim/`, `tests/rtl/` |
 | Performance | The assembler's cost grows linearly with its source (release tier) | `tests/perf/scaling.py` |
 | Repo | Every machine file against the schema; each release's table against its plan files; every SPEC requirement ID cited by a test, every AoU and KD cited defined; the change record; the compliance map; the SBOM; the man page; the validation kit | `tests/check-cpu-json.py`, `scripts/update-tracker.py`, `scripts/trace.py`, `scripts/records.py`, `scripts/compliance.py`, `scripts/gen-sbom.py`, `scripts/validate.py` |
 | Overlay | A private CPU's examples against its golden files, when `prototype/` is linked in | `tests/cmake/prototype_golden.cmake` |
@@ -363,7 +364,7 @@ version-1 file at version 2 that the tidy options print (plan
 the files a program needs to start on it (plan 0.3:E6).
 
 - **Implements:** `BSP`
-- **Source:** `src/ptbsp/main.cpp`, `src/ptbsp/LinkerScript.cpp`, `src/ptbsp/LinkerScript.h`, `src/ptbsp/StartCode.cpp`, `src/ptbsp/StartCode.h`
+- **Source:** `src/ptbsp/main.cpp`, `src/ptbsp/LinkerScript.cpp`, `src/ptbsp/LinkerScript.h`, `src/ptbsp/StartCode.cpp`, `src/ptbsp/StartCode.h`, `src/ptbsp/RenodePlatform.cpp`, `src/ptbsp/RenodePlatform.h`
 
 #### ARCH-23: ptsim
 
@@ -375,12 +376,13 @@ configuration of it, and a board from a board file (plan 0.3:E18.T60);
 with the system file, its exceptions, privilege and special registers
 (plan 0.3:E18.T59); its interrupt inputs and timer, and the board's own
 device models that QEMU's don't fit, a CLINT and a PLIC (plan
-0.3:E18.T63).
+0.3:E18.T63). `ptsim renode` writes the same CPU for Renode's tlib, whose
+translator is QEMU's older one (plan 0.3:E19.T25).
 `QemuTarget` is what the writers share: the registers, flags, spaces and
 exceptions, and the decoder's instructions.
 
 - **Implements:** `SIM`
-- **Source:** `src/ptsim/main.cpp`, `src/ptsim/Problem.h`, `src/ptsim/DecodeTree.cpp`, `src/ptsim/DecodeTree.h`, `src/ptsim/QemuTarget.cpp`, `src/ptsim/QemuTarget.h`, `src/ptsim/Translate.cpp`, `src/ptsim/CpuFiles.cpp`, `src/ptsim/SystemParts.cpp`, `src/ptsim/InterruptParts.cpp`, `src/ptsim/BoardFiles.cpp`, `src/ptsim/DeviceFiles.cpp`
+- **Source:** `src/ptsim/main.cpp`, `src/ptsim/Problem.h`, `src/ptsim/DecodeTree.cpp`, `src/ptsim/DecodeTree.h`, `src/ptsim/QemuTarget.cpp`, `src/ptsim/RenodeTarget.cpp`, `src/ptsim/QemuTarget.h`, `src/ptsim/Translate.cpp`, `src/ptsim/Emulator.cpp`, `src/ptsim/Emulator.h`, `src/ptsim/CpuFiles.cpp`, `src/ptsim/SystemParts.cpp`, `src/ptsim/InterruptParts.cpp`, `src/ptsim/BoardFiles.cpp`, `src/ptsim/DeviceFiles.cpp`
 
 #### ARCH-6: Machine views
 

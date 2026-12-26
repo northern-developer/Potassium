@@ -14,6 +14,63 @@ entry in `docs/KNOWN_DEFECTS.md`. Changes to the listing alone are
 marked as such; new features that only accept what was an error aren't
 listed.
 
+## [0.3.4] -- unreleased
+
+### Output changes
+- **Code for a CPU with `c` on gets smaller** (RV32I's `--model c`): a base instruction is written as its compressed form wherever llvm-mc writes one, and code alignment pads as llvm-mc does (`0.3:E20.T106`). `.option norvc` gives the 32-bit forms.
+
+### Added
+- **Ibex**: RV32I's model `ibex` (`--model ibex`): RV32IMC with Zicsr, Zifencei and the machine-mode privileged instructions, and only Ibex's CSRs. The models `csr-instructions` and `priv-instructions` hold the instructions without the registers; the other models are as they were. `ptsim` applies a system file's `models`: the applied model's reset values and `memory`, which were checked and then ignored. (0.3:E20.T30)
+- **MSP430 semantics, checked against RTL**: the nine instructions of `machines/MSP430.json` have semantics, and `rtl-msp430` (`PTASM_OPENMSP430_SOURCE`, `PTASM_VERILATOR`) compares them instruction by instruction with openMSP430 under Verilator and with Renode's `CPU.MSP430X`, whose one difference on them (`CMP`'s V with the source 0x8000) is listed. `MOV Rd, Rs` encodes as before; the semantics tester takes the encoding with more fixed bits (0.3:E20.T103).
+- **I386 checked against RTL**: `rtl-i386` runs ptasm's `I386.json` output on ao486 under Verilator and on Bochs, the state equal after each instruction and the bytes equal to `llvm-mc`'s; configured with `PTASM_AO486_SOURCE` and `PTASM_BOCHS486_SOURCE`. (0.3:E20.T104)
+- **RV32I compressed automatically**: with `c` on, a base instruction is written as its 16-bit form wherever llvm-mc writes one; `.option rvc` and `norvc` turn it on and off, and `push` and `pop` save it. Code for the `virt` model, and so the `riscv-virt` board, gets smaller. `BEQZ` and `BNEZ`, also without `c`. (0.3:E20.T106)
+- **RV32I's C extension, written directly**: a model `c` with each RV32C instruction but the floating-point ones (`c.addi a0, 1`), as GNU as and llvm-mc write them, and `EF_RISCV_RVC` in its objects. (0.3:E20.T29)
+- **`ptsim` takes CPUs with 16- and 32-bit instructions**: a decoder per width, RV32I's `c` among them, reserved words illegal; RV32I's `virt` model now has `c`, and its `misa` names M, C and its supervisor and user modes. (0.3:E20.T96, E19.T124)
+- **RV32I's M extension**: a model `m` with `MUL`, `MULH`, `MULHSU`, `MULHU`, `DIV`, `DIVU`, `REM` and `REMU`, with RISC-V's results for division by zero and signed overflow in their semantics; a model `virt` (`bare-metal` and `m`), which `riscv-virt.board.json` now names, so `ptsim`'s target for the board has them. `-m RV32I` alone is unchanged. A semantics program may name its model, `; model: virt`. (0.3:E20.T28)
+- **Register classes in machine files**: `classes` names lists of general registers, and a `reg` field's `"class"` takes only those, holding the low bits of the register's number (RISC-V's `x8`-`x15` in 3 bits); another register is an error naming the class. `--dump-forms` gives a field's `class`. RV32I's `c` uses them. (0.3:E20.T29)
+- **`same` and `nonzero` in machine files**: an instruction with its own encoding may say which instruction it means (`"same": "ADDI rd, rd, imm"`) and takes its semantics from it; `nonzero` lists operand fields that must not be 0; `hint` lists those that, at 0, make it a HINT. An `imm` field's `"unsigned": true` refuses a negative number, and `"signedFrom": 20` takes a 20-bit number equal to the field's sign-extended value (`c.lui`). (0.3:E20.T29)
+- **A generated Renode CPU model**: `ptsim renode -m MACHINE -o DIR [--name NAME]` writes a machine file's CPU as a Renode target: tlib's `arch/<name>/` files, `insns.decode` and the CPU's C# class (`<Name>.cs`; registers `R0` to `R31` and `PC`); `register_renode.py` (installed beside `register_qemu.py`) puts it into a Renode source tree and builds its library. For 32-bit CPUs with no delay slot; interrupts and a full platform come later. `ptsim-renode-run` runs `count.asm` on the generated RV32I and on Renode's own `RiscV32` with the same result. USERS_GUIDE: "Running the target in Renode". (0.3:E19.T25)
+
+- **`ptbsp` writes a Renode platform**: `ptbsp --board riscv-virt -o DIR` also writes `board.repl`, the board's memory, devices, interrupts and CPU (Renode's `RiscV32`, or the class `--renode-cpu NAME` names) as a Renode platform, from new `renode` entries in `devices.json` (and its schema); the stop device is a Python peripheral that logs `ptbsp exit status N`. `ptbsp-renode-riscv-virt` runs the RV32I board programs in Renode with it, each ending as under QEMU; the new `RV32I-hello.asm` prints a line through the UART under both (`ptbsp-run-rv32i-hello`). USERS_GUIDE: "Running a board in Renode". (0.3:E19.T86)
+
+- **Debugging the generated Renode CPU**: its class gives Renode's GDB server the machine file's `debug.gdb` feature (the QEMU model's register names, order, widths and types, the registers' ABI names included), so LLDB and GDB break by line, step, backtrace and read registers by name through `machine StartGdbServer`; a breakpoint inside a block now stops at its address. `debug-lldb-renode-model`, `debug-gdb-renode-model` and their `backtrace` runs (`debug_session.py --renode-cpu`) debug it, using the library `ptsim-renode-build` made. USERS_GUIDE: "Running the target in Renode". (0.3:E19.T26)
+
+- **The Renode model checked against the stock models**: `ptsim-renode-stock` (`tests/ptsim/renode_model.py`) runs every RV32I program of QEMU's check on the generated `riscva`, Renode's stock `RiscV32` and `ptsim`'s QEMU model, each stopped at the program's last PC and read through its GDB server, and compares the registers and the bytes stored. The library is built from the `riscv-virt` board's model, `virt`, so M is checked too. This needed a fix: `ptsim renode` wrote MULHSU with `tcg_gen_mulsu2_i32`, which tlib doesn't have, so a model with M didn't build; it now uses `mulu2` and corrects the high half. Every program agrees on the generated CPU and the QEMU model; the stock CPU differs on two: `exceptions.asm`, in `mtval` after an ECALL from supervisor or user mode (it keeps the last illegal instruction's bits, where the others give 0, as the spec says), and `misa.asm` (its `misa` can be written, which the spec allows). (0.3:E19.T87)
+
+- **Sail as RV32I's fourth reference**: `ptsim-sail` (`tests/semantics/sail_check.py`) runs every RV32I semantics program on Sail, RISC-V's formal specification, and compares the registers, the PC and the stored bytes with the semantics tester's; all agree. `ptsim-sail-plant` checks that a wrong `SLL` rule is caught. Needs Sail 0.17.1, downloaded, never part of ptasm; without it (`PTASM_SAIL_RISCV`) both tests are left out. (0.3:E20.T110)
+
+### Changed
+- **The exported tree is built with the CI's compiler before each snapshot and release**: `packaging/ci-compiler-build.sh EXPORT_DIR` builds the `test` preset in `ubuntu:24.04` (pinned by digest; GCC 13.3, the CI runner's), warnings as errors, in a container of 2 CPUs and 4G, so a warning only that compiler gives is caught before the export is public; it exits 1 on the compiler's errors and prints them. (0.3:E21.T95)
+- **The Linux build is tested unpacked at release**: `scripts/test-archive.py ARCHIVE --reference BUILD_DIR` unpacks the archive in a clean container (`almalinux:8`, `ubuntu:22.04`, `ubuntu:24.04`, digests printed), compares what its tools make with the reference build's, runs the 23 `ptbsp-run-*` programs on the archive's `ptasm` and `ptbsp` with a cleared environment, and fails on any difference or any build-machine path in the binaries. (0.3:E21.T81)
+- **The Linux build runs on glibc 2.28 or later** (RHEL 8, Debian 10, Ubuntu 20.04 and later), where 0.3.3's needed glibc 2.38: `packaging/build-linux.sh EXPORT_DIR OUT_DIR` builds the archive in the `manylinux_2_28` image (GCC 14, pinned by digest) with the C++ and GCC runtimes linked in; checked on `almalinux:8`, `ubuntu:22.04` and `ubuntu:24.04`. (0.3:E21.T80)
+- **The Linux build says how to use it**: the install holds `share/doc/ptasm/README-linux.md` (what is in the archive, the system it needs, `PATH`, the man pages, the `*.start.asm` and `*.trap.asm` templates, `register_qemu.py`'s arguments, where the documentation is; every link absolute to the release's tag) and two examples, `share/ptasm/examples/SAP-1.asm` and `RV32I.asm`. `install-finds-machines` checks the README and assembles both examples. (0.3:E21.T77)
+- **A tree without git names its release**: a build from an exported source (no `.git`) reads the release from its `RELEASE` file, so its objects' identity names it, where a repository build names its commit. (0.3:E21.T79)
+- **No build path in the released binaries**: a release build no longer
+  looks a bare `-m` name up in the source tree's `machines/`, a path the
+  binaries carried from the build machine; a development build still
+  does. A release-tier test, `install-no-build-paths`, fails on any path
+  of the build machine in the installed binaries. (0.3:E21.T76)
+- **OpenSSF Scorecard's results are published**, and the README shows
+  its badge: `scorecard.yml` publishes each run to the public Scorecard
+  API (7.3 at 0.3.3's push). (0.3:E21.T82)
+- **Checking a download needs only the Release**: `SECURITY.md` and
+  `docs/GETTING_STARTED.md` name no release's files, fetch
+  `allowed_signers` from the signed tag's raw URL, and say `ssh-keygen`
+  comes with OpenSSH's client. (0.3:E21.T84)
+- **No developers' machine files in the install**: the installed
+  `machines/` leaves out the developers' `my-cpu.json`, and `TESTCPU-0`'s
+  description names no file a user doesn't have. (0.3:E21.T78)
+
+### Fixed
+- **The board's own model runs, and is applied, everywhere** (0.3:E19.T124): `ptbsp`'s `board.repl` names `c` when the board's model has it, so Renode runs `riscv-virt`'s compressed code; `ptsim qemu -m RV32I --board riscv-virt` applies the board's model, `virt`, where it took the file's default.
+- **`register_renode.py` builds a target written again with another model** into the same folder: it took a decoder left by the earlier run for the new target's. (0.3:E19.T124)
+- **`ptbsp --renode-cpu` takes only a class name**, and `--dump-forms` gives a field's `unsigned`. (0.3:E19.T124)
+- **`register_qemu.py` and `register_renode.py` write over no files but `ptsim`'s** (KD-14): a target named as one of QEMU's or Renode's own (`riscv`, or `riscv64`, which has no folder of its name) replaced that CPU's files; now the script stops, naming the file, with nothing changed. (0.3:E19.T109)
+- **A target's name is checked** (KD-15): `ptsim`'s `--name`, or the default from `cpuName`, must be a letter, then letters, digits or `_`; `9x` or `a-b` gave C that doesn't compile. (0.3:E19.T109)
+- **`ptbsp --renode-cpu` writes a platform Renode loads**: the CPU has a `cpuType` alone, the others being the stock class's; `ptbsp-renode-riscva` runs two of the board's programs on the generated CPU. The stock CPU's `cpuType` names `m` when the board's model has it. (0.3:E19.T109)
+- **`ptsim` refuses what it would get wrong**: a form with `nonzero` fields, which its decoder ignored, and, for `ptsim renode`, a big-endian CPU. `--dump-forms` lists a form's `nonzero` fields. (0.3:E19.T109)
+- **`ptbsp`'s Renode platform names privileged spec 1.12**: `board.repl` gives the CPU `PrivilegedArchitecture.Priv1_12` (it gave `Priv1_10`), so in Renode MRET and SRET to a lower mode clear `mstatus.MPRV`, as under QEMU. (0.3:E19.T97)
+
 ## [0.3.3] -- 2026-12-23
 
 ### Added

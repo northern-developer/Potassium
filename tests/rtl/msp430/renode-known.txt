@@ -1,0 +1,15 @@
+# Renode 1.17.0's CPU.MSP430X against TI's SLAU144K: each difference from
+# the semantics tester, which openMSP430 agrees with (rtl-msp430 writes
+# renode-found.txt).
+#
+# CMP with the source 0x8000: Renode's V is inverted (it takes the negated
+# source, which is 0x8000 again, as the addend). SR: C 0x1, Z 0x2, N 0x4,
+# V 0x100. It shows until the next instruction writes SR.
+flags.asm step 15 at f03c: SR tester=0003 Renode=0103
+flags.asm step 16 at f040: SR tester=0003 Renode=0103
+flags.asm step 18 at f048: SR tester=0104 Renode=0004
+flags.asm step 19 at f04c: SR tester=0104 Renode=0004
+flags.asm step 101 at f180: SR tester=0003 Renode=0103
+flags.asm step 102 at f184: SR tester=0003 Renode=0103
+flags.asm step 104 at f18c: SR tester=0104 Renode=0004
+flags.asm step 105 at f190: SR tester=0104 Renode=0004

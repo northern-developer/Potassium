@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -173,6 +174,9 @@ struct Instruction {
 	// (a number, an earlier .EQU/.SET), for a form chosen by value range
 	// (imm8); kept for pass 2, so the size chosen then stays.
 	std::vector<std::optional<int64_t>> constants;
+    /// A compressed jump or branch's 32-bit instruction, taken by the layout
+    /// when its target is out of reach or elsewhere (plan 0.3:E20.T106).
+    std::shared_ptr<const Instruction> wide = nullptr;
 };
 
 // .WORD/.LONG/.QUAD/.ADDR: each operand fills one slot of `slotBytes`
@@ -215,6 +219,8 @@ struct Statement {
 		// 0.2:E3.T1, RISC-V's call): its elf.relocations key, and the
 		// operand it is against, resolved as the line's own are.
 		std::string relocation;
+		// One relocation covers every step, so none may change size (0.3:E20.T106).
+		bool covered = false;
 		std::optional<Operand> target;
 	};
 	std::optional<Expansion> expansion;

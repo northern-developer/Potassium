@@ -16,7 +16,8 @@ for it (default BESIDE in capitals), or `-` where poison.h has none, as
 for RISC-V. A second run
 changes nothing. A list that no longer holds BESIDE's entry as expected
 stops the run, naming the file, so a QEMU that moved on is found, not
-guessed at. Standard-library Python only.
+guessed at. A NAME of QEMU's own (`riscv`, `riscv64`) stops it too, before
+anything is written. Standard-library Python only.
 """
 
 import os
@@ -24,9 +25,44 @@ import re
 import shutil
 import sys
 
+HEADER_BYTES = 1000  # ptsim's header is in a file's first lines
+
 
 class Changed(Exception):
     """A list of QEMU's isn't as this script expects."""
+
+
+def written_by_ptsim(folder):
+    if not os.path.isdir(folder):
+        return False
+    for name in sorted(os.listdir(folder)):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            with open(path, "rb") as handle:
+                if b"written by ptsim" in handle.read(HEADER_BYTES):
+                    return True
+    return False
+
+
+def refuse_others(folder, files=()):
+    """Stops when the target's folder, or a file elsewhere that NAME gives
+    its name to, is there and ptsim didn't write the folder: they are someone
+    else's, and a copy would write over them. A CPU may have the files without
+    a folder of its name, as riscv64's is riscv."""
+    if written_by_ptsim(folder):
+        return
+    for path in (folder, *files):
+        if os.path.isfile(path) or (os.path.isdir(path) and os.listdir(path)):
+            raise Changed("%s is there already, and ptsim didn't write it: give the target another name" % path)
+
+
+def refuse_listed(path, emulator, name):
+    """Stops when NAME is in qapi's list of system emulators, the one that
+    holds `emulator`."""
+    with open(path) as handle:
+        found = re.search(r"\[[^\]]*'%s'[^\]]*\]" % re.escape(emulator), handle.read())
+    if found and "'%s'" % name in found.group(0):
+        raise Changed("%s lists '%s' already, and ptsim didn't add it: give the target another name" % (path, name))
 
 
 def copy_folder(source, destination, skip=()):
@@ -96,6 +132,17 @@ def add_to_line(path, pattern, reference, added):
 
 
 def register(qemu, made, name, beside, emulator, poison):
+    target = os.path.join(qemu, "target", name)
+    configs = os.path.join(qemu, "configs")
+    descriptions = os.path.join(made, "gdb-xml")
+    named = [os.path.join(configs, "targets", name + kind) for kind in ("-softmmu.mak", "-linux-user.mak")]
+    named.append(os.path.join(configs, "devices", name + "-softmmu"))
+    if os.path.isdir(descriptions):
+        named += [os.path.join(qemu, "gdbstub", "gdb-xml", file) for file in sorted(os.listdir(descriptions))]
+    refuse_others(target, named)
+    refuse_others(os.path.join(qemu, "hw", name))
+    if not written_by_ptsim(target):
+        refuse_listed(os.path.join(qemu, "qapi", "machine.json"), emulator, name)
     copy_folder(made, os.path.join(qemu, "target", name), skip=("board", "configs", "gdb-xml"))
     if os.path.isdir(os.path.join(made, "board")):
         copy_folder(os.path.join(made, "board"), os.path.join(qemu, "hw", name))

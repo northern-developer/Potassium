@@ -29,6 +29,7 @@
 #include <regex>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <variant>
 #include <utility>
@@ -610,6 +611,7 @@ void Assembler::padTo(int64_t alignment, const directive::Align& align) {
     if (!align.fill.empty() && evaluate(align.fill, align.line) != 0) {
         rule.fill = static_cast<std::uint8_t>(evaluate(align.fill, align.line));
     }
+    rule.compressed = rvc;
     rule.nops = align.fill.empty() && code && !bom->machine.nops.empty();
     Statement padding{.kind = Reserve{}, .lineNumber = align.line};
     padFor(rule, layout.address(), padding);
@@ -619,7 +621,7 @@ void Assembler::padTo(int64_t alignment, const directive::Align& align) {
     // With relaxation (a machine file naming widths, plan 0.2:E3.T2, or
     // after a .SPACE sized later), the padding is kept, even empty, to be
     // recomputed as lines move.
-    bool const relaxing = encoder.usesWidths() || laterSpace;
+    bool const relaxing = variableSizes() || laterSpace;
     if (padding.size == 0 && !relaxing) {
         return;
     }
@@ -652,6 +654,18 @@ void Assembler::padFor(const Layout::PaddingRule& rule, int64_t address, Stateme
     if (rule.nops && size > 0) {
         padding.kind = Bytes{};
         padding.bytes = nopPadding(padding.size);
+        if (cpu->isa().compresses()) {
+            // As llvm-mc: the part short of a whole NOP comes first, and
+            // under norvc it is zeros.
+            size_t const rest = padding.size % bom->machine.nops.size();
+            std::vector<std::uint8_t> bytes = rest > 0 ? nopPadding(rest) : std::vector<std::uint8_t>{};
+            if (!rule.compressed) {
+                std::ranges::fill(bytes, std::uint8_t{0});
+            }
+            std::vector<std::uint8_t> const whole = nopPadding(padding.size - rest);
+            bytes.insert(bytes.end(), whole.begin(), whole.end());
+            padding.bytes = std::move(bytes);
+        }
     } else if (rule.fill) {
         padding.kind = Bytes{};
         padding.bytes.assign(padding.size, *rule.fill);
@@ -766,13 +780,20 @@ void Assembler::run(const directive::Pic& option) {
 // An unpopped push at the end of the source is no error, as in GNU as and llvm-mc.
 void Assembler::run(const directive::OptionStack& option) {
     if (option.push) {
-        pushedPic.push_back(pic);
-    } else if (pushedPic.empty()) {
+        pushedOptions.emplace_back(pic, rvc);
+    } else if (pushedOptions.empty()) {
         diagnostics->error(option.line, ".option pop with no .option push");
     } else {
-        pic = pushedPic.back();
-        pushedPic.pop_back();
+        std::tie(pic, rvc) = pushedOptions.back();
+        pushedOptions.pop_back();
     }
+}
+
+void Assembler::run(const directive::Compression& option) {
+    if (option.on && !cpu->isa().compresses()) {
+        diagnostics->error(option.line, ".option rvc needs the compressed forms: assemble with --model c");
+    }
+    rvc = option.on;
 }
 
 void Assembler::run(const directive::Ident& ident) {
@@ -928,7 +949,7 @@ void Assembler::run(const directive::Space& space) {
     }
     // A size known only later (plan 0.2:E2.A2): sized by the re-layout,
     // which then runs whatever the machine file.
-    if (namesLater(space.terms) || (encoder.usesWidths() && followsLayout(space.terms))) {
+    if (namesLater(space.terms) || (variableSizes() && followsLayout(space.terms))) {
         layout.notePadding(Layout::PaddingRule{.fill = fill, .line = space.line, .space = space.terms});
         laterSpace = true;
         addStatement(Statement{.kind = Reserve{}, .size = 0, .lineNumber = space.line});
@@ -1029,8 +1050,27 @@ bool Assembler::regrow(Statement& line, size_t block, bool first) {
     bool const namesLabel = std::ranges::any_of(instruction->operands, [&](const Operand& arg) {
         return std::ranges::any_of(arg.terms, [&](const Term& term) { return !term.label.empty(); });
     });
-    if (!namesLabel) {
+    if (!namesLabel && !instruction->wide) {
         return false;
+    }
+    if (instruction->wide) {
+        std::vector<std::optional<int64_t>> const targets = classifier.localTargets(line, block);
+        // A global label's jump is relocated, so it takes the 32-bit form.
+        bool const global = std::ranges::any_of(instruction->operands, [&](const Operand& arg) {
+            return std::ranges::any_of(arg.terms, [&](const Term& term) {
+                return !term.label.empty() && symbols.isGlobal(term.label);
+            });
+        });
+        if (!global && encoder.fitsTargets(line, classifier.formOf(line, false, block), targets)) {
+            return false;
+        }
+        auto const wide = instruction->wide;
+        *instruction = *wide;
+        instruction->constants = classifier.constantsOf(line);
+        instruction->form = encoder.chooseForm(*instruction, classifier.formOf(line, false, block));
+        line.size = encoder.sizeOf(line, instruction->form);
+        line.bytes.assign(line.size, 0);
+        return true;
     }
     std::vector<std::optional<int64_t>> const before = instruction->constants;
     std::vector<std::optional<int64_t>> const now = classifier.constantsNow(line);
@@ -1058,7 +1098,7 @@ void Assembler::runPasses() {
     }
     resolveLater();
     markUndefinedExternal();
-    if (encoder.usesWidths() || laterSpace) {
+    if (variableSizes() || laterSpace) {
         relax();
     }
     layout.layOutSections(symbols);
@@ -1327,11 +1367,27 @@ std::optional<int64_t> Assembler::partValue(const ptasm::Pseudo::Alternative& te
     return definition != nullptr ? std::optional<int64_t>(keptBits(*definition, value)) : std::nullopt;
 }
 
+// A line's form as a pseudo-instruction lists it. A CPU whose forms name
+// a register (RISC-V's c: x2) gives each register operand its width, which
+// a pseudo-instruction's plain "reg" doesn't hold.
+ptasm::Form Assembler::pseudoForm(const Statement& line, const ptasm::Pseudo& pseudo) const {
+    ptasm::Form form = classifier.formOf(line, false);
+    if (pseudo.forms.contains(form)) {
+        return form;
+    }
+    ptasm::Form plain = form;
+    for (ptasm::Mode& mode : plain) {
+        mode.bits.clear();
+        mode.width = 0;
+    }
+    return pseudo.forms.contains(plain) ? plain : form;
+}
+
 // NOLINTBEGIN(misc-no-recursion): an expansion's instructions are real
 // ones (the loader checks), so addStatement recurses at most once.
 bool Assembler::expandPseudo(const Statement& line, const ptasm::Pseudo& pseudo) {
     const Instruction& source = *instructionOf(line);
-    ptasm::Form const form = classifier.formOf(line, false);
+    ptasm::Form const form = pseudoForm(line, pseudo);
     if (!pseudo.forms.contains(form)) {
         diagnostics->error(line.lineNumber, source.mnemonic + " has no '" + ptasm::formText(form) + "' form");
         diagnostics->note(source.mnemonic + " accepts: " + acceptedForms(pseudo));
@@ -1363,6 +1419,7 @@ bool Assembler::expandPseudo(const Statement& line, const ptasm::Pseudo& pseudo)
         Statement part{.kind = std::move(instruction)};
         part.lineNumber = line.lineNumber;
         part.expansion = Statement::Expansion{.mnemonic = source.mnemonic, .part = index + 1, .parts = parts};
+        part.expansion->covered = !chosen->relocation.empty();
         if (index == 0 && !chosen->relocation.empty() && chosen->relocationOperand < byPosition.size() &&
             byPosition[chosen->relocationOperand] != nullptr) {
             part.expansion->relocation = chosen->relocation;
@@ -1371,6 +1428,108 @@ bool Assembler::expandPseudo(const Statement& line, const ptasm::Pseudo& pseudo)
         added = addStatement(std::move(part)) && added;
     }
     return added;
+}
+
+// As llvm-mc: a pseudo-instruction's address part of a number (li's %hi and
+// %lo) is known when it is compressed, one written in the source isn't. The
+// instruction with those parts as the numbers they are.
+Instruction Assembler::numberParts(const Statement& line, std::vector<std::optional<int64_t>>& constants) {
+    const Instruction* instruction = instructionOf(line);
+    const auto* forms = cpu->isa().formsMap(instruction->mnemonic);
+    // The part's own form says which field keeps which bits.
+    auto const own = line.expansion && forms != nullptr
+                         ? forms->find(encoder.chooseForm(*instruction, classifier.formOf(line, false)))
+                         : decltype(forms->end()){};
+    Instruction known = *instruction;
+    for (Operand& arg : known.operands) {
+        if (!line.expansion || forms == nullptr || own == forms->end() || arg.part.empty() || arg.operand >= constants.size() ||
+            std::ranges::any_of(arg.terms, [](const Term& term) { return !term.label.empty(); })) {
+            continue;
+        }
+        for (const auto& [name, where] : own->second.operandFields) {
+            const ptasm::FieldDef* field = cpu->isa().field(name);
+            if (field != nullptr && std::cmp_equal(where.position, arg.operand)) {
+                int64_t sum = 0;
+                for (const Term& term : arg.terms) {
+                    sum += term.negated ? -term.value : term.value;
+                }
+                int64_t const kept = keptBits(*field, sum);
+                constants[arg.operand] = kept;
+                arg.terms = {Term{.value = kept}};
+                arg.part.clear();
+            }
+        }
+    }
+    return known;
+}
+
+void Assembler::keepWide(Instruction& instruction, const ptasm::Pseudo::Step& same) const {
+    // Written compressed, only a label widens it: a number or `.+n`
+    // stays 16 bits, as llvm-mc.
+    bool const labelled = std::ranges::any_of(instruction.operands, [](const Operand& arg) {
+        return arg.terms.size() == 1 && !arg.terms.front().label.empty();
+    });
+    if (labelled && encoder.hasTarget(instruction.mnemonic)) {
+        instruction.wide = widened(instruction, same);
+    }
+}
+
+// A compressed instruction as the 32-bit one its first "same" names.
+std::shared_ptr<const Instruction> Assembler::widened(const Instruction& instruction, const ptasm::Pseudo::Step& same) {
+    size_t count = 0;
+    for (const Operand& arg : instruction.operands) {
+        count = std::max(count, arg.operand + 1);
+    }
+    std::vector<const Operand*> const byPosition = operandsByPosition(instruction, count);
+    Instruction wide{.mnemonic = same.mnemonic, .form = {}, .operands = {}};
+    for (size_t position = 0; position < same.operands.size(); ++position) {
+        addStepOperand(same.operands[position], position, instruction, byPosition, {}, wide.operands);
+    }
+    return std::make_shared<const Instruction>(std::move(wide));
+}
+
+// The "c" model (plan 0.3:E20.T106): an instruction matching one of a
+// compressed form's "same" entries is written as that form, the one with the
+// fewest fixed operands. A jump or branch keeps its 32-bit instruction for
+// the layout, a compressed one written directly included.
+void Assembler::compress(Statement& line) {
+    Instruction* instruction = instructionOf(line);
+    if (instruction == nullptr || !cpu->isa().compresses() ||
+        (line.expansion && line.expansion->covered)) {
+        return;
+    }
+    if (const ptasm::Pseudo::Step* same = cpu->isa().sameOf(instruction->mnemonic)) {
+        keepWide(*instruction, *same);
+        return;
+    }
+    const std::vector<ptasm::Compression>* list = cpu->isa().compressions(instruction->mnemonic);
+    if (list == nullptr || !rvc) {
+        return;
+    }
+    std::vector<std::optional<int64_t>> constants = classifier.constantsOf(line);
+    Instruction const known = numberParts(line, constants);
+    std::optional<Instruction> best;
+    size_t bestFixed = 0;
+    for (const ptasm::Compression& entry : *list) {
+        for (bool const swapped : {false, true}) {
+            if (swapped && !entry.swap) {
+                continue;
+            }
+            std::optional<std::pair<Instruction, size_t>> found =
+                encoder.compressed(known, constants, entry, swapped);
+            if (found && (!best || found->second < bestFixed)) {
+                best = std::move(found->first);
+                bestFixed = found->second;
+            }
+        }
+    }
+    if (best) {
+        const ptasm::Pseudo::Step* same = cpu->isa().sameOf(best->mnemonic);
+        if (same != nullptr && encoder.hasTarget(best->mnemonic)) {
+            best->wide = widened(*best, *same);
+        }
+        *instruction = std::move(*best);
+    }
 }
 
 // AT&T's suffixes and aliases, and Intel's width words, by the machine
@@ -1518,7 +1677,7 @@ bool Assembler::addStatement(Statement line) {
     }
     if (const Instruction* instruction = instructionOf(line)) {
         if (const ptasm::Pseudo* pseudo = cpu->isa().pseudo(instruction->mnemonic)) {
-            if (!pseudo->partial || pseudo->forms.contains(classifier.formOf(line, false))) {
+            if (!pseudo->partial || pseudo->forms.contains(pseudoForm(line, *pseudo))) {
                 return expandPseudo(line, *pseudo);
             }
         }
@@ -1537,6 +1696,7 @@ bool Assembler::addStatement(Statement line) {
 			}
 		}
 
+		compress(line);
 		line.address = layout.address();
 		if (Instruction* instruction = instructionOf(line)) {
 			instruction->constants = classifier.constantsOf(line);

@@ -10,7 +10,7 @@ files exactly as `ptasm` checks them. Its requirements are numbered
 ## 1. Command line
 
 ```
-ptbsp --board BOARD -o DIR [--diagnostics-format FORMAT] [--fatal-warnings]
+ptbsp --board BOARD -o DIR [--renode-cpu NAME] [--diagnostics-format FORMAT] [--fatal-warnings]
 ptbsp --version
 ptbsp --help
 ```
@@ -32,6 +32,8 @@ writes goes into it under a fixed name, and the run exits 0.
 `ptasm`'s, and `-h`/`--help` the usage; each then exits 0. `--board` and
 `-o` are both required. `--diagnostics-format` and `--fatal-warnings` are
 `ptasm`'s (SPEC-CLI-42, and SPEC.md §9's formats; plan 0.3:E18.T62's N9).
+`--renode-cpu NAME` names the Renode CPU class the platform's CPU is,
+instead of Renode's own for the processor (SPEC-BSP-12).
 
 ## 2. The linker script
 
@@ -174,6 +176,49 @@ OR1K's frame holds 19 registers (`r3`-`r9`, `r11`-`r13`, the odd ones
 the number (bits 30-0) and the interrupt flag (bit 31), and `mepc` and
 `mstatus` for the saved PC and status; its interrupts are dispatched by
 `ptbsp_interrupts`, its exceptions by `ptbsp_exceptions`.
+
+## 5. The Renode platform
+
+[SPEC-BSP-12] `board.repl`, Renode's platform description for the board,
+written beside `link.ld` when Renode has a CPU for the processor: RV32I's
+is Renode's `CPU.RiscV32`; any other processor gets no `board.repl`, and no
+message. It holds, in this order, each memory region as a
+`Memory.MappedMemory` at the region's base and size; each device of the
+board, in name order, as its type's Renode peripheral (SPEC-BSP-13) at the
+device's base; and the CPU, last: `cpu: CPU.RiscV32 @ sysbus` with `cpuType`
+`"rv32i_zicsr_zifencei"` (RV32I, with its `zicsr` and `zifencei`
+extensions, the least that runs the board's programs, and `m` and `c` when
+the board's model has them: `"rv32imc_zicsr_zifencei"` for `riscv-virt`), the
+`PrivilegedArchitecture.Priv1_12` (under which MRET and SRET to a lower mode
+clear `mstatus.MPRV`, as under QEMU),
+`hartId: 0`, and `timeProvider` the board's CLINT. With `--renode-cpu NAME`
+the CPU line is `CPU.NAME` with `cpuType` alone, since Renode refuses a
+property a class doesn't have and `ptsim renode`'s class has none of the
+others; the rest is the same. A program that needs no interrupt or trap runs
+on it as on the stock CPU; that class has no interrupts yet. `NAME` is a
+letter or `_`, then letters, digits or `_`; any other is an error.
+Interrupts are wired from the board file: a device's output goes to the
+receiving device's line, or to the CPU input the system file numbers (RISC-V's
+`mcause`: machine external 11), by the numbers the device's `renode.outputs`
+gives (SPEC-BSP-13). The stop device, which Renode has no model of, is a
+`Python.PythonPeripheral` whose script logs one line when the program writes
+its finisher, `ptbsp exit status N`: `N` is 0 for the pass value and the
+code written above the fail value's bits for the fail value, as QEMU's
+`sifive_test` reads them; a program's end is read from Renode's log
+by that line.
+
+[SPEC-BSP-13] A device type's `renode` entry in `devices.json` gives
+`type`, the Renode peripheral's class; `outputs`, each interrupt output's
+connection (a name or an index); and `props`, each property written under
+its name as given. A prop's value may be `$size` (the device's size) or
+`$<name>`, one of the device's properties (`timebaseHz`, `lines`, the
+board's override included): a name the device doesn't have is never guessed
+(below). A value with a line break is written as a triple-quoted string. A
+device whose type has no `renode` entry, a wired output with no connection
+in it, or a `$<name>` the device doesn't have, is a warning at
+`devices.json` that names the device and its type: `board.repl` is not
+written, and the other files are (an error, and nothing written, with
+`--fatal-warnings`).
 
 ## Retired requirement IDs
 

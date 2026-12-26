@@ -147,6 +147,11 @@ design and its tests cover.
     know; `-p` only when a binary must start at address 0.
   - Position-independent code: from the source's own `.option pic`
     (GCC writes it), `--pic` only where the source can't say it.
+  - Compressed code: for a CPU whose model has it (RV32I's `c`, `virt`
+    and `ibex`, from 0.3.4), ptasm writes an instruction in its 16-bit form
+    where one fits, so an instruction's size isn't fixed by its name. Where
+    a size, an offset counted by hand or an instruction to be patched
+    matters, write `.option norvc` before it, and check the listing.
   - The identity stays in the output (no `--no-ident`): it names the
     version, commit and machine file each object came from; `--no-ident`
     is for comparing with another assembler or a golden file only.
@@ -189,7 +194,8 @@ design and its tests cover.
   and its processor's machine and system files, with `ptbsp --version`
   recorded beside them, all under configuration management with the
   item. A file edited by hand is the user's own code from then on, and
-  outside this manual and `ptbsp`'s tests.
+  outside this manual and `ptbsp`'s tests. `board.repl` describes the
+  board to Renode, an emulator: it is a test's input, never part of the item.
 - **AoU-16: Tested on the target from reset.** The item's own tests run
   on the target, or its RTL or emulator model, from reset: through the
   start-up code to `main`, and taking each exception and interrupt the
@@ -234,7 +240,7 @@ come from elsewhere:
   own micro-operations; it checks the file's consistency, not the
   hardware.
 - **An emulator built from the same description** (`ptsim`'s QEMU
-  target, from 0.3.3) shares the machine file too; it becomes
+  target, from 0.3.3, and Renode CPU, from 0.3.4) shares the machine file too; it becomes
   independent evidence only once checked against the hardware or RTL.
   ptasm's own three-way check compares it with QEMU's own model of the
   same CPU and the semantics tester, which checks the generated model,

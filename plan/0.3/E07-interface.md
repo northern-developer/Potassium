@@ -12,7 +12,7 @@ where the build can see it.
 
 - T1: Settings: a default for every option -- Completed (2026-12-03) -- the user's design (0.2:E14.T6's command-line questionnaire), agreed in a grilling session of four rounds, built
 - E7.T73: libptasm's API documentation: a front page, its name, every shared header -- Completed (2026-12-22) -- a front page, the name libptasm, the shared headers, paths from the source tree
-- E7.T74: Every libptasm type in the ptasm namespace -- Unassigned
+- E7.T74: Every libptasm type in the ptasm namespace -- Assigned (2026-12-24) -- for 0.3.5: every type moved in one change
 
 ## Where it stands (2026-12-04)
 

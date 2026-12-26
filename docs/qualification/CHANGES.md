@@ -8,6 +8,56 @@ release's issue log. **Output** marks an item the release's "Output
 changes" names. Items released before 0.2.5 were back-filled: their
 requirements predate requirement IDs.
 
+## 0.3.5
+
+| ID | Title | Type | Requirements | Verified by | Output |
+|---|---|---|---|---|---|
+| 0.3:E5.T102 | Arm's DesignStart terms for a download-and-run test | change | none: research for E05's RTL reference | inspection (the report, recorded here) |  |
+| 0.3:E20.T94 | A research session: the optimal CPU test set | change | none: decisions for the RTL Tickets (T27, T89-T93) and the spikes T98-T102 | inspection (the dossier, `scratch/research/T94-dossier.md`, and the session's three rounds, recorded here) |  |
+| 0.3:E20.T98 | openMSP430 under Verilator 5, a spike | change | none: research for T103 | inspection (the report, recorded here; the runs in `scratch/T98/work`) |  |
+| 0.3:E20.T99 | ao486 (the MiSTer fork) under Verilator 5, a spike | change | none: research for T104 | inspection (the report, recorded here) |  |
+| 0.3:E20.T100 | Oracles for the 8051, or another small old CPU, a search | change | none: research for T105 | inspection (the report, recorded here) |  |
+| 0.3:E20.T101 | One new ISA for the test set, a selection spike | change | none: research for the SPARC V8 machine file (the wish list) | inspection (the report, recorded here) |  |
+
+## 0.3.4
+
+| ID | Title | Type | Requirements | Verified by | Output |
+|---|---|---|---|---|---|
+| 0.3:E5.T108 | ARMv6-M's gap list: what a machine file can't say yet, a spike | change | none: research for E05's design conversation | inspection (the report, recorded here) |  |
+| 0.3:E5.T111 | Arm's own syntax, a design | change | none: a design | inspection (the user agreed it) |  |
+| 0.3:E5.T112 | Register-list operands, a design | change | none: a design | inspection (the user agreed it) |  |
+| 0.3:E5.T116 | The Arm machine file's other keys, a design | change | none: a design | inspection (the user agreed it) |  |
+| 0.3:E19.T25 | A generated Renode CPU model | change | SPEC-SIM-25 | test (`ptsim-renode-run`, `ptsim-renode-build`, `ptsim-cli`'s golden files, `test_ptsim`) |  |
+| 0.3:E19.T26 | Debugging through Renode's GDB server | change | SPEC-SIM-26 | test (`debug-lldb-renode-model`, `debug-gdb-renode-model` and their `backtrace` runs, `ptsim-cli`'s golden files) |  |
+| 0.3:E19.T85 | The Renode model's design | change | none: decisions for T25, T26, T86 and T87 | inspection (the spike's runs and the comparison, recorded here) |  |
+| 0.3:E19.T86 | ptbsp writes a Renode platform | change | SPEC-BSP-12, SPEC-BSP-13 | test (`ptbsp-renode-riscv-virt`, `ptbsp-run-rv32i-hello`, `ptbsp-cli`'s golden files and warning cases) |  |
+| 0.3:E19.T87 | The Renode model checked against the stock models | change | SPEC-SIM-25 | test (`ptsim-renode-stock`, with a planted SLL fault seen failing; `test_ptsim`'s MULHSU with tlib's operations) |  |
+| 0.3:E19.T97 | ptbsp's Renode platform names privileged spec 1.12 | problem | SPEC-BSP-12 | test (`ptbsp-cli`'s golden files, `ptbsp-renode-riscv-virt`) |  |
+| 0.3:E19.T109 | 0.3.4's review: six fixes in the emulator targets | problem | SPEC-SIM-7, SPEC-SIM-9, SPEC-SIM-25, SPEC-BSP-12, SPEC-OUT-10 | `register-self-test`, `ptsim-cli`, `ptbsp-cli`, `ptbsp-renode-riscva`, `test_machine_file` |  |
+| 0.3:E19.T124 | 0.3.4's second review: five fixes | problem | SPEC-BSP-12, SPEC-SIM-1, SPEC-SYS-7, SPEC-CLI-16 | `semantics-rv32i`, `semantics-qemu-rv32i`, `test_ptsim`, `ptbsp-cli`, `ptbsp-renode-riscv-virt`, `ptsim-cli`, `register-self-test`, `test_machine_file` |  |
+| 0.3:E20.T28 | The `m` model | change | SPEC-SEM-17 | test (`isa-rv32i-m`, `isa-rv32i-m-llvm-mc`, `semantics-rv32i`, `semantics-qemu-rv32i`, `ptsim-qemu-model` with `m.asm`) |  |
+| 0.3:E20.T29 | The `c` model | change | SPEC-MF-99, SPEC-MF-100 | `test_machine_file`, `semantics-rv32i-c`, `semantics-qemu-rv32i-c`, `rv32i-c-llvm` |  |
+| 0.3:E20.T30 | The `ibex` model | change | SPEC-MF-15, SPEC-MF-17, SPEC-SYS-7 | `isa-rv32i-ibex-as`, `isa-rv32i-ibex-llvm-mc`, `semantics-rv32i-ibex`, `semantics-rv32i-ibex-known`, `semantics-qemu-rv32i-ibex`, `ptsim-qemu-model`, `test_ptsim`, `test_machine_file` |  |
+| 0.3:E20.T88 | The CPUs with RTL to check against | change | none: decisions for E19.T27 and E20.T89-T93 | inspection (each core's page or repository, read 2026-12-23) |  |
+| 0.3:E20.T93 | Verilator in the tools, at the version Ibex names | change | none: a tool for the RTL references, used by no test yet | inspection (configure finds `PTASM_VERILATOR`; `make_hello_c` and Ibex's `simple_system` run) |  |
+| 0.3:E20.T96 | Mixed instruction widths in ptsim | change | SPEC-SIM-6, SPEC-SIM-7, SPEC-SIM-13 | `ptsim-cli`, `ptsim-decode-qemu-rv32c`, `semantics-rv32i-c`, `ptsim-qemu-model`, `ptsim-renode-stock` |  |
+| 0.3:E20.T103 | openMSP430 as MSP430's RTL reference | change | none: a check against an outside model | `rtl-msp430` |  |
+| 0.3:E20.T104 | ao486 as I386's RTL reference | change | none: a check against an outside model | `rtl-i386`, `rtl-i386-plant` |  |
+| 0.3:E20.T105 | The Z80 under two assemblers, a simulator and its RTL, a spike | change | none: research | inspection (the report, recorded here) |  |
+| 0.3:E20.T106 | Compression: a base instruction written as its C form | change | SPEC-MF-100, SPEC-DIR-34, SPEC-DIR-47, SPEC-DIR-49 | `rv32i-c-llvm`, `test_machine_file`, `test_elf`, `semantics-rv32i-c` | yes |
+| 0.3:E20.T107 | Sail's RISC-V model as a fourth reference, a spike | change | none: research for RV32I's references | inspection (the report, recorded here) |  |
+| 0.3:E20.T110 | Sail checks RV32I's semantics programs as a fourth reference | change | SPEC-SEM-7, SPEC-SEM-18, SPEC-SEM-30, SPEC-SEM-31 | `ptsim-sail`, `ptsim-sail-plant` |  |
+| 0.3:E21.T76 | No build path in the released binaries | problem | none: the release build | test (`install-no-build-paths`, red on 0.3.3's archive, green on a release install) |  |
+| 0.3:E21.T77 | The Linux build says how to use it | problem | none: the release's instructions | test (`install-finds-machines`: the README, its links, the examples assembled), and T83's next trial |  |
+| 0.3:E21.T78 | No developers' machine files in the install | problem | none: the install | test (`install-finds-machines`, red while `my-cpu.json` was installed) |  |
+| 0.3:E21.T79 | An exported build names its release | problem | none: the build's identity | test (`version-without-git`, label `release`) |  |
+| 0.3:E21.T80 | The Linux build's oldest system, chosen and stated | problem | none: the release's supported systems | inspection and demonstration (`objdump -T`, and the archive run on AlmaLinux 8, Ubuntu 22.04 and 24.04); scripted by T81 |  |
+| 0.3:E21.T81 | The Linux build tested unpacked on a clean system at release | problem | none: the release's checks | test (`test-archive-self-test`), and the script's runs on 0.3.3's and 0.3.4's archives |  |
+| 0.3:E21.T82 | Scorecard's results published, with its badge | change | none: the public repository's checks | inspection (the workflow, the badge) and the first publishing run on `main` |  |
+| 0.3:E21.T83 | Someone new follows the written directions, as a user would | change | none: the release procedure | inspection (the report on 0.3.3, and the release step) |  |
+| 0.3:E21.T84 | Checking a download needs only the Release | problem | none: the release's documents | inspection (a Runner, 8 of 8 items), and T83's next trial |  |
+| 0.3:E21.T95 | The exported tree built with the CI's compiler before each snapshot and release | problem | none: the release's checks | demonstration (the script on `43aa603^`, failing, and on today's export, passing) |  |
+
 ## 0.3.3
 
 | ID | Title | Type | Requirements | Verified by | Output |

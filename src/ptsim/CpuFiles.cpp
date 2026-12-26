@@ -594,9 +594,17 @@ std::string helperH(const QemuTarget& target) {
     return text.str();
 }
 
+// The meson.build's lines for the narrower decoder, its width filled in.
+std::string shortWidth(std::string text, const QemuTarget& target) {
+    for (auto at = text.find("@SHORT@"); at != std::string::npos; at = text.find("@SHORT@")) {
+        text.replace(at, std::string_view("@SHORT@").size(), std::to_string(target.shortBits));
+    }
+    return text;
+}
+
 } // namespace
 
-std::map<std::string, std::string> cpuFiles(const QemuTarget& target, Problems& problems) {
+std::map<std::string, std::string> cpuValues(const QemuTarget& target, Problems& problems) {
     std::map<std::string, std::string> values = {
         {"NAME", target.name},
         {"UPPER", target.upper},
@@ -622,7 +630,11 @@ std::map<std::string, std::string> cpuFiles(const QemuTarget& target, Problems& 
     values["PROPSSET"] = properties.empty() ? "" : "    device_class_set_props(dc, " + target.name + "_cpu_properties);\n";
     values["SPACES"] = spaceHelpers(target, problems);
     gdbParts(target, values);
+    return values;
+}
 
+std::map<std::string, std::string> cpuFiles(const QemuTarget& target, Problems& problems) {
+    std::map<std::string, std::string> const values = cpuValues(target, problems);
     std::map<std::string, std::string> files;
     files["cpu-param.h"] = cHeader(target, "The CPU's parameters") + fill(kCpuParam, values);
     files["cpu-qom.h"] = cHeader(target, "The CPU's QOM type") + fill(kCpuQom, values);
@@ -634,7 +646,12 @@ std::map<std::string, std::string> cpuFiles(const QemuTarget& target, Problems& 
     }
     files["helper.c"] = cHeader(target, "The translator's helpers") + fill(kHelperC, values);
     files["meson.build"] = fileHeader(target, "QEMU's build of the target", "#") + "\n" +
-                           fill("gen = decodetree.process('insns.decode')\n\n"
+                           fill(shortWidth(std::string(target.shortBits == 0
+                                            ? "gen = decodetree.process('insns.decode')\n\n"
+                                            : "gen = [decodetree.process('insns@SHORT@.decode',\n"
+                                              "           extra_args: ['--static-decode=decode_insn@SHORT@', '--insnwidth=@SHORT@']),\n"
+                                              "       decodetree.process('insns.decode', extra_args: '--static-decode=decode_insn32')]\n\n"),
+                                      target) +
                                 "@NAME@_ss = ss.source_set()\n"
                                 "@NAME@_ss.add(gen)\n"
                                 "@NAME@_ss.add(files('cpu.c', 'helper.c', 'translate.c'))\n\n"

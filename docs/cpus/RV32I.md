@@ -3,8 +3,11 @@
 `machines/RV32I.json` is RISC-V's 32-bit base integer instruction set,
 RV32I, with three models applied by default through `bare-metal`:
 Zicsr (`zicsr`, plan 0.2:E1.A5), Zifencei (`zifencei`) and the
-privileged instructions (`priv`, plan 0.2:E3.A14). No M, A, F, D or C
-extension. It was built for 0.1:E7.T1. It is linked with
+privileged instructions (`priv`, plan 0.2:E3.A14). The M extension is a
+model of its own, `m` (plan 0.3:E20.T28), which the default leaves out:
+`--model virt` is `bare-metal` with `m`, what QEMU's `virt` CPU has of
+them, and `riscv-virt.board.json` names it. No A, F, D or C extension. It
+was built for 0.1:E7.T1. It is linked with
 `tests/link/main.c`, run under QEMU, and checked against GCC's own
 object for `tests/link/program.c`.
 
@@ -155,7 +158,8 @@ an implementation's time limit.
 
 `RV32I.system.json` (0.3:E1.T1) follows the privileged spec where it
 decides, and QEMU and Ibex where it leaves a choice: reset in machine
-mode, `misa` 0x40000100 (RV32I) and read-only, every other register 0;
+mode, `misa` 0x40000100 (RV32I; `virt` and `ibex` have their own) and
+read-only, every other register 0;
 `ecall`'s cause 8, 9 or 11 by the mode; `mepc` the instruction itself;
 `mtval` the instruction's bits for an illegal instruction, the PC for
 `ebreak` (Ibex writes 0), 0 for `ecall`. A misaligned load or store
@@ -180,15 +184,15 @@ implementation: the board gives it (`"reset"`, plan 0.3:E18.T64), and
 tree and `a2` a firmware-information pointer; `riscv32a` starts at
 `0x80000000` directly, so `a1` and `a2` are 0 there, and a debugger's
 first stop is `0x80000000`. ptbsp's start-up code reads none of them. `riscv-virt.board.json` (SPEC §6.13) describes QEMU's riscv `virt`
-machine in part, with the `bare-metal` model: RAM at `0x80000000`, the
+machine in part, with the `virt` model: RAM at `0x80000000`, the
 test device at `0x100000`, the CLINT (timer and software interrupts),
 the PLIC, and a 16550 at `0x10000000` on PLIC line 10. Its `debug.gdb` is GDB's
 `org.gnu.gdb.riscv.cpu` (`zero` to `t6`, then `pc`, as QEMU's
 `riscv-32bit-cpu.xml`), architecture `riscv:rv32` (plan 0.3:E18.T18).
 `ptsim` writes RV32I
 as QEMU's `riscv32a`, checked beside QEMU's `riscv32` run as `-cpu
-rv32i,zicsr=true,zifencei=true,s=true,u=true,pmp=true,priv_spec=v1.12.0`,
-the bare RV32I with only what the system file describes (plan
+rv32i,m=true,zicsr=true,zifencei=true,s=true,u=true,pmp=true,priv_spec=v1.12.0`,
+the bare RV32I with only what the board's model and the system file describe (plan
 0.3:E18.T24); the CLINT and PLIC are left out of its board until the
 CPU has interrupt inputs. GNU as needs
 `-march=..._zifencei` for `fence.i`; llvm-mc `-mattr=+zifencei`; both
@@ -217,6 +221,73 @@ csr)` in the space `csr` of 12-bit addresses, and `number(rs1)` and
 `csrrs` and `csrrc` write only when `rs1` isn't x0 (their `i` forms
 when `zimm` isn't 0), `csrrw` reads only when `rd` isn't x0.
 
+**Multiply and divide** (the `m` model, plan 0.3:E20.T28): the R format
+with opcode `0x33` and `funct7` 1, `reg, reg, reg`.
+
+| funct3 | ptasm | `rd` is |
+|---|---|---|
+| 0 | `MUL` | the product's low 32 bits |
+| 1, 2, 3 | `MULH`, `MULHSU`, `MULHU` | its high 32 bits: `rs1` and `rs2` signed; `rs1` signed, `rs2` unsigned; both unsigned |
+| 4, 5 | `DIV`, `DIVU` | the quotient, rounded toward zero |
+| 6, 7 | `REM`, `REMU` | the remainder, with the dividend's sign for `REM` |
+
+Nothing traps. By zero, `DIV` and `DIVU` give all ones and `REM` and
+`REMU` the dividend; the one signed overflow, `0x80000000` by -1, gives
+`DIV` the dividend and `REM` 0. The semantics test both with `select`
+before dividing (SPEC-SEM-4). `-m RV32I` alone stays without them:
+`--model virt`, `--model m` (M without the CSR and privileged
+instructions) or the board adds them. GNU as needs `-march=rv32im`,
+llvm-mc `-mattr=+m`; GNU as writes the arch string
+`rv32i2p1_m2p0_zmmul1p0` for it, which ptasm writes only from the
+source's `.attribute arch`. `misa` says M only under `virt` and
+`ibex`, whose values are their own in `RV32I.system.json`.
+
+**Compressed instructions** (the `c` model, plan 0.3:E20.T29): each RV32C
+instruction but the floating-point ones, written directly
+(`c.addi a0, 1`, `c.lw a0, 4(a1)`, `c.beqz a0, label`), with GNU as's and
+llvm-mc's bytes and limits; its objects have `EF_RISCV_RVC`. ptasm refuses
+an odd jump target (`c.jal .+3`), where both of those drop the odd byte.
+With the model on, a base instruction is compressed wherever llvm-mc does
+it (`.option norvc` turns that off), and a jump to another file's symbol is
+the 32-bit one. `virt` has `c`, so `ptsim`'s target for the board runs
+them. Its `misa` is `0x40141104`: I, M, C, and supervisor and user modes, as
+QEMU's own CPU for the board gives.
+
+**Ibex** (`--model ibex`, plan 0.3:E20.T30): lowRISC's Ibex, RV32IMC with
+Zicsr, Zifencei and the machine-mode privileged instructions. It has no
+`SRET`, and only the CSRs of its documentation (`doc/03_reference/
+cs_registers.rst`, commit `35c95d7`): another CSR's name is an error, and
+its number traps as an illegal instruction in `ptsim` and the tester.
+Beside the standard CSRs it has `cpuctrlsts` (0x7C0), `secureseed`
+(0x7C1) and `mnval` (0xFC0); `mshwm` and `mshwmb`, of CHERIoT only, are
+left out. Under `ptsim`, the system file's `models` gives its reset
+values: `misa` 0x40101104 (from its RTL; the document gives none),
+`mstatus` 0x80, `mtvec` 1, `marchid` 0x16, `tdata1` 0x28001000 and `dcsr`
+0x40000003 (SPEC-SYS-7: `--model ibex`'s entry, and no other model's). The
+models `csr-instructions` and `priv-instructions` are building blocks for
+other models: they have no CSRs, and `priv-instructions` doesn't load alone.
+Its optional extensions (B, the PMP's detail) and its RTL are not covered.
+
+What `ptsim`'s model doesn't do as Ibex does: it has supervisor mode's
+fields of `mstatus`, `mie` and `mip`, and the mode itself; `mtvec` takes
+any base and mode, where Ibex's is always vectored with a 256-byte-aligned
+base; Ibex's fast interrupts (`mie` and `mip` bits 16 to 30) aren't there.
+
+**Where QEMU's `lowrisc-ibex` differs** from the document, which the model
+follows (found by reading every CSR number in machine mode, and by the
+programs):
+
+| CSRs | Ibex's document | QEMU |
+|---|---|---|
+| `menvcfg`, `mstatush`, `menvcfgh`, `pmpcfg4`-`15`, `pmpaddr16`-`63`, `tinfo`, `time`, `timeh`, `mconfigptr` | not listed | read |
+| `scontext`, `mnscratch`, `mnepc`, `mncause`, `mnstatus`, `mseccfgh`, `mscontext`, `cpuctrlsts`, `secureseed`, `mnval` | listed | trap |
+| `mhpmcounter19`-`31`, their `h` halves, `hpmcounter19`-`31` and their `h` halves | listed | trap |
+| `misa` | 0x40101104 | 0x40901104 |
+| `marchid`, `mstatus`, `mtvec` at reset | 0x16, 0x80, 1 | 0x2A, 0, 0 |
+
+`dcsr`, `dpc` and `dscratch0`/`1` trap under QEMU outside debug mode, as
+on Ibex.
+
 **Semantics** (SPEC §6.9): every instruction has them, mostly as mode
 set templates filled by `semArgs`; `LUI` has one per form. `ECALL` and
 `EBREAK` trap (`syscall`, `breakpoint`). The `abi` block (SPEC §6.10)
@@ -239,6 +310,21 @@ examples write `JAL R1, label` instead, which reaches +/-1 MiB.
   limits, and every model's, against GNU as
   (`-march=rv32i_zicsr_zifencei`, `isa-rv32i`) and llvm-mc
   (`-mattr=+zicsr,+zifencei`, `isa-rv32i-llvm-mc`).
+- `tests/fixtures/RV32I-m.asm`: the M extension, against both for
+  `rv32im` (`isa-rv32i-m`, `isa-rv32i-m-llvm-mc`);
+  `tests/semantics/rv32i/m.asm` runs its results, the edge cases
+  included.
+- `tests/fixtures/RV32I-ibex.asm`: Ibex's instructions and CSRs, against
+  both for `rv32imc_zicsr_zifencei` (`isa-rv32i-ibex-as`,
+  `isa-rv32i-ibex-llvm-mc`). `tests/semantics/rv32i-ibex/` runs on the
+  tester and QEMU's `lowrisc-ibex`, `rv32i-ibex-known/` on the
+  tester, where `lowrisc-ibex` departs from the document. With
+  `-DPTASM_QEMU_MODEL=ON`, `ptsim-qemu-model` also builds `riscv32ibex`,
+  `ptsim`'s target for `--model ibex` on the `riscv-virt` board: it agrees
+  with the tester on both folders, and `lowrisc-ibex` differs on
+  `ibex-csrs.asm` only, in the registers the check lists. It runs no
+  debugger or interrupt check on Ibex, and Renode and Sail don't run its
+  programs.
 
 ## 5. Known gaps
 

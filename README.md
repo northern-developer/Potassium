@@ -4,6 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/northern-developer/Potassium)](https://github.com/northern-developer/Potassium/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18520/badge)](https://www.bestpractices.dev/projects/18520)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/northern-developer/Potassium/badge)](https://scorecard.dev/viewer/?uri=github.com/northern-developer/Potassium)
 
 **ptasm** ("potassium") is a prototype, table-driven assembler for
 custom CPUs. You describe a CPU in a JSON file -- its registers,
@@ -76,7 +77,7 @@ cmake --install build/default --component ptasm --prefix ~/.local
 ```
 
 A bare `-m` name is looked up in `$PTASM_MACHINES`, then the installed
-`share/ptasm/machines`, then the source tree's `machines/`.
+`share/ptasm/machines`, then, in a development build, the source tree's `machines/`.
 
 ## Documentation
 

@@ -216,7 +216,7 @@ sequence; first among its files, the linker script: every section in the
 board's load region, the reset entry and fixed vectors at their
 addresses.
 
-- **Refined by:** `SPEC-BSP-1`, `SPEC-BSP-2`, `SPEC-BSP-3`, `SPEC-BSP-4`, `SPEC-BSP-5`, `SPEC-BSP-6`, `SPEC-BSP-11`
+- **Refined by:** `SPEC-BSP-1`, `SPEC-BSP-2`, `SPEC-BSP-3`, `SPEC-BSP-4`, `SPEC-BSP-5`, `SPEC-BSP-6`, `SPEC-BSP-11`, `SPEC-BSP-12`, `SPEC-BSP-13`
 - **From:** DESIGN §1; UC5; plan 0.3:E6
 
 ### REQ-21: Start-up code from the board
@@ -255,8 +255,8 @@ its exceptions, privilege and special registers from the system file,
 the emulator's board from a board file, and the registers as a debugger
 sees them from the file's `debug.gdb`.
 
-- **Refined by:** `SPEC-SIM-1`, `SPEC-SIM-2`, `SPEC-SIM-3`, `SPEC-SIM-4`, `SPEC-SIM-5`, `SPEC-SIM-6`, `SPEC-SIM-7`, `SPEC-SIM-8`, `SPEC-SIM-9`, `SPEC-SIM-10`, `SPEC-SIM-11`, `SPEC-SIM-12`, `SPEC-SIM-13`, `SPEC-SIM-14`, `SPEC-SIM-15`, `SPEC-SIM-16`, `SPEC-SIM-17`, `SPEC-SIM-18`, `SPEC-SIM-19`, `SPEC-SIM-20`, `SPEC-SIM-21`, `SPEC-SIM-22`, `SPEC-SIM-23`, `SPEC-SIM-24`
-- **From:** DESIGN §1; plan 0.3:E18.T57, 0.3:E18.T58, 0.3:E18.T59, 0.3:E18.T60
+- **Refined by:** `SPEC-SIM-1`, `SPEC-SIM-2`, `SPEC-SIM-3`, `SPEC-SIM-4`, `SPEC-SIM-5`, `SPEC-SIM-6`, `SPEC-SIM-7`, `SPEC-SIM-8`, `SPEC-SIM-9`, `SPEC-SIM-10`, `SPEC-SIM-11`, `SPEC-SIM-12`, `SPEC-SIM-13`, `SPEC-SIM-14`, `SPEC-SIM-15`, `SPEC-SIM-16`, `SPEC-SIM-17`, `SPEC-SIM-18`, `SPEC-SIM-19`, `SPEC-SIM-20`, `SPEC-SIM-21`, `SPEC-SIM-22`, `SPEC-SIM-23`, `SPEC-SIM-24`, `SPEC-SIM-25`, `SPEC-SIM-26`
+- **From:** DESIGN §1; plan 0.3:E18.T57, 0.3:E18.T58, 0.3:E18.T59, 0.3:E18.T60, 0.3:E19.T25
 
 ## Retired requirement IDs
 

@@ -39,7 +39,22 @@
           "registers": { "type": "object", "additionalProperties": { "$ref": "#/$defs/register" } },
           "outputs": { "type": "array", "items": { "type": "string" }, "uniqueItems": true, "description": "Its interrupt outputs, by name." },
           "lines": { "type": "integer", "minimum": 1, "description": "The interrupt lines it receives, numbered from 0." },
-          "properties": { "type": "object", "additionalProperties": { "$ref": "#/$defs/number" }, "description": "Each property's default, which a board may override." }
+          "properties": { "type": "object", "additionalProperties": { "$ref": "#/$defs/number" }, "description": "Each property's default, which a board may override." },
+          "renode": {
+            "type": "object", "additionalProperties": false, "required": ["type"],
+            "description": "How Renode models it (ptbsp's board.repl).",
+            "properties": {
+              "type": { "type": "string", "minLength": 1, "description": "Renode's peripheral class, as UART.NS16550." },
+              "outputs": {
+                "type": "object", "additionalProperties": { "type": ["string", "integer"], "minimum": 0 },
+                "description": "Each interrupt output's connection: Renode's GPIO name, or its index."
+              },
+              "props": {
+                "type": "object", "additionalProperties": { "type": ["string", "integer", "boolean"] },
+                "description": "Each property as written; $size is the device's size, $<name> one of its properties."
+              }
+            }
+          }
         }
       }
     }

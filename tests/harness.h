@@ -46,7 +46,13 @@ inline nlohmann::json readJson(const std::string& path) {
     std::ostringstream ignored;
     Diagnostics diagnostics(ignored);
     if (std::optional<MachineFile> file = readMachineFile(path, diagnostics)) {
-        return file->json;
+        // Its models are applied and gone, so a flag can't name one any more.
+        nlohmann::json json = std::move(file->json);
+        if (json.contains("elf") && json.at("elf").contains("flags")) {
+            std::erase_if(json.at("elf").at("flags").get_ref<nlohmann::json::object_t&>(),
+                          [](const auto& flag) { return flag.second.contains("model"); });
+        }
+        return json;
     }
     return nlohmann::json::parse(readFile(path));
 }

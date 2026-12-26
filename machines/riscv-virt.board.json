@@ -3,7 +3,7 @@
   "kind": "board",
   "schemaVersion": 2,
   "machine": "RV32I",
-  "model": "bare-metal",
+  "model": "virt",
   "cpus": 1,
   "memory": {
     "ram": { "base": "0x80000000", "size": "128M", "kind": "ram" }

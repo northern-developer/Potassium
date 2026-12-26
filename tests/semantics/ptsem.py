@@ -27,6 +27,9 @@ defined range: a shift by the width or more, an undefined result (a
 division by zero) written anywhere or tested. Standard-library Python
 only.
 
+A program that needs a model other than the machine file's default says
+so in a comment, `; model: virt`.
+
 With a system file beside the machine file (<CPU>.system.json, plan
 0.3:E1.T1; checked first with ptasm --check-system), the registers start
 at their reset values, and exceptions are taken as it says: a trap(name),
@@ -200,6 +203,7 @@ class Machine:
         self.memory = {}
         self.written = set()  # every address a store wrote
         self.pc = 0
+        self.classes = tables.get("classes", {})
         self.forms = self.decoder(tables["forms"])
         breakpoint = (tables.get("abi") or {}).get("breakpoint")
         self.breakpoint = breakpoint.upper() if breakpoint else None
@@ -364,6 +368,18 @@ class Machine:
     def word(self, address, size):
         return self.read_memory(address, size)
 
+    def undecoded_size(self):
+        """The bytes of the word at the PC that no form decodes. With forms of
+        2 and 4 bytes, the low bits that every 4-byte form fixes alike say
+        which; else 0, for a 4-byte word."""
+        if {entry["size"] for entry in self.forms} != {2, 4}:
+            return 0
+        long = [entry for entry in self.forms if entry["size"] == 4]
+        common = 0xFFFF
+        for entry in long:
+            common &= entry["mask"] & ~(entry["match"] ^ long[0]["match"])
+        return 2 if common and self.word(self.pc, 2) & common != long[0]["match"] & common else 4
+
     def decode(self, address):
         found = []
         for entry in self.forms:
@@ -371,10 +387,17 @@ class Machine:
             if "bytes" in entry:
                 if bytes(self.memory.get(address + i, 0) for i in range(size)) == entry["bytes"]:
                     found.append(entry)
-            elif self.word(address, size) & entry["mask"] == entry["match"]:
+            elif self.word(address, size) & entry["mask"] == entry["match"] and self.legal(entry, address):
                 found.append(entry)
         if not found:
             raise Failure("0x%x: %s doesn't decode" % (address, self.word(address, 4).to_bytes(4, "big").hex()))
+        # A form that fixes all of another's bits and more is its special
+        # case, and wins (RV32I's C.NOP, a word of C.ADDI's; MSP430's RET,
+        # POP's word for R0).
+        masks = [entry["mask"] for entry in found if "mask" in entry]
+        found = [entry for entry in found
+                 if not any(other != entry.get("mask") and other & entry.get("mask", other) == entry.get("mask")
+                            for other in masks)]
         mnemonics = {entry["form"]["mnemonic"] for entry in found}
         # The same bits under two names (RV32I's CSRRW with an immediate is
         # CSRRWI) are one instruction when their semantics are the same.
@@ -389,6 +412,16 @@ class Machine:
                 distinct.append(entry)
         return distinct
 
+    def legal(self, entry, address):
+        """False for a reserved word of the form's: a "nonzero" field at 0,
+        or a register outside a field's class."""
+        form, word = entry["form"], self.word(address, entry["size"])
+        fields = form["fields"]
+        if any(field_bits(fields[name], word) == 0 for name in form.get("nonzero", [])):
+            return False
+        return all(register_of(field, field_bits(field, word), self.classes) is not None
+                   for field in fields.values() if "class" in field)
+
     def operands(self, entry, address):
         form, values = entry["form"], {}
         if "bytes" in form:
@@ -402,7 +435,7 @@ class Machine:
                 value |= ((word >> piece["lsb"]) & mask(piece["bits"])) << piece["valueLsb"]
                 top = max(top, piece["valueLsb"] + piece["bits"])
             if field["build"] == "reg":
-                values[name] = ("reg", "R%d" % value)
+                values[name] = ("reg", "R%d" % register_of(field, value, self.classes))
                 continue
             if field["build"] == "pcrel" or field["signed"]:
                 value = signed(value, top)
@@ -808,11 +841,73 @@ def state_of(machine):
     return {"pc": machine.pc, "registers": registers, "flags": flags, "memory": memory}
 
 
+def model_of(program):
+    """The --model arguments of a program's `; model:` comment, if it has one."""
+    with open(program) as handle:
+        named = re.search(r";\s*model:\s*(\S+)", handle.read())
+    return ["--model", named.group(1)] if named else []
+
+
+def forms_of(ptasm, machine_path, program):
+    """The forms ptasm expands for a program, by its model; with a field's
+    register class, the machine's classes too."""
+    def dump(what):
+        return json.loads(subprocess.run([ptasm, what, "-m", machine_path, *model_of(program)],
+                                         capture_output=True, text=True, check=True).stdout)
+
+    tables = dump("--dump-forms")
+    if any("class" in field for form in tables["forms"] for field in form.get("fields", {}).values()):
+        tables["classes"] = dump("--dump-machine")["classes"]
+    return tables
+
+
+def register_of(field, value, classes):
+    """The register number a reg field's bits name: of its class, the
+    member whose number ends in them (GPRC's 0 is x8); None for bits no
+    member has. Without a class, the bits themselves."""
+    if "class" not in field:
+        return value
+    width = mask(sum(piece["bits"] for piece in field["pieces"]))
+    numbers = (int(re.search(r"\d+$", name).group()) for name in classes[field["class"]])
+    return next((number for number in numbers if number & width == value), None)
+
+
+def field_bits(field, word):
+    """The value a field's pieces hold in an instruction's word."""
+    value = 0
+    for piece in field["pieces"]:
+        value |= ((word >> piece["lsb"]) & mask(piece["bits"])) << piece["valueLsb"]
+    return value
+
+
+def for_model(system, machine_path, program):
+    """The system file with the applied model's own reset values and memory
+    (SPEC-SYS-7): the program's model, else the machine file's default."""
+    models = (system or {}).get("models")
+    if not models:
+        return system
+    named = model_of(program)
+    if named:
+        model = named[1]
+    else:
+        with open(machine_path) as handle:
+            model = json.load(handle).get("defaultModel")
+    own = models.get(model, {})
+    registers = dict(system.get("registers", {}))
+    for name, value in own.get("reset", {}).items():
+        registers[name] = {**registers.get(name, {}), "reset": value}
+    merged = {**system, "registers": registers}
+    if "memory" in own:
+        merged["memory"] = own["memory"]
+    return merged
+
+
 def run(ptasm, machine_path, tables, program, steps, org=None, state=None, system=None):
+    system = for_model(system, machine_path, program)
     machine = Machine(tables, system)
     with tempfile.TemporaryDirectory() as folder:
         srec = os.path.join(folder, "program.srec")
-        command = [ptasm, program, "-m", machine_path, "-f", "srec", "-o", srec]
+        command = [ptasm, program, "-m", machine_path, *model_of(program), "-f", "srec", "-o", srec]
         if org is not None:
             command += ["--org", str(org)]
         result = subprocess.run(command, capture_output=True, text=True)
@@ -827,7 +922,7 @@ def run(ptasm, machine_path, tables, program, steps, org=None, state=None, syste
             cause = machine.system.raiser("decode") if machine.system else None
             if cause is None:
                 raise
-            take_exception(machine, Raised(cause), machine.pc, 0, jump)
+            take_exception(machine, Raised(cause), machine.pc, machine.undecoded_size(), jump)
             jump = None
             continue
         entry = entries[0]
@@ -921,13 +1016,11 @@ def main():
             else:
                 state_path = value
     ptasm, machine_path, target = arguments
-    tables = json.loads(subprocess.run([ptasm, "--dump-forms", "-m", machine_path], capture_output=True, text=True,
-                                       check=True).stdout)
     system = load_system(ptasm, machine_path)
     if state_path is not None:
         state = {}
         try:
-            run(ptasm, machine_path, tables, target, steps, org, state, system)
+            run(ptasm, machine_path, forms_of(ptasm, machine_path, target), target, steps, org, state, system)
         except Failure as failure:
             print("%s: FAIL %s" % (os.path.basename(target), failure))
             sys.exit(1)
@@ -937,8 +1030,12 @@ def main():
     programs = sorted(os.path.join(target, name) for name in os.listdir(target)
                       if name.endswith((".s", ".asm"))) if os.path.isdir(target) else [target]
     failed = 0
+    defined, breakpoint = set(), ""
     for program in programs:
         try:
+            tables = forms_of(ptasm, machine_path, program)
+            defined |= {form["mnemonic"] for form in tables["forms"] if form.get("semantics") is not None}
+            breakpoint = ((tables.get("abi") or {}).get("breakpoint") or "").upper()
             problems = run(ptasm, machine_path, tables, program, steps, system=system)
         except Failure as failure:
             problems = [str(failure)]
@@ -953,8 +1050,6 @@ def main():
         else:
             print("%s: ok" % name)
     if not must_fail:
-        defined = {form["mnemonic"] for form in tables["forms"] if form.get("semantics") is not None}
-        breakpoint = ((tables.get("abi") or {}).get("breakpoint") or "").upper()
         unrun = sorted(defined - RAN - {breakpoint})
         print("not run by any program: %s" % (", ".join(unrun) if unrun else "none"))
     sys.exit(1 if failed else 0)

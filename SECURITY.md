@@ -36,13 +36,22 @@ don't open a public issue for it.
 
 Each file of a GitHub Release, from 0.3.1, has a signature beside it
 (`<file>.sig`), made with the key in `docs/qualification/allowed_signers`;
-each release's tag is signed with it too, from 0.2.5. To check a file:
+each release's tag is signed with it too, from 0.2.5. To check a file, you
+need only the Release's files and this repository's `allowed_signers`. Take
+`allowed_signers` from the release's signed tag, not from the Release page
+beside the file, so the key and the file don't come from the same place:
 
 ```sh
-ssh-keygen -Y verify -f docs/qualification/allowed_signers \
+curl -fsSL -o allowed_signers \
+    https://raw.githubusercontent.com/northern-developer/Potassium/v<V.R.m>/docs/qualification/allowed_signers
+ssh-keygen -Y verify -f allowed_signers \
     -I Northern.Developer.45th@gmail.com -n file \
-    -s ptasm-0.3.2-linux-x86_64.tar.gz.sig < ptasm-0.3.2-linux-x86_64.tar.gz
+    -s ptasm-<V.R.m>-linux-x86_64.tar.gz.sig < ptasm-<V.R.m>-linux-x86_64.tar.gz
 ```
+
+Replace `<V.R.m>` with the release's version. `ssh-keygen` comes with
+OpenSSH's client (`openssh-client` on Debian and Ubuntu), which a minimal
+system may lack.
 
 `docs/GETTING_STARTED.md`, "Verifying a release", says how to check a
 tag, and where else to confirm the key.

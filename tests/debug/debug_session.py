@@ -10,7 +10,12 @@ through outer to _start by ptasm's .eh_frame. With --gdb instead of
 0.3:E18.T62's F13).
 
 Usage: debug_session.py --ptasm P --ld LD (--lldb LLDB | --gdb GDB) --work DIR
-       (--qemu QEMU_SYSTEM_RISCV32 | --renode RENODE) [--scenario count|backtrace]
+       (--qemu QEMU_SYSTEM_RISCV32 | --renode RENODE [--renode-cpu BUILD]) [--scenario count|backtrace]
+
+With --renode-cpu, Renode (a portable one's launcher) runs ptsim's generated
+`riscva` CPU instead of the stock board (plan 0.3:E19.T26): BUILD is what
+tests/ptsim/renode_build.py left, the target's Riscva.cs and the built
+library. The registers are then read by their ABI names (a0, not x10).
 """
 
 import argparse
@@ -20,6 +25,7 @@ import select
 import socket
 import subprocess
 import sys
+import shutil
 import threading
 import time
 
@@ -178,13 +184,13 @@ def start_qemu(qemu, elf, work):
     return process, port
 
 
-def start_renode(renode, elf, work):
+def start_renode(renode, elf, work, include="", platform="@platforms/cpus/riscv_virt.repl"):
     port = free_port()
     script = os.path.join(work, "board.resc")
     with open(script, "w", encoding="utf-8") as file:
         # The machine starts when the debugger connects, halted at the entry.
-        file.write('mach create "ptasm"\n'
-                   "machine LoadPlatformDescription @platforms/cpus/riscv_virt.repl\n"
+        file.write(include + 'mach create "ptasm"\n'
+                   f"machine LoadPlatformDescription {platform}\n"
                    f"sysbus LoadELF @{elf}\n"
                    f"machine StartGdbServer {port} true\n")
     log_path = os.path.join(work, "renode.log")
@@ -201,6 +207,21 @@ def start_renode(renode, elf, work):
     return process, AckProxy(port).port
 
 
+def start_generated_renode(renode, build, elf, work):
+    """Renode with ptsim's generated CPU on RAM, in a copy holding its library."""
+    home = os.path.join(work, "renode")
+    shutil.rmtree(home, ignore_errors=True)
+    shutil.copytree(os.path.dirname(os.path.realpath(renode)), home, symlinks=True)
+    shutil.copytree(os.path.join(build, "renode", "platform-lib"), os.path.join(home, "platform-lib"), symlinks=True,
+                    dirs_exist_ok=True)
+    platform = os.path.join(work, "generated.repl")
+    with open(platform, "w", encoding="utf-8") as file:
+        file.write(f"mem: Memory.MappedMemory @ sysbus 0x{RAM:x}\n    size: 0x10000\n\n"
+                   'cpu: CPU.Riscva @ sysbus\n    cpuType: "rv32i"\n')
+    return start_renode(os.path.join(home, os.path.basename(renode)), elf, work,
+                        f"include @{os.path.join(build, 'target', 'Riscva.cs')}\n", "@" + platform)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ptasm", required=True)
@@ -212,6 +233,7 @@ def main():
     emulator = parser.add_mutually_exclusive_group(required=True)
     emulator.add_argument("--qemu")
     emulator.add_argument("--renode")
+    parser.add_argument("--renode-cpu", help="the build of ptsim's generated CPU, run in --renode")
     parser.add_argument("--scenario", choices=sorted(SCENARIOS), default="count")
     args = parser.parse_args()
     stem, session_stem, patterns, summary = SCENARIOS[args.scenario]
@@ -226,14 +248,20 @@ def main():
     run([args.ld, "-m", "elf32lriscv", "-N", "--no-warn-rwx-segments", f"-Ttext=0x{RAM:x}", "-e", "_start", obj,
          "-o", elf])
 
-    process, port = start_qemu(args.qemu, elf, work) if args.qemu else start_renode(args.renode, elf, work)
+    if args.qemu:
+        process, port = start_qemu(args.qemu, elf, work)
+    elif args.renode_cpu:
+        process, port = start_generated_renode(args.renode, os.path.abspath(args.renode_cpu), elf, work)
+    else:
+        process, port = start_renode(args.renode, elf, work)
     try:
         if process.poll() is not None:
             sys.exit(f"the emulator exited ({process.returncode}); see {work}")
         session = os.path.join(work, "session." + kind)
         with open(os.path.join(HERE, session_file), encoding="utf-8") as file, \
                 open(session, "w", encoding="utf-8") as out:
-            out.write(file.read().replace("PORT", str(port)))
+            text = file.read().replace("PORT", str(port))
+            out.write(text.replace("x10", "a0") if args.renode_cpu else text)
         # No debuginfod: these objects are on no server, and the lookup
         # can take longer than the whole session.
         debugger_env = {key: value for key, value in os.environ.items() if key != "DEBUGINFOD_URLS"}
@@ -256,11 +284,14 @@ def main():
         file.write(transcript)
     position = 0
     for pattern in expected:
+        if args.renode_cpu:
+            pattern = pattern.replace("(a0|x10)", "a0")
         found = re.compile(pattern).search(transcript, position)
         if not found:
             sys.exit(f"{kind.upper()}'s session lacks /{pattern}/ (after offset {position}):\n{transcript}")
         position = found.end()
-    print(f"{'QEMU' if args.qemu else 'Renode'}, {kind.upper()}: {summary}")
+    emulator = "QEMU" if args.qemu else "Renode's generated CPU" if args.renode_cpu else "Renode"
+    print(f"{emulator}, {kind.upper()}: {summary}")
 
 
 if __name__ == "__main__":

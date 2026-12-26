@@ -438,8 +438,10 @@ void AsmParser::gasOption(const std::vector<DirectiveArg>& args, size_t line) {
         statements.emplace_back(directive::Pic{.line = line, .on = option == "pic"});
     } else if (option == "push" || option == "pop") {
         statements.emplace_back(directive::OptionStack{.line = line, .push = option == "push"});
+    } else if (option == "rvc" || option == "norvc") {
+        statements.emplace_back(directive::Compression{.line = line, .on = option == "rvc"});
     } else if (option != "norelax") {
-        diagnostics->error(line, ".option is read as .option pic, nopic, norelax, push or pop only");
+        diagnostics->error(line, ".option is read as .option pic, nopic, rvc, norvc, norelax, push or pop only");
     }
 }
 

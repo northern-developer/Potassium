@@ -477,7 +477,8 @@ void Merger::collectModel(const Json& models, const std::string& name, std::vect
 void Merger::applyModel(Merged& result, const std::string& name, const Json& model, const std::string& shownPath) {
     static const std::set<std::string> kAllowed = {"base",  "replace",     "registers", "fields",       "formats",
                                                    "modes", "operandSets", "modeSets",  "instructions", "semSets",
-                                                   "helpers", "operandSemantics"};
+                                                   "helpers", "operandSemantics", "classes",
+                                                   "nops"};
     if (!model.is_object()) {
         problem("model '" + name + "' must be an object, shaped like the file", shownPath);
         return;

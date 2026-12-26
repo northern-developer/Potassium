@@ -3,6 +3,13 @@
 (plan 0.3:E18.T57): ptsim's insns.decode against QEMU's own.
 
 Usage: decode_check.py OURS THEIRS OBJECT...
+       decode_check.py --short OURS16 THEIRS16 OBJECT...
+
+With --short (plan 0.3:E20.T96), RISC-V's two widths: each 16-bit
+instruction of the objects (the low two bits not 11; 32-bit ones are
+stepped over) must first match, in file order, as groups do, ptsim's
+`c_` pattern that is QEMU's pattern in RV32_C_NAMES; and every C pattern
+of ptsim's must be met.
 
 Each OBJECT is a 32-bit ELF object (ptasm's -f elf); every 4-byte word of
 its executable sections must match the same pattern in both files, or none
@@ -42,6 +49,73 @@ def fixed_bits(tokens, width, formats, where):
     return mask, value
 
 
+# QEMU's name for each C form's pattern: the instruction it expands to.
+RV32_C_NAMES = {
+    "c_addi4spn": "addi", "c_lw": "lw", "c_sw": "sw", "c_nop": "addi", "c_addi": "addi", "c_jal": "jal",
+    "c_li": "addi", "c_addi16sp": "addi", "c_lui": "lui", "c_srli": "srli", "c_srai": "srai", "c_andi": "andi",
+    "c_sub": "sub", "c_xor": "xor", "c_or": "or", "c_and": "and", "c_j": "jal", "c_beqz": "beq", "c_bnez": "bne",
+    "c_slli": "slli", "c_lwsp": "lw", "c_jr": "jalr", "c_mv": "addi", "c_ebreak": "ebreak", "c_jalr": "jalr",
+    "c_add": "add", "c_swsp": "sw",
+}
+
+
+def read_ordered(path):
+    """A 16-bit decodetree file's patterns, in order: (name, mask, value)."""
+    formats = {}
+    patterns = []
+    for number, raw in enumerate(open(path, encoding="utf-8"), 1):
+        line = raw.split("#", 1)[0].strip()
+        if not line or line[0] in "&%{}[]":
+            continue
+        tokens = line.split()
+        where = f"{path}:{number}"
+        if tokens[0].startswith("@"):
+            formats[tokens[0][1:]] = fixed_bits(tokens[1:], 16, formats, where)
+        elif not tokens[0].startswith("c64_") and tokens[0] != "addiw":  # RV64's: refused on RV32
+            patterns.append((tokens[0], *fixed_bits(tokens[1:], 16, formats, where)))
+    return patterns
+
+
+def short_words(path):
+    """Every 16-bit instruction of an ELF32 object's executable sections."""
+    words = dict(code_words(path, raw=True))
+    for start, code in words.items():
+        at = 0
+        while at + 2 <= len(code):
+            half, = struct.unpack_from("<H", code, at)
+            if half == 0:  # the illegal instruction (padding): trans_ refuses it
+                at += 2
+                continue
+            if half & 3 == 3:
+                at += 4
+                continue
+            yield start + at, half
+            at += 2
+
+
+def first(patterns, word):
+    return next((name for name, mask, value in patterns if word & mask == value), None)
+
+
+def check_short(argv):
+    ours, theirs = read_ordered(argv[0]), read_ordered(argv[1])
+    failures = checked = 0
+    met = set()
+    for path in argv[2:]:
+        for at, word in short_words(path):
+            mine, qemu = first(ours, word), first(theirs, word)
+            checked += 1
+            met.add(mine)
+            if mine is None or RV32_C_NAMES.get(mine) != qemu:
+                failures += 1
+                print(f"{path}+{at:#x}: {word:#06x}: ptsim's {mine}, QEMU's {qemu}")
+    unmet = sorted({name for name, _, _ in ours} - met)
+    if unmet:
+        print("patterns no object has: " + ", ".join(unmet))
+    print(f"{checked} instructions, {failures} decoded differently")
+    return 1 if failures or unmet or not checked else 0
+
+
 def read_decode(path, width=32):
     """Every pattern of a decodetree file: name -> (mask, value)."""
     formats = {}
@@ -61,7 +135,7 @@ def read_decode(path, width=32):
     return patterns
 
 
-def code_words(path):
+def code_words(path, raw=False):
     """Every 4-byte word of an ELF32 object's executable sections."""
     data = open(path, "rb").read()
     if data[:4] != b"\x7fELF" or data[4] != 1:
@@ -72,6 +146,9 @@ def code_words(path):
     for index in range(shnum):
         _, kind, flags, _, offset, size = struct.unpack_from(order + "IIIIII", data, shoff + index * shentsize)
         if kind == 1 and flags & 0x4:  # SHT_PROGBITS, SHF_EXECINSTR
+            if raw:
+                yield offset, data[offset:offset + size]
+                continue
             for at in range(offset, offset + size - size % 4, 4):
                 yield at - offset, struct.unpack_from(order + "I", data, at)[0]
 
@@ -81,6 +158,8 @@ def matches(patterns, word):
 
 
 def main(argv):
+    if len(argv) >= 5 and argv[1] == "--short":
+        return check_short(argv[2:])
     if len(argv) < 4:
         raise SystemExit(__doc__)
     ours, theirs = read_decode(argv[1]), read_decode(argv[2])

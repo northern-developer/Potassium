@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <ios>
 #include <map>
 #include <optional>
@@ -24,6 +25,7 @@
 #include "DecodeTree.h"
 #include "ptasm/cpu/SystemFile.h"
 
+#include "Emulator.h"
 #include "QemuTarget.h"
 
 namespace ptsim {
@@ -106,8 +108,9 @@ const std::map<std::string, std::string>& stores() {
 // One instruction's trans_ function.
 class Instruction {
 public:
-    Instruction(const QemuTarget& target, const DecodedInstruction& decoded, Problems& problems)
-        : target(&target), decoded(&decoded), problems(&problems) {}
+    Instruction(const QemuTarget& target, const DecodedInstruction& decoded, Problems& problems,
+                const Emulator& emulator)
+        : target(&target), decoded(&decoded), problems(&problems), emulator(&emulator) {}
 
     std::string text();
 
@@ -146,10 +149,13 @@ private:
 
     std::string temp();
     Value fresh(const Value& value);
-    static Value constant(uint64_t number) { return {.expr = "tcg_constant_i32(" + hex(number & mask(kWord)) + ")", .width = kWord}; }
+    std::string konst(const std::string& value);
+    Value constant(uint64_t number) { return {.expr = konst(hex(number & mask(kWord))), .width = kWord}; }
     Value narrow(Value value);
     void line(const std::string& code) { body << std::string(static_cast<size_t>(indent) * 4, ' ') << code << '\n'; }
     Value fail(const std::string& what);
+    [[nodiscard]] std::string registerNumber(const std::string& name) const;
+    void reserved(std::ostringstream& function);
     static std::string pcPlus(int bytes) {
         return bytes == 0 ? std::string("ctx->pc") : "ctx->pc + " + std::to_string(bytes);
     }
@@ -159,6 +165,8 @@ private:
     const QemuTarget* target;
     const DecodedInstruction* decoded;
     Problems* problems;
+    const Emulator* emulator;
+    std::vector<std::string> made; ///< every temporary the body makes, to release at its end
     std::ostringstream body;
     int indent = 1;
     int temps = 0;
@@ -174,24 +182,49 @@ Value Instruction::fail(const std::string& what) {
 
 std::string Instruction::temp() {
     std::string name = "t" + std::to_string(temps++);
-    line("TCGv_i32 " + name + " = tcg_temp_new_i32();");
+    line("TCGv_i32 " + name + " = " + emulator->tempFn + "();");
+    made.push_back(name);
+    return name;
+}
+
+// A constant's expression. Where the emulator releases temporaries, each
+// constant is one of them (tlib's allocates), declared where it is first
+// used and released at the body's end with the rest.
+std::string Instruction::konst(const std::string& value) {
+    if (emulator->freeFn.empty()) {
+        return emulator->constant(value);
+    }
+    std::string name = "t" + std::to_string(temps++);
+    line("TCGv_i32 " + name + " = " + emulator->constant(value) + ";");
+    made.push_back(name);
     return name;
 }
 
 // The temporaries an `if` body made, from `first` on, declared before
 // its branch and set to 0 there: the commit reads them under the same
 // condition, and TCG's optimizer may drop the body when the condition is
-// constant, so each must be written on every path.
+// constant, so each must be written on every path. A constant made there
+// is set where it was declared.
 void Instruction::hoist(const std::string& before, int first) {
     std::string inner = body.str().substr(before.size());
     std::string declared;
     std::string const pad(static_cast<size_t>(indent) * 4, ' ');
+    std::string const made_new = emulator->tempFn + "();";
     for (int number = first; number < temps; ++number) {
-        std::string const declaration = pad + "TCGv_i32 t" + std::to_string(number) + " = tcg_temp_new_i32();\n";
-        if (auto const found = inner.find(declaration); found != std::string::npos) {
-            inner.erase(found, declaration.size());
+        std::string const name = "t" + std::to_string(number);
+        std::string const start = std::format("{}TCGv_i32 {} = ", pad, name);
+        if (auto const found = inner.find(start); found != std::string::npos) {
+            auto const end = inner.find('\n', found);
+            std::string const made_with = inner.substr(found + start.size(), end - found - start.size());
+            if (made_with != made_new) {
+                std::string const open = emulator->constantFn + "(";
+                std::string const argument = made_with.substr(open.size(), made_with.size() - open.size() - 2);
+                inner.replace(found, end - found, std::format("{}tcg_gen_movi_i32({}, {});", pad, name, argument));
+            } else {
+                inner.erase(found, end + 1 - found);
+            }
         }
-        declared += declaration + pad + "tcg_gen_movi_i32(t" + std::to_string(number) + ", 0);\n";
+        declared += std::format("{}{}\n{}tcg_gen_movi_i32({}, 0);\n", start, made_new, pad, name);
     }
     body.str(before + declared + inner);
     body.seekp(0, std::ios_base::end);
@@ -227,27 +260,75 @@ Value Instruction::value(const ptasm::SemNode& node) {
     return fail("a value ptsim can't read");
 }
 
+// A register field's number: the field, plus its class's first register
+// (a class's registers are otherwise at their own numbers).
+std::string Instruction::registerNumber(const std::string& name) const {
+    const ptasm::FieldDef* definition = target->isa->field(name);
+    int offset = 0;
+    if (definition->registerClass && !definition->registerClass->numbers.empty()) {
+        auto const& [value, number] = *definition->registerClass->numbers.begin();
+        offset = number - static_cast<int>(value);
+    }
+    return offset == 0 ? "a->" + name : "a->" + name + " + " + std::to_string(offset);
+}
+
+// The words this pattern takes and the instruction reserves: a "nonzero"
+// field's 0, a register outside its field's class. trans_ refuses them, and
+// the decoder goes on to a wider pattern, or calls the word illegal.
+void Instruction::reserved(std::ostringstream& function) {
+    std::string refused;
+    auto const add = [&](const std::string& test) { refused += (refused.empty() ? "" : " || ") + test; };
+    for (const std::string& name : decoded->nonzero) {
+        add("a->" + name + " == 0");
+    }
+    for (const auto& [name, part] : encoding().operandFields) {
+        const ptasm::FieldDef* field = target->isa->field(name);
+        if (field == nullptr || !field->registerClass) {
+            continue;
+        }
+        int width = 0;
+        for (const ptasm::FieldPiece& piece : field->pieces) {
+            width += piece.bits;
+        }
+        auto const& registers = *field->registerClass; // NOLINT(bugprone-unchecked-optional-access): checked above
+        auto const& numbers = registers.numbers;
+        auto const& [low, first] = *numbers.begin();
+        uint64_t members = 0;
+        for (const auto& [value, number] : numbers) {
+            members |= uint64_t{1} << value;
+            if (number - static_cast<int>(value) != first - static_cast<int>(low)) {
+                fail("register class '" + registers.name + "': ptsim can't number its registers yet");
+            }
+        }
+        if (members != mask(1 << width)) {
+            add("!((" + hex(members) + "u >> a->" + name + ") & 1)");
+        }
+    }
+    if (!refused.empty()) {
+        function << "    if (" << refused << ") {\n        return false; /* reserved */\n    }\n";
+    }
+}
+
 // An operand field: a register's value, or the number as the assembler
 // writes it (a pcrel field is its target).
 Value Instruction::field(const std::string& name) {
     const ptasm::FieldDef* definition = target->isa->field(name);
     if (definition->build == ptasm::Build::reg) {
-        return {.expr = "gpr(a->" + name + ")", .width = kWord};
+        return {.expr = "gpr(" + registerNumber(name) + ")", .width = kWord};
     }
     if (definition->build == ptasm::Build::pcrel) {
-        return {.expr = "tcg_constant_i32(" + pcPlus(target->relAfter ? bytes() : 0) + " + a->" + name + ")",
-                .width = kWord};
+        return {.expr = konst(pcPlus(target->relAfter ? bytes() : 0) + " + a->" + name), .width = kWord};
     }
-    return {.expr = "tcg_constant_i32(a->" + name + ")", .width = kWord};
+    return {.expr = konst("a->" + name), .width = kWord};
 }
 
 Value Instruction::name(const std::string& name) {
     std::string const key = lower(name);
     if (key == "pc") {
-        return {.expr = "tcg_constant_i32(" + pcPlus(0) + ")", .width = kWord};
+        return {.expr = konst(pcPlus(0)), .width = kWord};
     }
     if (key == "pc.next") {
-        return {.expr = "tcg_constant_i32(" + pcPlus(bytes() * (1 + encoding().delaySlot)) + ")", .width = kWord};
+        return {.expr = konst(pcPlus(bytes() * (1 + encoding().delaySlot))), .width = kWord};
     }
     if (auto const found = temporaries.find(name); found != temporaries.end()) {
         return found->second;
@@ -313,7 +394,7 @@ Value Instruction::call(const ptasm::SemNode& node) {
         return compare(node);
     }
     if (operation == "number") {
-        return {.expr = "tcg_constant_i32(a->" + node.args[0].name + ")", .width = kWord};
+        return {.expr = konst("a->" + node.args[0].name), .width = kWord};
     }
     if (operation == "reg") {
         return registerAt(node.args);
@@ -368,8 +449,17 @@ std::optional<Value> Instruction::arithmetic(const std::string& operation, const
         std::string const high = temp();
         static const std::map<std::string, std::string> kHalves = {
             {"mulhs", "muls2"}, {"mulhu", "mulu2"}, {"mulhsu", "mulsu2"}};
-        const std::string& kind = kHalves.at(operation);
+        // tlib has no mulsu2: the unsigned product's high half, less the second
+        // operand where the first (the signed one) is negative.
+        bool const corrected = operation == "mulhsu" && emulator->tlib();
+        std::string const kind = corrected ? "mulu2" : kHalves.at(operation);
         line("tcg_gen_" + kind + "_i32(" + low + ", " + high + ", " + args[0].expr + ", " + args[1].expr + ");");
+        if (corrected) {
+            std::string const sign = temp();
+            line("tcg_gen_sari_i32(" + sign + ", " + args[0].expr + ", 31);");
+            binary("and", sign, sign, args[1].expr);
+            binary("sub", high, high, sign);
+        }
         return Value{.expr = high, .width = width, .fresh = true};
     }
     if (operation == "sdiv" || operation == "srem" || operation == "udiv" || operation == "urem") {
@@ -377,7 +467,7 @@ std::optional<Value> Instruction::arithmetic(const std::string& operation, const
     }
     if (operation == "select") {
         std::string const result = temp();
-        line("tcg_gen_movcond_i32(TCG_COND_NE, " + result + ", " + args[0].expr + ", tcg_constant_i32(0), " +
+        line("tcg_gen_movcond_i32(TCG_COND_NE, " + result + ", " + args[0].expr + ", " + konst("0") + ", " +
              args[1].expr + ", " + args[2].expr + ");");
         return Value{.expr = result, .width = std::max(args[1].width, args[2].width), .fresh = true};
     }
@@ -398,7 +488,7 @@ Value Instruction::division(const std::string& operation, const Value& left, con
         line("tcg_gen_or_i32(" + undefined + ", " + undefined + ", " + most + ");");
     }
     std::string const divisor = temp();
-    line("tcg_gen_movcond_i32(TCG_COND_NE, " + divisor + ", " + undefined + ", tcg_constant_i32(0), tcg_constant_i32(1), " +
+    line("tcg_gen_movcond_i32(TCG_COND_NE, " + divisor + ", " + undefined + ", " + konst("0") + ", " + konst("1") + ", " +
          right.expr + ");");
     static const std::map<std::string, std::string> kOps = {
         {"sdiv", "div"}, {"srem", "rem"}, {"udiv", "divu"}, {"urem", "remu"}};
@@ -472,10 +562,10 @@ std::string Instruction::doubleCarry(const std::string& operation, const std::ve
     std::string const low = temp();
     if (operation == "uaddo_carry" || operation == "usubo_carry") {
         std::string const pair = operation == "uaddo_carry" ? "add2" : "sub2";
-        line("tcg_gen_" + pair + "_i32(" + low + ", " + result + ", " + left + ", tcg_constant_i32(0), " + right +
-             ", tcg_constant_i32(0));");
+        line("tcg_gen_" + pair + "_i32(" + low + ", " + result + ", " + left + ", " + konst("0") + ", " + right +
+             ", " + konst("0") + ");");
         line("tcg_gen_" + pair + "_i32(" + low + ", " + result + ", " + low + ", " + result + ", " + args[2].expr +
-             ", tcg_constant_i32(0));");
+             ", " + konst("0") + ");");
         line("tcg_gen_andi_i32(" + result + ", " + result + ", 1);");
         return result;
     }
@@ -625,7 +715,7 @@ Value Instruction::registerAt(const std::vector<ptasm::SemNode>& args) {
     std::string space;
     Value const address = spaceAddress(args, space);
     std::string const result = temp();
-    line("gen_helper_" + space + "_read(" + result + ", tcg_env, " + address.expr + ");");
+    line("gen_helper_" + space + "_read(" + result + ", " + emulator->env + ", " + address.expr + ");");
     return {.expr = result, .width = kWord, .fresh = true};
 }
 
@@ -639,7 +729,7 @@ void Instruction::statement(const ptasm::SemNode& node, std::vector<Effect>& int
         std::string const skip = "skip" + std::to_string(labels++);
         std::string const before = body.str();
         int const first = temps;
-        line("TCGLabel *" + skip + " = gen_new_label();");
+        line(emulator->labelType + skip + " = gen_new_label();");
         line("tcg_gen_brcondi_i32(TCG_COND_EQ, " + condition.expr + ", 0, " + skip + ");");
         Effect branch{.kind = Effect::Kind::branch, .code = {}, .condition = condition.expr, .inner = {}};
         for (size_t index = 1; index < node.args.size(); ++index) {
@@ -694,7 +784,13 @@ void Instruction::privilegeCheck(const std::string& mode, std::ostringstream& fu
         fail("no privilege mode '" + mode + "'");
         return;
     }
-    function << "    gen_helper_check_mode(tcg_env, tcg_constant_i32(" << lowest << "));\n";
+    std::string limit = emulator->constant(std::to_string(lowest));
+    if (!emulator->freeFn.empty()) {
+        limit = "t" + std::to_string(temps++);
+        function << "    TCGv_i32 " << limit << " = " << emulator->constant(std::to_string(lowest)) << ";\n";
+        made.push_back(limit);
+    }
+    function << "    gen_helper_check_mode(" << emulator->env << ", " << limit << ");\n";
 }
 
 // A declared helper (SPEC-SEM-10), written by hand for each writer: the
@@ -723,7 +819,7 @@ void Instruction::write(const ptasm::SemNode& set, std::vector<Effect>& into) {
         Value const address = spaceAddress(place.args, space);
         Value const written = fresh(value(node));
         into.push_back({.kind = Effect::Kind::write,
-                        .code = "gen_helper_" + space + "_write(tcg_env, " + address.expr + ", " + written.expr + ");",
+                        .code = "gen_helper_" + space + "_write(" + emulator->env + ", " + address.expr + ", " + written.expr + ");",
                         .condition = {},
                         .inner = {}});
         endsBlock = true;
@@ -746,7 +842,7 @@ void Instruction::write(const ptasm::SemNode& set, std::vector<Effect>& into) {
         return;
     }
     if (encoding().operandFields.contains(name)) {
-        effect(Effect::Kind::write, "gen_set_gpr(a->" + name + ", " + kept.expr + ");");
+        effect(Effect::Kind::write, "gen_set_gpr(" + registerNumber(name) + ", " + kept.expr + ");");
         return;
     }
     for (const TargetFlag& flag : target->flags) {
@@ -771,10 +867,11 @@ void Instruction::write(const ptasm::SemNode& set, std::vector<Effect>& into) {
         // so several fields written by one instruction all land.
         const TargetRegister& reg = *place->reg;
         effect(Effect::Kind::write,
-               "{\n        TCGv_i32 whole = tcg_temp_new_i32();\n\n        " +
+               "{\n        TCGv_i32 whole = " + emulator->tempFn + "();\n\n        " +
                    (reg.flags ? "gen_get_" + reg.ident + "(whole);" : "tcg_gen_mov_i32(whole, cpu_reg_" + reg.ident + ");") +
                    "\n        tcg_gen_deposit_i32(whole, whole, " + kept.expr + ", " + std::to_string(place->lo) + ", " +
-                   std::to_string(place->hi - place->lo + 1) + ");\n        gen_set_" + reg.ident + "(whole);\n    }");
+                   std::to_string(place->hi - place->lo + 1) + ");\n        gen_set_" + reg.ident + "(whole);\n" +
+                   (emulator->freeFn.empty() ? std::string() : "        " + emulator->release("whole") + "\n") + "    }");
         return;
     }
     if (key.size() > 1 && key[0] == 'r' && std::ranges::all_of(key.substr(1), ::isdigit)) {
@@ -800,7 +897,7 @@ void Instruction::commit(const std::vector<Effect>& effects, const std::set<Effe
         std::string const skip = "skip" + std::to_string(labels++);
         line("{");
         ++indent;
-        line("TCGLabel *" + skip + " = gen_new_label();");
+        line(emulator->labelType + skip + " = gen_new_label();");
         line("tcg_gen_brcondi_i32(TCG_COND_EQ, " + effect.condition + ", 0, " + skip + ");");
         commit(effect.inner, kinds);
         line("gen_set_label(" + skip + ");");
@@ -820,6 +917,7 @@ std::string Instruction::text() {
         return function.str();
     }
     function << "    /* " << decoded->mnemonic << ": " << *form.semantics << " */\n";
+    reserved(function);
     if (form.privileged) {
         privilegeCheck(*form.privileged, function);
     }
@@ -851,7 +949,13 @@ std::string Instruction::text() {
             line("}");
         }
     }
-    function << body.str() << "    return true;\n}\n";
+    function << body.str();
+    for (const std::string& temporary : made) {
+        if (!emulator->freeFn.empty()) {
+            function << "    " << emulator->release(temporary) << "\n";
+        }
+    }
+    function << "    return true;\n}\n";
     return function.str();
 }
 
@@ -879,17 +983,17 @@ std::set<int> fieldShifts(const QemuTarget& target) {
 
 // gen_set_<REG>: a write to a register as the CPU makes it, its read-only
 // and fixed bits kept, then `body`, which stores `value`.
-void writeSet(std::ostringstream& text, const TargetRegister& reg, const std::string& body) {
+void writeSet(std::ostringstream& text, const Emulator& emulator, const TargetRegister& reg, const std::string& body) {
     text << "static inline void gen_set_" << reg.ident << "(TCGv_i32 value)\n{\n";
     if (reg.readOnly) {
         text << "    /* read-only: a write leaves it unchanged */\n}\n\n";
         return;
     }
     if (reg.kept != 0 || reg.fixedMask != 0) {
-        text << "    TCGv_i32 put = tcg_temp_new_i32();\n\n";
+        text << "    TCGv_i32 put = " << emulator.tempFn << "();\n\n";
         std::string from = "value";
         if (reg.kept != 0) {
-            text << "    TCGv_i32 old = tcg_temp_new_i32();\n\n"
+            text << "    TCGv_i32 old = " << emulator.tempFn << "();\n\n"
                  << (reg.flags ? "    gen_get_" + reg.ident + "(old);\n" : "    tcg_gen_mov_i32(old, cpu_reg_" + reg.ident + ");\n")
                  << "    tcg_gen_andi_i32(put, value, " << hex(~reg.kept & mask(reg.bits)) << ");\n"
                  << "    tcg_gen_andi_i32(old, old, " << hex(reg.kept) << ");\n"
@@ -902,18 +1006,25 @@ void writeSet(std::ostringstream& text, const TargetRegister& reg, const std::st
         }
         text << "    value = put;\n";
     }
-    text << body << "}\n\n";
+    text << body;
+    if (!emulator.freeFn.empty() && (reg.kept != 0 || reg.fixedMask != 0)) {
+        text << "    " << emulator.release("put") << "\n";
+        if (reg.kept != 0) {
+            text << "    " << emulator.release("old") << "\n";
+        }
+    }
+    text << "}\n\n";
 }
 
 // Each named register's gen_set, and a flags register's gen_get, which
 // joins its flags kept apart.
-void writeRegisterAccess(std::ostringstream& text, const QemuTarget& target) {
+void writeRegisterAccess(std::ostringstream& text, const QemuTarget& target, const Emulator& emulator) {
     for (const TargetRegister& reg : target.registers) {
         if (!reg.named) {
             continue; // reached only through its space's helpers
         }
         if (!reg.flags) {
-            writeSet(text, reg, "    tcg_gen_mov_i32(cpu_reg_" + reg.ident + ", value);\n");
+            writeSet(text, emulator, reg, "    tcg_gen_mov_i32(cpu_reg_" + reg.ident + ", value);\n");
             continue;
         }
         uint64_t flagBits = 0;
@@ -934,12 +1045,27 @@ void writeRegisterAccess(std::ostringstream& text, const QemuTarget& target) {
             }
         }
         body += "    tcg_gen_andi_i32(cpu_reg_" + reg.ident + ", value, " + hex(mask(reg.bits) & ~flagBits) + ");\n";
-        writeSet(text, reg, body);
+        writeSet(text, emulator, reg, body);
     }
 }
 
+// tlib's constants are temporaries: a register that reads as a constant
+// has one made before each instruction and released after it.
+void writeGprConstants(std::ostringstream& text, const QemuTarget& target, const Emulator& emulator) {
+    std::ostringstream make;
+    std::ostringstream drop;
+    for (const auto& [number, value] : target.constants) {
+        std::string const name = "gpr_constant_" + std::to_string(number);
+        text << "static TCGv_i32 " << name << ";\n";
+        make << "    " << name << " = " << emulator.constant(hex(value & mask(kWord))) << ";\n";
+        drop << "    " << emulator.release(name) << "\n";
+    }
+    text << "\nstatic inline void gen_gpr_constants_new(void)\n{\n" << make.str() << "}\n\n"
+         << "static inline void gen_gpr_constants_free(void)\n{\n" << drop.str() << "}\n\n";
+}
+
 // The globals, and the functions every instruction's translation calls.
-void writeState(std::ostringstream& text, const QemuTarget& target) {
+void writeState(std::ostringstream& text, const QemuTarget& target, const Emulator& emulator) {
     text << "static TCGv_i32 cpu_pc;\nstatic TCGv_i32 cpu_jmp_pc;\nstatic TCGv_i32 cpu_delay;\n"
          << "static TCGv_i32 cpu_gpr[" << target.regCount << "];\n";
     for (const TargetFlag& flag : target.flags) {
@@ -950,7 +1076,7 @@ void writeState(std::ostringstream& text, const QemuTarget& target) {
             text << "static TCGv_i32 cpu_reg_" << reg.ident << ";\n";
         }
     }
-    text << "\nvoid " << target.name << "_translate_init(void)\n{\n"
+    text << "\nvoid " << (emulator.tlib() ? std::string() : target.name + "_") << "translate_init(void)\n{\n"
          << "    static const char * const names[" << target.regCount << "] = {\n";
     for (int number = 0; number < target.regCount; ++number) {
         text << (number % kNamesPerLine == 0 ? "        " : " ") << "\"r" << number << "\",";
@@ -960,7 +1086,7 @@ void writeState(std::ostringstream& text, const QemuTarget& target) {
     }
     text << "    };\n\n";
     auto global = [&](const std::string& variable, const std::string& field, const std::string& name) {
-        text << "    " << variable << " = tcg_global_mem_new_i32(tcg_env, offsetof(CPUArchState, " << field << "), \""
+        text << "    " << variable << " = tcg_global_mem_new_i32(" << emulator.globalBase << ", offsetof(CPUArchState, " << field << "), \""
              << name << "\");\n";
     };
     global("cpu_pc", "pc", "pc");
@@ -975,14 +1101,18 @@ void writeState(std::ostringstream& text, const QemuTarget& target) {
         }
     }
     text << "    for (int i = 0; i < " << target.regCount << "; i++) {\n"
-         << "        cpu_gpr[i] = tcg_global_mem_new_i32(tcg_env, offsetof(CPUArchState, gpr[i]), names[i]);\n"
+         << "        cpu_gpr[i] = tcg_global_mem_new_i32(" << emulator.globalBase << ", offsetof(CPUArchState, gpr[i]), names[i]);\n"
          << "    }\n}\n\n";
 
+    if (emulator.tlib()) {
+        writeGprConstants(text, target, emulator);
+    }
     text << "/* A general register's value; one that reads as a constant gives it. */\n"
          << "static inline TCGv_i32 gpr(int n)\n{\n";
     for (const auto& [number, value] : target.constants) {
-        text << "    if (n == " << number << ") {\n        return tcg_constant_i32(" << hex(value & mask(kWord))
-             << ");\n    }\n";
+        text << "    if (n == " << number << ") {\n        return "
+             << (emulator.tlib() ? "gpr_constant_" + std::to_string(number) : emulator.constant(hex(value & mask(kWord))))
+             << ";\n    }\n";
     }
     text << "    return cpu_gpr[n];\n}\n\n"
          << "/* A write to a general register; one that reads as a constant keeps it. */\n"
@@ -991,17 +1121,25 @@ void writeState(std::ostringstream& text, const QemuTarget& target) {
         text << "    if (n == " << number << ") {\n        return;\n    }\n";
     }
     text << "    tcg_gen_mov_i32(cpu_gpr[n], value);\n}\n\n";
-    writeRegisterAccess(text, target);
+    writeRegisterAccess(text, target, emulator);
     text << "/* An exception, raised with the state before the instruction. */\n"
-         << "static inline void gen_raise(DisasContext *ctx, int exception)\n{\n"
-         << "    tcg_gen_movi_i32(cpu_pc, ctx->pc);\n"
+         << "static inline void gen_raise(DisasContext *ctx, int exception)\n{\n";
+    if (emulator.tlib()) {
+        text << "    TCGv_i32 number = " << emulator.constant("exception") << ";\n\n";
+    }
+    text << "    tcg_gen_movi_i32(cpu_pc, ctx->pc);\n"
          << "    tcg_gen_movi_i32(cpu_delay, ctx->delay);\n"
-         << "    gen_helper_raise(tcg_env, tcg_constant_i32(exception));\n}\n\n";
+         << "    gen_helper_raise(" << emulator.env << ", " << (emulator.tlib() ? "number" : emulator.constant("exception"))
+         << ");\n";
+    if (emulator.tlib()) {
+        text << "    " << emulator.release("number") << "\n";
+    }
+    text << "}\n\n";
 }
 
 // A `previousPc` register (plan 0.3:E18.T63): at a block's end, the
 // address of its last instruction, as QEMU's own OR1K keeps PPC.
-std::string previousPc(const QemuTarget& target, int bytes) {
+std::string previousPc(const QemuTarget& target, const Emulator& emulator, int bytes) {
     std::string text;
     for (const TargetRegister& reg : target.registers) {
         const ptasm::SystemRegister* entry = systemRegisterOf(target, reg);
@@ -1010,22 +1148,49 @@ std::string previousPc(const QemuTarget& target, int bytes) {
         }
         std::string const last = "base->pc_next - " + std::to_string(bytes);
         text += reg.named ? "    tcg_gen_movi_i32(cpu_reg_" + reg.ident + ", " + last + "); /* previousPc */\n"
-                          : "    tcg_gen_st_i32(tcg_constant_i32(" + last + "), tcg_env, offsetof(CPUArchState, reg_" +
+                          : "    tcg_gen_st_i32(" + emulator.constant(last) + ", " + emulator.env + ", offsetof(CPUArchState, reg_" +
                                 reg.ident + ")); /* previousPc */\n";
     }
     return text;
 }
 
+// The fetched instruction in `insn`, decoded. With two widths, its first
+// halfword gives its length, `ctx->len`, and only a 32-bit instruction's
+// second halfword is fetched.
+std::string fetchAndDecode(const QemuTarget& target, const Emulator& emulator, const std::string& before,
+                           Problems& problems) {
+    std::string const refuse = "        gen_raise(ctx, " + exceptionMacro(target, "decode") +
+                               ");\n        base->is_jmp = DISAS_NORETURN;\n    }\n";
+    if (target.shortBits == 0) {
+        return "    insn = " + emulator.fetch(target.insnBits, target.bigEndian) + ";\n" + before +
+               "    if (!decode(ctx, insn)) {\n" + refuse;
+    }
+    if (target.longMask == 0) {
+        problems.emplace_back("ptsim can't tell an instruction's length from its first halfword");
+    }
+    std::string const half = emulator.fetch(kHalfWord, target.bigEndian);
+    std::string second = half;
+    if (auto const found = second.find("ctx->pc"); found != std::string::npos) {
+        second.insert(found + std::string("ctx->pc").size(), " + 2");
+    }
+    std::string const joined = target.bigEndian ? "(insn << 16) | " + second : "insn | ((uint32_t)" + second + " << 16)";
+    return "    insn = " + half + ";\n    ctx->len = 2;\n    if ((insn & " + hex(target.longMask) + ") == " +
+           hex(target.longMask) + ") {\n        insn = " + joined + ";\n        ctx->len = 4;\n    }\n" + before +
+           "    if (!(ctx->len == 4 ? decode_insn32(ctx, insn) : decode_insn16(ctx, insn))) {\n" + refuse;
+}
+
 // The translator's loop: each instruction decoded and translated; a
 // jump taken once its delay slot is done.
-void writeLoop(std::ostringstream& text, const QemuTarget& target, Problems& problems) {
-    int const bytes = target.insnBits / kBitsPerByte;
+void writeLoop(std::ostringstream& text, const QemuTarget& target, const Emulator& emulator, Problems& problems) {
+    bool const mixed = target.shortBits != 0;
+    int const bytes = (mixed ? target.shortBits : target.insnBits) / kBitsPerByte;
+    std::string const length = mixed ? std::string("ctx->len") : std::to_string(bytes);
     bool const interrupts = target.system && !target.system->interrupts.empty();
-    std::string fetch = "translator_ldl_end";
-    if (target.insnBits == kHalfWord) {
-        fetch = "translator_lduw_end";
-    } else if (target.insnBits != kWord) {
+    if (target.insnBits != kHalfWord && target.insnBits != kWord) {
         problems.emplace_back("ptsim fetches 16- and 32-bit instructions only, not " + std::to_string(target.insnBits));
+    }
+    if (mixed && !previousPc(target, emulator, bytes).empty()) {
+        problems.emplace_back("ptsim: a previousPc register with two instruction widths isn't written yet");
     }
     std::string const name = target.name;
     text << "static void " << name << "_tr_init_disas_context(DisasContextBase *base, CPUState *cs)\n{\n"
@@ -1042,17 +1207,20 @@ void writeLoop(std::ostringstream& text, const QemuTarget& target, Problems& pro
          << "    DisasContext *ctx = container_of(base, DisasContext, base);\n"
          << "    uint32_t insn;\n\n"
          << "    ctx->pc = base->pc_next;\n"
-         << "    insn = " << fetch << "(cpu_env(cs), base, ctx->pc, " << (target.bigEndian ? "MO_BE" : "MO_LE") << ");\n"
-         << "    if (!decode(ctx, insn)) {\n"
-         << "        gen_raise(ctx, " << exceptionMacro(target, "decode") << ");\n"
-         << "        base->is_jmp = DISAS_NORETURN;\n    }\n"
-         << "    base->pc_next += " << bytes << ";\n"
+         << fetchAndDecode(target, emulator, "", problems)
+         << "    base->pc_next += " << length << ";\n"
          << "    if (ctx->delay > 0 && --ctx->delay == 0 && base->is_jmp != DISAS_NORETURN) {\n"
-         << "        base->is_jmp = DISAS_JUMP;\n    }\n}\n\n"
+         << "        base->is_jmp = DISAS_JUMP;\n    }\n"
+         << (mixed ? "    /* stop before an instruction that might end on the next page */\n"
+                     "    if (base->is_jmp == DISAS_NEXT &&\n"
+                     "        base->pc_next - (base->pc_first & TARGET_PAGE_MASK) >= TARGET_PAGE_SIZE - 2) {\n"
+                     "        base->is_jmp = DISAS_TOO_MANY;\n    }\n"
+                   : "")
+         << "}\n\n"
          << "static void " << name << "_tr_tb_stop(DisasContextBase *base, CPUState *cs)\n{\n"
          << "    DisasContext *ctx = container_of(base, DisasContext, base);\n\n"
          << "    if (base->is_jmp == DISAS_NORETURN) {\n        return;\n    }\n"
-         << previousPc(target, bytes)
+         << previousPc(target, emulator, bytes)
          << "    switch (base->is_jmp) {\n"
          << "    case DISAS_JUMP:\n        tcg_gen_mov_i32(cpu_pc, cpu_jmp_pc);\n        break;\n"
          << "    default:\n        tcg_gen_movi_i32(cpu_pc, base->pc_next);\n        break;\n    }\n"
@@ -1062,7 +1230,7 @@ void writeLoop(std::ostringstream& text, const QemuTarget& target, Problems& pro
                    "        tcg_gen_exit_tb(NULL, 0); /* the state changed: an interrupt may now be taken */\n"
                    "        return;\n    }\n"
                  : "")
-         << "    tcg_gen_lookup_and_goto_ptr();\n}\n\n"
+         << "    " << emulator.blockExit << "\n}\n\n"
          << "static const TranslatorOps " << name << "_tr_ops = {\n"
          << "    .init_disas_context = " << name << "_tr_init_disas_context,\n"
          << "    .tb_start = " << name << "_tr_tb_start,\n"
@@ -1075,9 +1243,62 @@ void writeLoop(std::ostringstream& text, const QemuTarget& target, Problems& pro
          << "    translator_loop(cs, tb, max_insns, pc, host_pc, &" << name << "_tr_ops, &ctx.base, TCG_TYPE_VA);\n}\n";
 }
 
+// tlib's loop: it calls these for each block, one instruction at a time.
+void writeTlibLoop(std::ostringstream& text, const QemuTarget& target, const Emulator& emulator, Problems& problems) {
+    bool const mixed = target.shortBits != 0;
+    int const bytes = (mixed ? target.shortBits : target.insnBits) / kBitsPerByte;
+    std::string const length = mixed ? std::string("ctx->len") : std::to_string(bytes);
+    if (target.insnBits != kHalfWord && target.insnBits != kWord) {
+        problems.emplace_back("ptsim fetches 16- and 32-bit instructions only, not " + std::to_string(target.insnBits));
+    }
+    if (target.maxDelay > 0) {
+        problems.emplace_back("ptsim renode: a delay slot isn't written yet (tlib's block needs the slot's state restored)");
+    }
+    if (!previousPc(target, emulator, bytes).empty()) {
+        problems.emplace_back("ptsim renode: a previousPc register isn't written yet");
+    }
+    text << "/* The PC as the state holds it, before each instruction. */\n"
+         << "void gen_sync_pc(DisasContext *ctx)\n{\n    tcg_gen_movi_i32(cpu_pc, ctx->base.pc);\n}\n\n"
+         << "void setup_disas_context(DisasContextBase *base, CPUState *env)\n{\n"
+         << "    DisasContext *ctx = (DisasContext *)base;\n\n"
+         << "    base->mem_idx = 0;\n    ctx->mem_idx = 0;\n    ctx->delay = 0;\n}\n\n"
+         << "int gen_breakpoint(DisasContextBase *base, CPUBreakpoint *bp)\n{\n"
+         << "    DisasContext *ctx = (DisasContext *)base;\n\n"
+         << "    tcg_gen_insn_start(base->pc);\n    ctx->pc = base->pc;\n    gen_raise(ctx, EXCP_DEBUG);\n"
+         << "    base->pc += " << bytes << ";\n    base->is_jmp = DISAS_NORETURN;\n    return 1;\n}\n\n"
+         << "int gen_intermediate_code(CPUState *env, DisasContextBase *base)\n{\n"
+         << "    DisasContext *ctx = (DisasContext *)base;\n"
+         << "    uint32_t insn;\n\n"
+         << "    tcg_gen_insn_start(base->pc);\n"
+         << "    ctx->pc = base->pc;\n    ctx->mem_idx = base->mem_idx;\n"
+         << fetchAndDecode(target, emulator, "    gen_gpr_constants_new();\n", problems)
+         << "    gen_gpr_constants_free();\n"
+         << "    base->pc += " << length << ";\n    base->tb->size += " << length << ";\n"
+         << "    if (ctx->delay > 0 && --ctx->delay == 0 && base->is_jmp != DISAS_NORETURN) {\n"
+         << "        base->is_jmp = DISAS_JUMP;\n    }\n"
+         << "    return (base->pc - (base->tb->pc & TARGET_PAGE_MASK)) < TARGET_PAGE_SIZE" << (mixed ? " - 2" : "") << ";\n}\n\n"
+         << "uint32_t gen_intermediate_code_epilogue(CPUState *env, DisasContextBase *base)\n{\n"
+         << "    switch (base->is_jmp) {\n"
+         << "    case DISAS_NORETURN:\n        break;\n"
+         << "    case DISAS_JUMP:\n        tcg_gen_mov_i32(cpu_pc, cpu_jmp_pc);\n"
+         << "        gen_exit_tb_no_chaining(base->tb);\n        break;\n"
+         << "    default: /* the next instruction, or the state changed: an interrupt may now be taken */\n"
+         << "        tcg_gen_movi_i32(cpu_pc, base->pc);\n        gen_exit_tb_no_chaining(base->tb);\n        break;\n"
+         << "    }\n    return 0;\n}\n\n"
+         << "void restore_state_to_opc(CPUState *env, TranslationBlock *tb, target_ulong *data)\n{\n"
+         << "    env->pc = data[0];\n    env->delay = 0;\n}\n";
+}
+
+
 } // namespace
 
+std::string translateInstruction(const QemuTarget& target, const DecodedInstruction& decoded, Problems& problems,
+                                 const Emulator& emulator) {
+    return Instruction(target, decoded, problems, emulator).text();
+}
+
 std::string translateC(const QemuTarget& target, Problems& problems) {
+    const Emulator& emulator = qemuNames();
     std::ostringstream text;
     text << "/*\n"
          << fileHeader(target, "The translator", " *") << " */\n\n"
@@ -1099,17 +1320,46 @@ std::string translateC(const QemuTarget& target, Problems& problems) {
          << "    uint32_t pc;    /* this instruction's address */\n"
          << "    int delay;      /* instructions until jmp_pc is taken; 0 for none */\n"
          << "    int mem_idx;\n"
+         << (target.shortBits != 0 ? "    int len;        /* this instruction's bytes */\n" : "")
          << "} DisasContext;\n\n";
     for (int const shift : fieldShifts(target)) {
         text << "static int ex_shift_" << shift << "(DisasContext *ctx, int value)\n{\n    return value << " << shift
              << ";\n}\n\n";
     }
-    text << "#include \"decode-insns.c.inc\"\n\n";
-    writeState(text, target);
-    for (const DecodedInstruction& decoded : target.instructions) {
-        text << Instruction(target, decoded, problems).text() << '\n';
+    if (target.shortBits != 0) {
+        text << "#include \"decode-insns" << target.shortBits << ".c.inc\"\n";
     }
-    writeLoop(text, target, problems);
+    text << "#include \"decode-insns.c.inc\"\n\n";
+    writeState(text, target, emulator);
+    for (const DecodedInstruction& decoded : target.instructions) {
+        text << Instruction(target, decoded, problems, emulator).text() << '\n';
+    }
+    writeLoop(text, target, emulator, problems);
+    return text.str();
+}
+
+std::string translateTlibC(const QemuTarget& target, Problems& problems) {
+    const Emulator& emulator = tlibNames();
+    std::ostringstream text;
+    text << "/*\n"
+         << fileHeader(target, "The translator", " *") << " */\n\n"
+         << "#include \"bit_helper.h\"\n"
+         << "#include \"cpu.h\"\n"
+         << "#include \"tcg-op.h\"\n"
+         << "#include \"tb-helper.h\"\n\n";
+    for (int const shift : fieldShifts(target)) {
+        text << "static int ex_shift_" << shift << "(DisasContext *ctx, int value)\n{\n    return value << " << shift
+             << ";\n}\n\n";
+    }
+    if (target.shortBits != 0) {
+        text << "#include \"decode-insns" << target.shortBits << ".c.inc\"\n";
+    }
+    text << "#include \"decode-insns.c.inc\"\n\n";
+    writeState(text, target, emulator);
+    for (const DecodedInstruction& decoded : target.instructions) {
+        text << Instruction(target, decoded, problems, emulator).text() << '\n';
+    }
+    writeTlibLoop(text, target, emulator, problems);
     return text.str();
 }
 

@@ -79,7 +79,7 @@ private:
 	void problem(std::string message) { problems->push_back(std::move(message)); }
 
 	DeviceType oneType(const Json& value, const std::string& context) {
-		unknownKeys(value, {"compatible", "size", "scale", "registers", "outputs", "lines", "properties"}, context,
+		unknownKeys(value, {"compatible", "size", "scale", "registers", "outputs", "lines", "properties", "renode"}, context,
 		            *problems);
 		DeviceType type{.compatible = value.value("compatible", "")};
 		if (!value.contains("compatible") || !value.at("compatible").is_string() || type.compatible.empty()) {
@@ -102,7 +102,57 @@ private:
 		if (value.contains("registers")) {
 			registers(value.at("registers"), type, context);
 		}
+		if (value.contains("renode")) {
+			type.renode = renode(value.at("renode"), context + ": \"renode\"");
+		}
 		return type;
+	}
+
+	// A JSON string, whole number or boolean as the text a platform file gets.
+	static std::optional<std::string> asText(const Json& value) {
+		if (value.is_string()) {
+			return value.get<std::string>();
+		}
+		if (value.is_number_unsigned()) {
+			return std::to_string(value.get<uint64_t>());
+		}
+		if (value.is_boolean()) {
+			return value.get<bool>() ? "true" : "false";
+		}
+		return std::nullopt;
+	}
+
+	RenodeDevice renode(const Json& value, const std::string& context) {
+		RenodeDevice result;
+		if (!value.is_object()) {
+			problem(context + ": must be an object");
+			return result;
+		}
+		unknownKeys(value, {"type", "outputs", "props"}, context, *problems);
+		if (!value.contains("type") || !value.at("type").is_string() || value.at("type").get<std::string>().empty()) {
+			problem(context + R"(: "type" must be Renode's peripheral class, as "UART.NS16550")");
+		} else {
+			result.type = value.at("type").get<std::string>();
+		}
+		for (const char* key : {"outputs", "props"}) {
+			if (!value.contains(key)) {
+				continue;
+			}
+			if (!value.at(key).is_object()) {
+				problem(std::format(R"({}: "{}" must be an object)", context, key));
+				continue;
+			}
+			std::map<std::string, std::string>& into = std::string(key) == "outputs" ? result.outputs : result.props;
+			for (const auto& [name, text] : value.at(key).items()) {
+				if (std::optional<std::string> const written = asText(text); written && !written->empty()) {
+					into[name] = *written;
+				} else {
+					problem(std::format(R"({}: "{}" "{}" must be a string, a whole number or a boolean)", context, key,
+					                    name));
+				}
+			}
+		}
+		return result;
 	}
 
 	// `key`, a whole number from 1, if it is there.

@@ -170,6 +170,8 @@ registered only when the tools it needs are found:
 | `ptsim-cli` (label `ptsim`) | `ptsim`'s command line: a machine file by name and by path, with a board and with another processor's (reported, nothing written), a form written as bytes or semantics it doesn't translate (likewise), `--name`, `--version`, `--help`; the `or1ka` target's files as recorded, `tests/ptsim/golden/or1ka/` (`tests/ptsim/cli.cmake`) | -- |
 | `ptsim-decodetree`, `ptsim-decode-qemu` (labels `ptsim`, `qemu`) | The recorded OR1K decoder is read by QEMU's `scripts/decodetree.py`; every word ptasm writes for `examples/OR1K.asm` and the semantics programs decodes to the same instruction under it as under QEMU's own `target/or1k/insns.decode`, or to none under both (`tests/ptsim/decode.cmake`, `decode_check.py`) | a QEMU source tree (`PTASM_QEMU_SOURCE_DIR`, or `PTASM_QEMU_DIR`'s parent) |
 | `ptsim-qemu-model` (labels `ptsim`, `qemu-model`; at release, or configured with `-DPTASM_QEMU_MODEL=ON`) | The three-way check: the QEMU source tree copied once into the build folder, `ptsim`'s `or1ka` (with the `or1k-virt` board) and `riscv32a` (with `riscv-virt`) registered beside `or1k` and `riscv32` by `scripts/register_qemu.py`, one QEMU build holding all four; each CPU's semantics programs, and `tests/ptsim/qemu-model/program.c` (GCC, `-O0` and `-O2`) for OR1K, on the semantics tester and both QEMUs, equal but for the differences `tests/ptsim/qemu_model.py` lists; then the debugger hooks, `tests/ptsim/gdb_check.py`, on each pair (GDB's remote protocol; a GDB session on `or1ka` and `or1k` with GDB for OpenRISC 1000, a GDB session and an LLDB session on `riscv32a` and `riscv32`); then the interrupts: ptbsp's timer programs, a UART interrupt on each CPU and RISC-V's software interrupt (`tests/ptbsp/programs/`), linked with ptbsp's start-up code, each ending with exit 0 on both emulators (plan 0.3:E18.T63). Builds QEMU: about 7 minutes the first time with a warm compiler cache (much longer without), under 2 after | a QEMU source tree, as above; GCC for OpenRISC 1000 for its C program; `or1k-elf-gdb` (`PTASM_OR1K_GDB`), a GDB that takes RISC-V (`PTASM_GDB`: `gdb-multiarch`) and LLDB for the sessions; GNU ld for OpenRISC 1000 and for RISC-V for the interrupt programs |
+| `ptsim-renode-stock` (labels `ptsim`, `renode`; needs `PTASM_RENODE_SOURCE`, `PTASM_RENODE_PORTABLE` and `-DPTASM_QEMU_MODEL=ON`, and runs after `ptsim-renode-build` and `ptsim-qemu-model`) | The Renode model against the stock models: each RV32I program of `semantics/rv32i/` and `rv32i-known/` runs on the generated `riscva` (the `riscv-virt` board's model, with M), Renode's stock `RiscV32` (privileged spec 1.12) and `ptsim`'s QEMU model `riscv32a`, each read through its GDB server at the program's last PC; the registers and stored bytes must be equal on the three, but for the splits `tests/ptsim/renode_model.py` lists (today: `exceptions.asm`, where the stock CPU keeps `mtval`'s old value on an ECALL from supervisor or user mode). A change to one translator rule fails it first. |
+| `ptsim-sail`, `ptsim-sail-plant` (labels `ptsim`, `sail`) | Sail, RISC-V's formal specification, as a fourth reference: each program of `semantics/rv32i/` and `rv32i-known/` runs on the tester and on Sail from the same bytes, and the 32 registers, the PC and every byte stored must agree (`tests/semantics/sail_check.py`, through Sail's GDB server; Sail's default RV32 configuration changed as `tests/semantics/sail-rv32.json` says). The second swaps `SLL`'s operands in a copy of the machine file and passes only when `shifts.asm`, and it alone, differs | Sail 0.17.1 (`sail_riscv_sim`), Python |
 | `ptbsp-link-rv32i-lld`, `ptbsp-link-rv32i-gnu`, `ptbsp-link-or1k` (label `ptbsp`) | A program assembled by ptasm, linked with `ptbsp`'s script (RISC-V by ld.lld and GNU ld, OR1K by GNU ld): no warning; each section and symbol where SPEC-ptbsp.md puts it; two segments, code and data; `.bss` takes no room (`tests/ptbsp/link.cmake`) | ld.lld, `riscv64-unknown-elf-ld`, `or1k-elf-ld`, `readelf` |
 | `ptbsp-run-or1k`, `ptbsp-run-or1k-exit3`, `ptbsp-run-rv32i`, `ptbsp-run-rv32i-exit3`, `ptbsp-run-rv32i-lld`, `ptbsp-run-or1k-c`, `ptbsp-run-rv32i-c` (labels `ptbsp`, `qemu`) | `ptbsp`'s start-up code and linker script, with a `main` in ptasm assembly, run on QEMU's system emulator from reset (the program loaded with no CPU named): `main` checks `.data` was copied (linked with `--defsym __data_source=source`, so it must be) and `.bss` cleared, refills `.bss` and runs `_start` again; exit status 0; and a `main` returning 3, exit status 3 (`tests/ptbsp/run.cmake`); RV32I linked by GNU ld and ld.lld; the `-c` ones with a `main` in C (`tests/ptbsp/programs/main.c`), built freestanding | `or1k-elf-ld`, `riscv64-unknown-elf-ld`, ld.lld, `qemu-system-or1k`, `qemu-system-riscv32`; for C, `or1k-elf-gcc` and clang with RISC-V |
 | `cli-options` | The options only the binary shows: a quiet successful run, `-p` and `--org`, `-v`, `-I` with `--semantics` and `--origins`, `--dump-machine`, `-g` with a format other than `elf` (`tests/cmake/cli_options.cmake`) | -- |
@@ -183,6 +185,7 @@ registered only when the tools it needs are found:
 | `link-shared-amd64` | clang's position-independent code assembled by ptasm in both syntaxes, linked as a shared library and run: it must print what the C compiler's own object prints | x86-64, a C compiler, clang |
 | `link-i386` | The same for i386 (ELFCLASS32, REL), linked with `ld -m elf_i386` | x86-64, clang, GNU ld |
 | `link-msp430` | The same for MSP430, linked with `ld.lld`; checks the pointer table of ptasm's object and clang's | clang targeting MSP430, lld |
+| `rtl-msp430` (labels `rtl`, `msp430`; needs `-DPTASM_OPENMSP430_SOURCE=` a clone of [openMSP430](https://github.com/olgirard/openmsp430) at `92c883a`, `-DPTASM_VERILATOR=` Verilator 5, Renode and `ld.lld`) | The semantics of `machines/MSP430.json` against its RTL reference: the programs of `tests/rtl/msp430/` run on the semantics tester, openMSP430 under Verilator and Renode's `CPU.MSP430X`; after each instruction the address, SP, C, Z, N, V and R4-R15 are compared, and at the end the data memory. Renode's differences must be exactly those of `renode-known.txt`. | Verilator 5 (with make and a C++ compiler), openMSP430's source, Renode, lld, Python |
 | `link-rv32i`, `link-or1k` | The same for RV32I and OpenRISC 1000 against GCC, linked with GNU ld and run under QEMU | the GNU toolchain, QEMU |
 | `link-pic-rv32i`, `link-pic-or1k` | The same with GCC's position-independent code (the GOT) | the GNU toolchain, QEMU |
 | `isa-rv32i`, `isa-or1k` | Every form in `tests/fixtures/RV32I-all.asm` / `OR1K-class1.asm`, byte for byte against GNU as | the GNU assembler |
@@ -203,7 +206,8 @@ registered only when the tools it needs are found:
 | `debug-lldb-backtrace-qemu` (label `debug`) | A backtrace through a call chain by ptasm's `.eh_frame`, in LLDB under QEMU (under Renode, LLDB doesn't unwind past frame 0 even for GNU as's object) | as below, `qemu-system-riscv32` |
 | `debug-gdb-qemu`, `debug-gdb-renode`, `debug-gdb-backtrace-qemu` (label `debug`) | The same sessions in GDB (`session.gdb`, `backtrace.gdb`): ptasm's DWARF and `.eh_frame` read by both debuggers | a GDB that takes RISC-V (`PTASM_GDB`: `gdb-multiarch`, or a RISC-V GDB), GNU `ld` for RISC-V, Python; `qemu-system-riscv32` or Renode |
 | `debug-lldb-qemu`, `debug-lldb-renode` (label `debug`) | A `-g` RV32I program (`tests/debug/count.asm`), linked at RAM, debugged in LLDB through the emulator's GDB server: a breakpoint by source line, registers, a step to the next line (`tests/debug/debug_session.py`, `session.lldb`) | LLDB, GNU `ld` for RISC-V, Python; `qemu-system-riscv32` or Renode |
-| `semantics-rv32i`, `semantics-or1k`, `semantics-testcpu-0`, and `-fail` of each (label `semantics`) | The programs in `tests/semantics/<cpu>/` run from the CPU's micro-ops and meet their `; expect:` lines; those in `<cpu>-fail/` must each fail (`tests/semantics/ptsem.py`) | Python |
+| `isa-rv32i-m`, `isa-rv32i-m-llvm-mc` | `tests/fixtures/RV32I-m.asm` (the M extension, `--model virt`): its `.text` bytes are GNU as's and llvm-mc's for `rv32im` | `riscv64-unknown-elf-as` or `llvm-mc`, and `riscv64-unknown-elf-objcopy` |
+| `semantics-rv32i`, `semantics-or1k`, `semantics-testcpu-0`, and `-fail` of each (label `semantics`) | The programs in `tests/semantics/<cpu>/` run from the CPU's micro-ops and meet their `; expect:` lines (one that needs another model than the default says `; model: virt`); those in `<cpu>-fail/` must each fail (`tests/semantics/ptsem.py`) | Python |
 | `semantics-or1k-known`, `semantics-rv32i-known` (label `semantics`) | The programs in `tests/semantics/or1k-known/` and `rv32i-known/`, where QEMU's own `or1k` departs from the architecture manual, or `riscv32` from the system file's choice (a WARL `mtvec`), meet their `; expect:` lines, the manual's results; `ptsim-qemu-model` runs them on `or1ka`, which must agree, and on `or1k`, which must depart in exactly the registers its list gives | Python |
 | `semantics-qemu-rv32i`, `semantics-qemu-or1k` (labels `semantics`, `qemu`) | The same programs at the base of the board file's `load` region (`machines/riscv-virt.board.json`, `or1k-virt`; `--org`; one that places itself with `.ORG` says where in a `; org:` comment), run by the tester and by QEMU's system emulator from the same bytes: every register, the flags and every byte stored must agree (`tests/semantics/qemu_check.py`, through QEMU's GDB server) | `qemu-system-riscv32`, `qemu-system-or1k`, Python |
 | `abi-rv32i`, `abi-or1k` (label `abi`) | The machine file's `abi` block against the CPU's GCC: C types, argument, return and callee-saved registers, struct return, exception-handling registers, stack alignment, the breakpoint (`tests/abi/check-abi.py`); it lists what it can't probe | GCC and `objdump` for the CPU, Python |
@@ -216,6 +220,8 @@ registered only when the tools it needs are found:
 | `spec-trace`, `trace-self-test` | Every SPEC requirement ID tested or marked inspection, and `TRACE.md` current (below, "Requirement IDs"); then `trace.py`'s own tests | Python |
 | `validate-kit` | The validation kit (`scripts/validate.py`, below) on a made-up `ctest` result and on programs of its own | Python |
 | `change-record`, `records-self-test` | Every closed plan item names its type, requirements, tests and release, each requirement and test existing, and `docs/qualification/CHANGES.md` current (`scripts/records.py --check`; only where the plan's Ticket files are); then `records.py`'s own tests | Python |
+| `test-archive-self-test` | `scripts/test-archive.py`'s parsing and comparison (the script itself runs at release, on the Linux archive: `scripts/test-archive.py ARCHIVE --reference build/test`, with Docker and QEMU) | Python |
+| (not a ctest test) `packaging/ci-compiler-build.sh EXPORT_DIR` | The exported tree's `test` preset built in `ubuntu:24.04`, pinned by digest (the CI's GCC 13.3), warnings as errors, before each snapshot and release (run at release, with Docker; exit 1 on a compiler error) | Docker |
 | `compliance-map` | Every clause and practice of the compliance map's scope mapped once, and every document it names there (`scripts/compliance.py`) | Python |
 | `verification-report-kit` | The verification report (`scripts/verification-report.py`) from a made-up build folder | Python |
 | `example-checks-all` | Every example under Valgrind, determinism and ELF lint | the `release` preset |
@@ -230,6 +236,35 @@ if those aren't on `PATH`, point each build folder at a QEMU build once:
 gives the debugging tests `qemu-system-riscv32`; Renode is found on
 `PATH` or given as its launcher, `-DPTASM_RENODE=<renode>/renode`, and
 LLDB as `-DPTASM_LLDB` when it isn't on `PATH`.
+
+`ptsim-sail` needs Sail's RISC-V model, release 0.17.1 and no other: from
+<https://github.com/riscv/sail-riscv/releases/tag/0.17.1>, download the
+archive for your system (on x86-64 Linux,
+`sail-riscv-Linux-x86_64.tar.gz`) and unpack it outside the repository;
+nothing is built. Sail is under the BSD two-clause licence; ptasm runs it
+and holds no copy of it. Configure finds `sail_riscv_sim` on `PATH`, or
+takes it as `-DPTASM_SAIL_RISCV=<sail>/bin/sail_riscv_sim`; without it the
+two tests are left out.
+
+The RTL references are simulated by Verilator 5 (v5.054), built from its
+source tree with `autoconf`, `./configure` and `make`, not installed.
+Configure finds `verilator` on `PATH`, or takes it as
+`-DPTASM_VERILATOR=<verilator>/bin/verilator`.
+
+`rtl-i386` (labels `rtl`, `i386`) runs `I386.json`'s output on ao486's RTL
+and on Bochs (`docs/cpus/I386.md` §6). Both are downloaded and run, never
+copied into ptasm: clone each at its commit and give configure the folders.
+
+```sh
+git clone https://github.com/MiSTer-devel/ao486_MiSTer <ao486>
+git -C <ao486> checkout 7619c26e306fc575dddeaf9fa69ffb8fe151f230
+git clone https://github.com/alfikpl/ao486 <bochs486>
+git -C <bochs486> checkout df6eba123654fdf3e3058c6129d605ce1393e0db
+cmake --preset test -DPTASM_AO486_SOURCE=<ao486> -DPTASM_BOCHS486_SOURCE=<bochs486>
+```
+
+It also needs `make`, g++, `llvm-mc`, `ld.lld`, `llvm-objcopy` and
+`llvm-objdump`. Configure says when it leaves the test out.
 
 ### Validating ptasm in your setup
 
@@ -351,13 +386,22 @@ account's signing key.
 
 From 0.3.1, each file of a release's GitHub Release (the archive, the
 SBOM, the verification report) has a signature beside it, `<file>.sig`,
-made with the same key in the `file` namespace. To check a download:
+made with the same key in the `file` namespace. To check a download, you
+need only the Release's files and `allowed_signers`. Fetch `allowed_signers`
+from the release's signed tag, not from the Release page beside the file, so
+the key and the file don't come from the same place:
 
 ```sh
-ssh-keygen -Y verify -f docs/qualification/allowed_signers \
+curl -fsSL -o allowed_signers \
+    https://raw.githubusercontent.com/northern-developer/Potassium/v<V.R.m>/docs/qualification/allowed_signers
+ssh-keygen -Y verify -f allowed_signers \
     -I Northern.Developer.45th@gmail.com -n file \
-    -s ptasm-0.3.2-linux-x86_64.tar.gz.sig < ptasm-0.3.2-linux-x86_64.tar.gz
+    -s ptasm-<V.R.m>-linux-x86_64.tar.gz.sig < ptasm-<V.R.m>-linux-x86_64.tar.gz
 ```
+
+Replace `<V.R.m>` with the release's version. `ssh-keygen` comes with
+OpenSSH's client (`openssh-client` on Debian and Ubuntu), which a minimal
+system may lack.
 
 It prints `Good "file" signature for Northern.Developer.45th@gmail.com`
 with the same key's fingerprint.

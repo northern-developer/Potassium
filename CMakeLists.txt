@@ -7,7 +7,7 @@ include(${cpp-library_SOURCE_DIR}/cpp-library.cmake)
 
 cpp_library_enable_dependency_tracking()
 # The release version, set here; ptasm --version reports it.
-set(PTASM_VERSION 0.3.3)
+set(PTASM_VERSION 0.3.4)
 project(ptasm-core VERSION ${PTASM_VERSION} LANGUAGES CXX)
 
 # ptasm writes with std::format, which a compiler's library has from GCC 13
@@ -112,16 +112,19 @@ set_target_properties(ptasm-lib PROPERTIES OUTPUT_NAME ptasm)
 target_compile_features(ptasm-lib PUBLIC cxx_std_20)
 target_include_directories(ptasm-lib PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(ptasm-lib PUBLIC nlohmann_json::nlohmann_json)
-# MachineFiles.cpp's last folder for a bare name: <source>/machines/.
-target_compile_definitions(ptasm-lib PRIVATE PTASM_VERSION="${PTASM_VERSION}"
-                                             PTASM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+option(PTASM_SOURCE_TREE_LOOKUP "A bare -m name is also looked up in the source tree's machines/ (a path compiled into the binaries; off for a release build)" ON)
+target_compile_definitions(ptasm-lib PRIVATE PTASM_VERSION="${PTASM_VERSION}")
+# MachineFiles.cpp's last folder for a bare name: <source>/machines/. Off in
+# the release preset, so an installed binary holds no path of the build
+# machine (plan 0.3:E21.T76).
+if(PTASM_SOURCE_TREE_LOOKUP)
+    target_compile_definitions(ptasm-lib PRIVATE PTASM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 target_link_libraries(ptasm-core PUBLIC ptasm-lib)
 
 target_link_libraries(ptasm-core PRIVATE nlohmann_json::nlohmann_json)
 target_link_libraries(ptasm-core PRIVATE CLI11::CLI11)
-# Cli.cpp's last folder for a bare -m name: <source>/machines/.
-target_compile_definitions(ptasm-core PRIVATE PTASM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-                                              PTASM_VERSION="${PTASM_VERSION}")
+target_compile_definitions(ptasm-core PRIVATE PTASM_VERSION="${PTASM_VERSION}")
 
 # The commit the source tree is at, for ptasm's identity in its output (plan
 # 0.2:E14.A6): "unknown" outside git. CMake configures again when HEAD moves,
@@ -151,10 +154,25 @@ if(GIT_FOUND)
         endif()
     endif()
 endif()
+# Outside git (no git, or not a repository), the exported tree's RELEASE file
+# names the release in its first line (plan 0.3:E21.T79). Git wins where it works.
+if(PTASM_COMMIT STREQUAL "unknown")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/RELEASE")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/RELEASE")
+        file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/RELEASE" ptasm_release LIMIT_COUNT 1)
+        string(STRIP "${ptasm_release}" ptasm_release)
+        if(ptasm_release)
+            set(PTASM_COMMIT "${ptasm_release}")
+        endif()
+    endif()
+endif()
 set_source_files_properties(src/cli/Identity.cpp PROPERTIES COMPILE_DEFINITIONS "PTASM_COMMIT=\"${PTASM_COMMIT}\"")
 if(BUILD_TESTING)
     target_compile_definitions(test_cli PRIVATE PTASM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
                                                 PTASM_VERSION="${PTASM_VERSION}")
+    if(PTASM_SOURCE_TREE_LOOKUP)
+        target_compile_definitions(test_cli PRIVATE PTASM_SOURCE_TREE_LOOKUP)
+    endif()
     # The pipeline tests, one per area, all through tests/harness.h.
     foreach(pipelineTest test_examples test_source test_encoding test_elf test_errors test_frames)
         target_link_libraries(${pipelineTest} PRIVATE nlohmann_json::nlohmann_json)
@@ -206,12 +224,25 @@ find_program(PTASM_QEMU_SYSTEM_RISCV32 NAMES qemu-system-riscv32 HINTS ${PTASM_Q
 find_program(PTASM_QEMU_SYSTEM_OR1K NAMES qemu-system-or1k HINTS ${PTASM_QEMU_DIR})
 find_program(PTASM_RENODE NAMES renode)
 find_program(PTASM_LLDB NAMES lldb)
+# Verilator 5, for the RTL references (plan 0.3:E20.T93).
+find_program(PTASM_VERILATOR NAMES verilator)
+# rtl-i386's two models, each a clone at the commit tests/rtl/ao486/build.py
+# names (plan 0.3:E20.T104).
+set(PTASM_AO486_SOURCE "" CACHE PATH "A clone of MiSTer-devel/ao486_MiSTer (ao486's RTL)")
+set(PTASM_BOCHS486_SOURCE "" CACHE PATH "A clone of alfikpl/ao486 (its bochs486)")
+find_program(PTASM_LLVM_OBJCOPY NAMES llvm-objcopy)
 find_program(PTASM_RISCV_AS NAMES riscv64-unknown-elf-as riscv32-unknown-elf-as)
 find_program(PTASM_RISCV_OBJCOPY NAMES riscv64-unknown-elf-objcopy riscv32-unknown-elf-objcopy)
 find_program(PTASM_RISCV_OBJDUMP NAMES riscv64-unknown-elf-objdump riscv32-unknown-elf-objdump)
 # 0.2:E2.T1's reference for clang's output: llvm-mc.
 find_program(PTASM_LLVM_MC NAMES llvm-mc llvm-mc-21)
 find_package(Python3 COMPONENTS Interpreter)
+# The Renode target's build (plan 0.3:E19.T25): a Renode source tree (with
+# its submodules), whose tlib the target is built in a copy of; QEMU's
+# decodetree script makes the decoder. Not registered without both.
+set(PTASM_RENODE_SOURCE "" CACHE PATH "A Renode source tree (v1.17.0, submodules in), for ptsim-renode-build; empty: the test isn't registered")
+set(PTASM_RENODE_PORTABLE "" CACHE PATH "A portable Renode's folder (its renode launcher and platform-lib/, the Renode source's version), copied for ptsim-renode-run; empty: the test isn't registered")
+
 # ptsim's decoder checks (plan 0.3:E18.T57): QEMU's source tree, for its
 # scripts/decodetree.py and its own OR1K decoder. PTASM_QEMU_DIR's parent
 # is tried, a build folder being inside its source tree.
@@ -396,6 +427,60 @@ if(BUILD_TESTING)
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/isa_reference.cmake)
     endif()
 
+    # RV32I's M extension (plan 0.3:E20.T28), ptasm given the model that has
+    # it, against both assemblers for rv32im.
+    foreach(reference IN ITEMS as llvm-mc)
+        if(reference STREQUAL "as")
+            set(name isa-rv32i-m)
+            set(tool ${PTASM_RISCV_AS})
+            set(flags "-march=rv32im$<SEMICOLON>-mabi=ilp32$<SEMICOLON>-mno-relax")
+        else()
+            set(name isa-rv32i-m-llvm-mc)
+            set(tool ${PTASM_LLVM_MC})
+            set(flags "-triple=riscv32$<SEMICOLON>-mattr=+m,-relax$<SEMICOLON>-filetype=obj")
+        endif()
+        if(tool AND PTASM_RISCV_OBJCOPY)
+            add_test(NAME ${name}
+                     COMMAND ${CMAKE_COMMAND}
+                             -DPTASM=$<TARGET_FILE:ptasm>
+                             -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
+                             -DMODEL=virt
+                             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/RV32I-m.asm
+                             -DAS=${tool}
+                             "-DAS_FLAGS=${flags}"
+                             -DOBJCOPY=${PTASM_RISCV_OBJCOPY}
+                             -DREGISTER_PREFIX=x
+                             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${name}
+                             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/isa_reference.cmake)
+        endif()
+    endforeach()
+
+    # RV32I's ibex model against both references (0.3:E20.T30).
+    foreach(reference as llvm-mc)
+        set(name isa-rv32i-ibex-${reference})
+        if(reference STREQUAL "as")
+            set(tool ${PTASM_RISCV_AS})
+            set(flags "-march=rv32imc_zicsr_zifencei$<SEMICOLON>-mabi=ilp32$<SEMICOLON>-mno-relax")
+        else()
+            set(tool ${PTASM_LLVM_MC})
+            set(flags "-triple=riscv32$<SEMICOLON>-mattr=+m,+c,+zifencei,-relax$<SEMICOLON>-filetype=obj")
+        endif()
+        if(tool AND PTASM_RISCV_OBJCOPY)
+            add_test(NAME ${name}
+                     COMMAND ${CMAKE_COMMAND}
+                             -DPTASM=$<TARGET_FILE:ptasm>
+                             -DCONFIG=${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
+                             -DMODEL=ibex
+                             -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/RV32I-ibex.asm
+                             -DAS=${tool}
+                             "-DAS_FLAGS=${flags}"
+                             -DOBJCOPY=${PTASM_RISCV_OBJCOPY}
+                             -DREGISTER_PREFIX=x
+                             -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${name}
+                             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/isa_reference.cmake)
+        endif()
+    endforeach()
+
     # OR1K: every ORBIS32 Class I instruction against GNU as, byte for byte.
     if(PTASM_OR1K_AS AND PTASM_OR1K_OBJCOPY)
         add_test(NAME isa-or1k
@@ -407,6 +492,29 @@ if(BUILD_TESTING)
                          -DOBJCOPY=${PTASM_OR1K_OBJCOPY}
                          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/isa-or1k
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/isa_reference.cmake)
+    endif()
+
+    # The "c" model's bytes against llvm-mc, and its objects linked (0.3:E20.T106).
+    find_program(PTASM_LLVM_READELF NAMES llvm-readelf llvm-readelf-21)
+    find_program(PTASM_LLVM_OBJCOPY NAMES llvm-objcopy llvm-objcopy-21)
+    if(Python3_FOUND AND PTASM_LLVM_MC AND PTASM_LLVM_OBJCOPY AND PTASM_LLVM_READELF AND PTASM_LLD)
+        add_test(NAME rv32i-c-llvm
+                 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/riscv_c.py $<TARGET_FILE:ptasm>
+                         ${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json ${PTASM_LLVM_MC} ${PTASM_LLVM_OBJCOPY}
+                         ${PTASM_LLVM_READELF} ${PTASM_LLD} ${CMAKE_CURRENT_BINARY_DIR}/rv32i-c-llvm
+                         $<$<BOOL:${PTASM_RISCV_AS}>:${PTASM_RISCV_AS}>)
+    endif()
+    # ptsim's 16-bit decoder against QEMU's own (plan 0.3:E20.T96): every C
+    # form, as ptasm writes it.
+    find_file(PTASM_QEMU_RISCV_DECODE16 insn16.decode
+              PATHS ${PTASM_QEMU_SOURCE_DIR}/target/riscv ${PTASM_QEMU_DIR}/../target/riscv NO_DEFAULT_PATH)
+    if(PTASM_QEMU_RISCV_DECODE16 AND Python3_FOUND)
+        add_test(NAME ptsim-decode-qemu-rv32c
+                 COMMAND ${CMAKE_COMMAND} -DPTASM=$<TARGET_FILE:ptasm> -DPTSIM=$<TARGET_FILE:ptsim>
+                         -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -DQEMU_DECODE=${PTASM_QEMU_RISCV_DECODE16}
+                         -DPython3_EXECUTABLE=${Python3_EXECUTABLE} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ptsim-decode-rv32c
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptsim/decode_c.cmake)
+        set_tests_properties(ptsim-decode-qemu-rv32c PROPERTIES LABELS "ptsim;qemu")
     endif()
 
     # The semantics tester (0.2:E5.T1): programs run from each machine
@@ -435,6 +543,14 @@ if(BUILD_TESTING)
                                  ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${cpu}-known)
                 set_tests_properties(semantics-${cpu}-known PROPERTIES LABELS semantics)
             endif()
+            # The 16-bit forms (RV32I's c): a folder of their own.
+            if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${cpu}-c)
+                add_test(NAME semantics-${cpu}-c
+                         COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/ptsem.py
+                                 $<TARGET_FILE:ptasm> ${CMAKE_CURRENT_SOURCE_DIR}/machines/${machine}.json
+                                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${cpu}-c)
+                set_tests_properties(semantics-${cpu}-c PROPERTIES LABELS semantics)
+            endif()
             # The same programs under QEMU's system emulator: its state
             # at the end must equal the tester's.
             set(qemu "")
@@ -453,8 +569,65 @@ if(BUILD_TESTING)
                                  ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${cpu} ${qemu}
                                  ${CMAKE_CURRENT_SOURCE_DIR}/machines/${board}.board.json)
                 set_tests_properties(semantics-qemu-${cpu} PROPERTIES LABELS "semantics;qemu" TIMEOUT 300)
+                if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${cpu}-c)
+                    add_test(NAME semantics-qemu-${cpu}-c
+                             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/qemu_check.py
+                                     $<TARGET_FILE:ptasm> ${CMAKE_CURRENT_SOURCE_DIR}/machines/${machine}.json
+                                     ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${cpu}-c ${qemu}
+                                     ${CMAKE_CURRENT_SOURCE_DIR}/machines/${board}.board.json)
+                    set_tests_properties(semantics-qemu-${cpu}-c PROPERTIES LABELS "semantics;qemu" TIMEOUT 300)
+                endif()
             endif()
         endforeach()
+        # Ibex's programs (0.3:E20.T30): folders of their own, as its CSRs and
+        # reset values aren't the other CPUs'. The known ones are where QEMU's
+        # lowrisc-ibex departs from Ibex's documentation.
+        foreach(folder IN ITEMS rv32i-ibex rv32i-ibex-known)
+            string(REPLACE "rv32i-" "semantics-rv32i-" name ${folder})
+            add_test(NAME ${name}
+                     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/ptsem.py
+                             $<TARGET_FILE:ptasm> ${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
+                             ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/${folder})
+            set_tests_properties(${name} PROPERTIES LABELS semantics)
+        endforeach()
+        if(PTASM_QEMU_SYSTEM_RISCV32)
+            add_test(NAME semantics-qemu-rv32i-ibex
+                     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/qemu_check.py
+                             $<TARGET_FILE:ptasm> ${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
+                             ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/rv32i-ibex ${PTASM_QEMU_SYSTEM_RISCV32}
+                             ${CMAKE_CURRENT_SOURCE_DIR}/machines/riscv-virt.board.json)
+            set_tests_properties(semantics-qemu-rv32i-ibex PROPERTIES LABELS "semantics;qemu" TIMEOUT 300)
+        endif()
+    endif()
+
+    # The RV32I programs on Sail, RISC-V's formal specification, a fourth
+    # reference (plan 0.3:E20.T110): downloaded and run, never part of
+    # ptasm. The plant checks that the check catches a wrong rule.
+    find_program(PTASM_SAIL_RISCV NAMES sail_riscv_sim)
+    if(Python3_FOUND AND PTASM_SAIL_RISCV)
+        set(sail_check ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/sail_check.py
+                       $<TARGET_FILE:ptasm> ${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json ${PTASM_SAIL_RISCV}
+                       ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/rv32i
+                       ${CMAKE_CURRENT_SOURCE_DIR}/tests/semantics/rv32i-known)
+        # SPEC-SEM-7, SPEC-SEM-18, SPEC-SEM-30, SPEC-SEM-31
+        add_test(NAME ptsim-sail COMMAND ${sail_check})
+        add_test(NAME ptsim-sail-plant COMMAND ${sail_check} --plant)
+        set_tests_properties(ptsim-sail ptsim-sail-plant PROPERTIES LABELS "ptsim;sail" TIMEOUT 300)
+    endif()
+
+    # MSP430's semantics against its RTL reference (0.3:E20.T103): each
+    # program runs on the semantics tester, on openMSP430 under Verilator 5
+    # and on Renode's CPU.MSP430X, instruction by instruction.
+    set(PTASM_OPENMSP430_SOURCE "" CACHE PATH "A clone of openMSP430 at 92c883a, for rtl-msp430")
+    if(Python3_FOUND AND PTASM_OPENMSP430_SOURCE AND PTASM_VERILATOR AND PTASM_RENODE AND PTASM_LLD)
+        add_test(NAME rtl-msp430
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl/rtl_msp430.py
+                         --ptasm $<TARGET_FILE:ptasm> --machine ${CMAKE_CURRENT_SOURCE_DIR}/machines/MSP430.json
+                         --verilator ${PTASM_VERILATOR} --source ${PTASM_OPENMSP430_SOURCE}
+                         --renode ${PTASM_RENODE} --ld ${PTASM_LLD} --work ${CMAKE_CURRENT_BINARY_DIR}/rtl-msp430)
+        set_tests_properties(rtl-msp430 PROPERTIES LABELS "rtl;msp430" TIMEOUT 600)
+    else()
+        message(STATUS "rtl-msp430 left out: it needs PTASM_OPENMSP430_SOURCE, PTASM_VERILATOR, Renode and ld.lld")
     endif()
 
     # ptasm's cost grows linearly with the source: 4N blocks of code cost
@@ -484,6 +657,30 @@ if(BUILD_TESTING)
     endif()
 
     # Compiler input (0.2:E2.T1): the same source through ptasm and
+    # ptasm's I386 bytes on ao486 (RTL) and Bochs in lockstep, and against
+    # llvm-mc's; the second test plants a wrong byte and needs it caught
+    # (plan 0.3:E20.T104).
+    if(PTASM_VERILATOR AND PTASM_AO486_SOURCE AND PTASM_BOCHS486_SOURCE AND Python3_FOUND
+       AND PTASM_LLVM_MC AND PTASM_LLD AND PTASM_LLVM_OBJCOPY AND PTASM_LLVM_OBJDUMP)
+        foreach(name IN ITEMS rtl-i386 rtl-i386-plant)
+            set(plant)
+            if(name STREQUAL "rtl-i386-plant")
+                set(plant --plant)
+            endif()
+            add_test(NAME ${name}
+                     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/rtl/ao486/run.py
+                             --ptasm $<TARGET_FILE:ptasm> --llvm-mc ${PTASM_LLVM_MC}
+                             --ld ${PTASM_LLD} --objcopy ${PTASM_LLVM_OBJCOPY}
+                             --objdump ${PTASM_LLVM_OBJDUMP} --verilator ${PTASM_VERILATOR}
+                             --ao486 ${PTASM_AO486_SOURCE} --bochs ${PTASM_BOCHS486_SOURCE}
+                             --work ${CMAKE_CURRENT_BINARY_DIR}/${name} ${plant})
+            set_tests_properties(${name} PROPERTIES LABELS "rtl;i386" TIMEOUT 900 PROCESSORS 2)
+        endforeach()
+    else()
+        message(STATUS "rtl-i386 left out: it needs PTASM_VERILATOR, PTASM_AO486_SOURCE, "
+                       "PTASM_BOCHS486_SOURCE, llvm-mc, ld.lld, llvm-objcopy and llvm-objdump")
+    endif()
+
     # llvm-mc, the objects compared as the Ticket's decision 3 defines.
     if(Python3_FOUND AND PTASM_LLVM_MC)
         # SPEC-DIR-4, SPEC-DIR-25, SPEC-DIR-26, SPEC-DIR-27, SPEC-DIR-28, SPEC-DIR-30, SPEC-ELF-3, SPEC-ELF-7, SPEC-LIM-6
@@ -974,6 +1171,33 @@ if(BUILD_TESTING)
         endforeach()
     endif()
 
+    # The generated Renode CPU debugged through Renode's GDB server, in LLDB
+    # and in GDB (plan 0.3:E19.T26): the library ptsim-renode-build made, the
+    # registers read by their ABI names.
+    if(Python3_FOUND AND PTASM_RISCV_LD AND PTASM_RENODE_SOURCE AND PTASM_QEMU_DECODETREE AND PTASM_RENODE_PORTABLE)
+        foreach(debugger lldb gdb)
+            string(TOUPPER "${debugger}" upper)
+            if(NOT PTASM_${upper})
+                continue()
+            endif()
+            foreach(scenario count backtrace)
+                set(name debug-${debugger}-renode-model)
+                if(scenario STREQUAL "backtrace")
+                    set(name debug-${debugger}-backtrace-renode-model)
+                endif()
+                # SPEC-SIM-26
+                add_test(NAME ${name}
+                         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/debug/debug_session.py
+                                 --ptasm $<TARGET_FILE:ptasm> --ld ${PTASM_RISCV_LD} --${debugger} ${PTASM_${upper}}
+                                 --renode ${PTASM_RENODE_PORTABLE}/renode
+                                 --renode-cpu ${CMAKE_CURRENT_BINARY_DIR}/ptsim-renode-build
+                                 --scenario ${scenario} --work ${CMAKE_CURRENT_BINARY_DIR}/${name})
+                set_tests_properties(${name} PROPERTIES LABELS debug TIMEOUT 300
+                                     FIXTURES_REQUIRED ptsim-renode-library)
+            endforeach()
+        endforeach()
+    endif()
+
     # Round trips through a disassembler (0.2:E9.T1): every instruction of
     # a generated source (seed 1; fresh seeds in the release tier) and of
     # the RISC fixtures must disassemble as written.
@@ -1155,6 +1379,11 @@ if(BUILD_TESTING)
                  COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compliance.py")
         add_test(NAME records-self-test
                  COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_records.py")
+        add_test(NAME test-archive-self-test
+                 COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_test_archive.py")
+        # The register scripts write over no folder but ptsim's (plan 0.3:E19.T109).
+        add_test(NAME register-self-test
+                 COMMAND Python3::Interpreter -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_register.py")
         # The release's verification report, scripts/verification-report.py
         # (plan 0.2:E14.T3), on a made-up build folder.
         add_test(NAME verification-report-kit
@@ -1259,16 +1488,29 @@ target_link_libraries(ptasm PRIVATE ptasm::core nlohmann_json::nlohmann_json)
 
 # ptbsp (plan 0.3:E6): board support from a board file; its own tool,
 # sharing libptasm.
-add_executable(ptbsp src/ptbsp/main.cpp src/ptbsp/LinkerScript.cpp src/ptbsp/StartCode.cpp)
+add_executable(ptbsp src/ptbsp/main.cpp src/ptbsp/LinkerScript.cpp src/ptbsp/StartCode.cpp
+               src/ptbsp/RenodePlatform.cpp)
 target_link_libraries(ptbsp PRIVATE ptasm::lib nlohmann_json::nlohmann_json CLI11::CLI11)
 target_compile_definitions(ptbsp PRIVATE PTASM_VERSION="${PTASM_VERSION}")
 
 # ptsim (plan 0.3:E18): emulator models from the machine file; its own
 # tool, sharing libptasm.
-add_executable(ptsim src/ptsim/main.cpp src/ptsim/DecodeTree.cpp src/ptsim/QemuTarget.cpp src/ptsim/Translate.cpp
-                     src/ptsim/CpuFiles.cpp src/ptsim/BoardFiles.cpp
-                     src/ptsim/SystemParts.cpp src/ptsim/InterruptParts.cpp src/ptsim/DeviceFiles.cpp)
-target_link_libraries(ptsim PRIVATE ptasm::lib nlohmann_json::nlohmann_json CLI11::CLI11)
+add_library(ptsim-core STATIC src/ptsim/DecodeTree.cpp src/ptsim/QemuTarget.cpp src/ptsim/Translate.cpp
+                              src/ptsim/Emulator.cpp src/ptsim/CpuFiles.cpp src/ptsim/BoardFiles.cpp
+                              src/ptsim/SystemParts.cpp src/ptsim/InterruptParts.cpp src/ptsim/DeviceFiles.cpp
+                              src/ptsim/RenodeTarget.cpp)
+target_link_libraries(ptsim-core PUBLIC ptasm::lib nlohmann_json::nlohmann_json)
+add_executable(ptsim src/ptsim/main.cpp)
+target_link_libraries(ptsim PRIVATE ptsim-core CLI11::CLI11)
+if(BUILD_TESTING)
+    # ptsim's writers called directly (plan 0.3:E19.T25).
+    add_executable(test_ptsim tests/test_ptsim.cpp)
+    target_link_libraries(test_ptsim PRIVATE ptsim-core doctest::doctest)
+    target_include_directories(test_ptsim PRIVATE src/ptsim)
+    target_compile_definitions(test_ptsim PRIVATE PTASM_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME test_ptsim COMMAND test_ptsim)
+    set_tests_properties(test_ptsim PROPERTIES LABELS ptsim)
+endif()
 target_compile_definitions(ptsim PRIVATE PTASM_VERSION="${PTASM_VERSION}")
 
 # `cmake --install <build> --component ptasm`: the assembler, the machine
@@ -1278,13 +1520,18 @@ target_compile_definitions(ptsim PRIVATE PTASM_VERSION="${PTASM_VERSION}")
 include(GNUInstallDirs)
 install(TARGETS ptasm ptbsp ptsim RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT ptasm)
 install(DIRECTORY machines/ DESTINATION ${CMAKE_INSTALL_DATADIR}/ptasm/machines COMPONENT ptasm
-        FILES_MATCHING PATTERN "*.json" PATTERN "*.start.asm" PATTERN "*.trap.asm")
+        FILES_MATCHING PATTERN "*.json" PATTERN "*.start.asm" PATTERN "*.trap.asm"
+        PATTERN "my-cpu.json" EXCLUDE)
 install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ptasm COMPONENT ptasm)
+# The archive's own README, with the version filled in (plan 0.3:E21.T77).
+configure_file(packaging/README-linux.md.in ${CMAKE_CURRENT_BINARY_DIR}/README-linux.md @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/README-linux.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/ptasm COMPONENT ptasm)
+install(FILES examples/SAP-1.asm examples/RV32I.asm DESTINATION ${CMAKE_INSTALL_DATADIR}/ptasm/examples COMPONENT ptasm)
 install(FILES docs/ptasm.1 docs/ptbsp.1 docs/ptsim.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1 COMPONENT ptasm)
 # The step that puts ptsim's target into a QEMU tree (plan 0.3:E18.T69).
-install(PROGRAMS scripts/register_qemu.py DESTINATION ${CMAKE_INSTALL_DATADIR}/ptasm COMPONENT ptasm)
+install(PROGRAMS scripts/register_qemu.py scripts/register_renode.py DESTINATION ${CMAKE_INSTALL_DATADIR}/ptasm COMPONENT ptasm)
 if(BUILD_TESTING)
-    # SPEC-BSP-1, SPEC-BSP-2
+    # SPEC-BSP-1, SPEC-BSP-2, SPEC-BSP-12, SPEC-BSP-13
     add_test(NAME ptbsp-cli
              COMMAND ${CMAKE_COMMAND} -DPTBSP=$<TARGET_FILE:ptbsp> -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ptbsp-cli
                      -DMACHINES=${CMAKE_CURRENT_SOURCE_DIR}/machines
@@ -1316,12 +1563,16 @@ if(BUILD_TESTING)
     # checking .data was copied and .bss cleared (linked so .data must be
     # copied), and one returning 3, QEMU's exit status.
     function(ptbsp_run_check name board cpu main status qemu machine linker flags compile)
+        set(expect_output "")
+        if(ARGN)
+            set(expect_output "${ARGV10}")
+        endif()
         add_test(NAME ${name}
                  COMMAND ${CMAKE_COMMAND} -DPTASM=$<TARGET_FILE:ptasm> -DPTBSP=$<TARGET_FILE:ptbsp>
                          -DWORK=${CMAKE_CURRENT_BINARY_DIR}/${name} -DBOARD=${board} -DCPU=${cpu}
                          -DMAIN=${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/programs/${main}
                          -DSTATUS=${status} -DQEMU=${qemu} "-DMACHINE=${machine}" -DLINKER=${linker}
-                         "-DLINKER_FLAGS=${flags}" "-DCOMPILE=${compile}"
+                         "-DLINKER_FLAGS=${flags}" "-DCOMPILE=${compile}" "-DEXPECT_OUTPUT=${expect_output}"
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/run.cmake)
         set_tests_properties(${name} PROPERTIES LABELS "ptbsp;qemu" TIMEOUT 60)
     endfunction()
@@ -1382,6 +1633,20 @@ if(BUILD_TESTING)
                         "-M;virt;-bios;none" ${PTASM_RISCV_LD} -melf32lriscv "")
         ptbsp_run_check(ptbsp-run-rv32i-software riscv-virt RV32I RV32I-software.asm 0 ${PTASM_QEMU_SYSTEM_RISCV32}
                         "-M;virt;-bios;none" ${PTASM_RISCV_LD} -melf32lriscv "")
+        # SPEC-BSP-8: a line through the UART, read from QEMU's serial.
+        ptbsp_run_check(ptbsp-run-rv32i-hello riscv-virt RV32I RV32I-hello.asm 0 ${PTASM_QEMU_SYSTEM_RISCV32}
+                        "-M;virt;-bios;none" ${PTASM_RISCV_LD} -melf32lriscv ""
+                        ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/programs/RV32I-hello.txt)
+    endif()
+    # SPEC-BSP-12: the same programs in Renode with ptbsp's board.repl and the
+    # stock CPU, each ending with its QEMU check's exit status (plan 0.3:E19.T86).
+    if(PTASM_RENODE_PORTABLE AND PTASM_RISCV_LD AND Python3_FOUND)
+        add_test(NAME ptbsp-renode-riscv-virt
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/renode_run.py
+                         $<TARGET_FILE:ptbsp> $<TARGET_FILE:ptasm> ${PTASM_RISCV_LD}
+                         ${PTASM_RENODE_PORTABLE}/renode ${CMAKE_CURRENT_BINARY_DIR}/ptbsp-renode-riscv-virt
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/programs)
+        set_tests_properties(ptbsp-renode-riscv-virt PROPERTIES LABELS "ptbsp;renode" TIMEOUT 900)
     endif()
     if(PTASM_LLD AND PTASM_QEMU_SYSTEM_RISCV32)
         ptbsp_run_check(ptbsp-run-rv32i-lld riscv-virt RV32I RV32I-main.asm 0 ${PTASM_QEMU_SYSTEM_RISCV32}
@@ -1404,8 +1669,34 @@ if(BUILD_TESTING)
              COMMAND ${CMAKE_COMMAND}
                      -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
                      -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/examples/SAP-1.asm
+                     -DGOLDEN=${CMAKE_CURRENT_SOURCE_DIR}/tests/golden/SAP-1.bin.expected
+                     -DVERSION=${PTASM_VERSION}
                      -DWORK=${CMAKE_CURRENT_BINARY_DIR}/install-check
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/install_check.cmake)
+    # No path of the build machine in the installed binaries (plan 0.3:E21.T76):
+    # only where the source-tree lookup is off, as a release build has it.
+    if(NOT PTASM_SOURCE_TREE_LOOKUP)
+        add_test(NAME install-no-build-paths
+                 COMMAND ${CMAKE_COMMAND}
+                         -DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
+                         -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/install-no-build-paths
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/install_no_build_paths.cmake)
+        set_tests_properties(install-no-build-paths PROPERTIES LABELS release)
+    endif()
+    # A tree without git names its release from RELEASE (plan 0.3:E21.T79).
+    # The test makes that tree with `git archive`, so it needs a repository
+    # (`.git` is a file in a git worktree).
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+        add_test(NAME version-without-git
+                 COMMAND ${CMAKE_COMMAND}
+                         -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                         -DWORK=${CMAKE_CURRENT_BINARY_DIR}/version-without-git
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/version_without_git.cmake)
+        set_tests_properties(version-without-git PROPERTIES LABELS release)
+    else()
+        message(STATUS "version-without-git left out: it needs a git repository")
+    endif()
     # The citation names the version being built (plan 0.3:E9.T1).
     add_test(NAME citation-version
              COMMAND ${CMAKE_COMMAND} -DFILE=${CMAKE_CURRENT_SOURCE_DIR}/CITATION.cff
@@ -1415,8 +1706,8 @@ if(BUILD_TESTING)
     # SPEC-SIM-1, SPEC-SIM-2, SPEC-SIM-3, SPEC-SIM-4, SPEC-SIM-5, SPEC-SIM-6,
     # SPEC-SIM-7, SPEC-SIM-9, SPEC-SIM-10, SPEC-SIM-11, SPEC-SIM-12,
     # SPEC-SIM-13, SPEC-SIM-14, SPEC-SIM-15, SPEC-SIM-16, SPEC-SIM-17,
-    # SPEC-SIM-18, SPEC-SIM-19, SPEC-SIM-20, SPEC-SIM-21: ptsim's command
-    # line and the target's files, as recorded.
+    # SPEC-SIM-18, SPEC-SIM-19, SPEC-SIM-20, SPEC-SIM-21, SPEC-SIM-26: ptsim's
+    # command line and the target's files, as recorded.
     add_test(NAME ptsim-cli
              COMMAND ${CMAKE_COMMAND} -DPTSIM=$<TARGET_FILE:ptsim> -DWORK=${CMAKE_CURRENT_BINARY_DIR}/ptsim-cli
                      -DMACHINES=${CMAKE_CURRENT_SOURCE_DIR}/machines
@@ -1443,15 +1734,53 @@ if(BUILD_TESTING)
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptsim/decode.cmake)
         set_tests_properties(ptsim-decode-qemu PROPERTIES LABELS "ptsim;qemu")
     endif()
+    # SPEC-SIM-25: the Renode target's tlib library builds (plan
+    # 0.3:E19.T25), copied beside a Renode's own.
+    if(PTASM_RENODE_SOURCE AND PTASM_QEMU_DECODETREE AND Python3_FOUND)
+        add_test(NAME ptsim-renode-build
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptsim/renode_build.py
+                         $<TARGET_FILE:ptsim> ${CMAKE_CURRENT_SOURCE_DIR}/scripts/register_renode.py
+                         ${PTASM_RENODE_SOURCE} ${PTASM_QEMU_DECODETREE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json
+                         ${CMAKE_CURRENT_BINARY_DIR}/ptsim-renode-build
+                         ${CMAKE_CURRENT_SOURCE_DIR}/machines/riscv-virt.board.json)
+        set_tests_properties(ptsim-renode-build PROPERTIES LABELS "ptsim;renode" TIMEOUT 3600
+                             FIXTURES_SETUP ptsim-renode-library)
+    endif()
+    # SPEC-SIM-25: the generated CPU in Renode beside the stock RiscV32
+    # (plan 0.3:E19.T25): count.asm ends with the same PC and registers.
+    if(PTASM_RENODE_SOURCE AND PTASM_QEMU_DECODETREE AND PTASM_RENODE_PORTABLE AND PTASM_RISCV_LD AND Python3_FOUND)
+        add_test(NAME ptsim-renode-run
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptsim/renode_run.py
+                         $<TARGET_FILE:ptsim> ${CMAKE_CURRENT_SOURCE_DIR}/scripts/register_renode.py
+                         ${PTASM_RENODE_SOURCE} ${PTASM_QEMU_DECODETREE}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/machines/RV32I.json ${PTASM_RENODE_PORTABLE}/renode
+                         $<TARGET_FILE:ptasm> ${PTASM_RISCV_LD}
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/debug/count.asm
+                         ${CMAKE_CURRENT_BINARY_DIR}/ptsim-renode-run)
+        set_tests_properties(ptsim-renode-run PROPERTIES LABELS "ptsim;renode" TIMEOUT 3600)
+    endif()
+    # SPEC-BSP-12: board.repl with --renode-cpu Riscva loads in Renode, and
+    # programs run on the generated CPU end as on QEMU (plan 0.3:E19.T109).
+    if(TEST ptsim-renode-build AND PTASM_RENODE_PORTABLE AND PTASM_RISCV_LD)
+        add_test(NAME ptbsp-renode-riscva
+                 COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/renode_run.py
+                         $<TARGET_FILE:ptbsp> $<TARGET_FILE:ptasm> ${PTASM_RISCV_LD}
+                         ${PTASM_RENODE_PORTABLE}/renode ${CMAKE_CURRENT_BINARY_DIR}/ptbsp-renode-riscva
+                         ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptbsp/programs
+                         ${CMAKE_CURRENT_BINARY_DIR}/ptsim-renode-build)
+        set_tests_properties(ptbsp-renode-riscva PROPERTIES LABELS "ptbsp;renode" TIMEOUT 900
+                             FIXTURES_REQUIRED ptsim-renode-library)
+    endif()
     # The three-way check (plans 0.3:E18.T60, T24): ptsim's or1ka and riscv32a
     # built in QEMU beside its own or1k and riscv32, and each CPU's semantics
     # programs (and GCC's output, for OR1K) run on both and on the semantics
     # tester, all equal but for the known differences: exceptions, privilege
-    # and the SPRs included (SPEC-SIM-20, SPEC-SIM-21). Then the debugger hooks (plan 0.3:E18.T18): GDB's remote
+    # and the SPRs included. Then the debugger hooks (plan 0.3:E18.T18): GDB's remote
     # protocol, a GDB session with GDB for OpenRISC 1000 when it is found
     # (PTASM_OR1K_GDB), and a GDB session (PTASM_GDB, plan 0.3:E18.T62's F13)
     # and an LLDB session on RV32I's. Then the
-    # interrupts (plan 0.3:E18.T63; SPEC-SIM-19, SPEC-SIM-21, SPEC-SIM-23): a
+    # interrupts (plan 0.3:E18.T63): a
     # timer and a UART interrupt on each CPU and RISC-V's software interrupt,
     # each program on both emulators. A QEMU build is slow: at release, or
     # with PTASM_QEMU_MODEL.
@@ -1483,12 +1812,30 @@ if(BUILD_TESTING)
         if(PTASM_GDB)
             set(model_riscv_gdb ${PTASM_GDB})
         endif()
+        # SPEC-SIM-19, SPEC-SIM-20, SPEC-SIM-21, SPEC-SIM-23
         add_test(NAME ptsim-qemu-model
                  COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptsim/qemu_model.py
                          $<TARGET_FILE:ptasm> $<TARGET_FILE:ptsim> ${CMAKE_CURRENT_SOURCE_DIR} ${qemu_source}
                          ${CMAKE_CURRENT_BINARY_DIR}/ptsim-qemu-model ${model_gcc} ${model_gdb} ${model_lldb}
                          $<TARGET_FILE:ptbsp> ${model_or1k_ld} ${model_riscv_ld} ${model_riscv_gdb})
-        set_tests_properties(ptsim-qemu-model PROPERTIES LABELS "ptsim;qemu-model" TIMEOUT 7200)
+        set_tests_properties(ptsim-qemu-model PROPERTIES LABELS "ptsim;qemu-model" TIMEOUT 7200
+                             FIXTURES_SETUP ptsim-qemu-emulators)
+        # The Renode model against the stock models (plan 0.3:E19.T87): every
+        # RV32I program of the check above on the generated Renode CPU, Renode's
+        # stock RiscV32 and the QEMU model's riscv32a (the build the test above
+        # leaves), end states equal but for the listed splits.
+        if(PTASM_RENODE_SOURCE AND PTASM_RENODE_PORTABLE)
+            # SPEC-SIM-25
+            add_test(NAME ptsim-renode-stock
+                     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/ptsim/renode_model.py
+                             $<TARGET_FILE:ptasm> $<TARGET_FILE:ptsim> ${CMAKE_CURRENT_SOURCE_DIR}
+                             ${PTASM_RENODE_PORTABLE}/renode
+                             ${CMAKE_CURRENT_BINARY_DIR}/ptsim-qemu-model/build/qemu-system-riscv32a
+                             ${CMAKE_CURRENT_BINARY_DIR}/ptsim-renode-stock
+                             --built ${CMAKE_CURRENT_BINARY_DIR}/ptsim-renode-build)
+            set_tests_properties(ptsim-renode-stock PROPERTIES LABELS "ptsim;renode" TIMEOUT 1800
+                                 FIXTURES_REQUIRED "ptsim-renode-library;ptsim-qemu-emulators")
+        endif()
     endif()
 endif()
 
@@ -1513,7 +1860,7 @@ add_custom_target(run-my-source
 # apply to every target in the whole build tree, which is exactly that
 # mistake; setting the property only on these targets avoids it.
 set(PTASM_OWN_TARGETS ptasm-lib ptasm-core ptasm test_examples test_source test_encoding test_elf test_errors
-    test_frames test_machine_file test_semantics test_cli test_diagnostics test_instruction_set ptbsp ptsim)
+    test_frames test_machine_file test_semantics test_cli test_diagnostics test_instruction_set ptbsp ptsim ptsim-core test_ptsim)
 if(DEFINED PTASM_CLANG_TIDY)
     set_target_properties(${PTASM_OWN_TARGETS} PROPERTIES CXX_CLANG_TIDY "${PTASM_CLANG_TIDY}")
 endif()
@@ -1544,6 +1891,17 @@ endif()
 # tests are standalone is reviewed with each release (GETTING_STARTED).
 if(BUILD_TESTING)
     get_property(ptasm_all_tests DIRECTORY PROPERTY TESTS)
+    # Without the source-tree lookup (the release preset) a test's bare -m
+    # name still finds the tree's machines/, through $PTASM_MACHINES.
+    if(NOT PTASM_SOURCE_TREE_LOOKUP)
+        foreach(ptasm_test IN LISTS ptasm_all_tests)
+            if(ptasm_test STREQUAL "install-finds-machines" OR ptasm_test STREQUAL "install-no-build-paths")
+                continue() # these test the installed folder alone
+            endif()
+            set_property(TEST ${ptasm_test} APPEND PROPERTY ENVIRONMENT
+                         "PTASM_MACHINES=${CMAKE_CURRENT_SOURCE_DIR}/machines")
+        endforeach()
+    endif()
     foreach(ptasm_test IN LISTS ptasm_all_tests)
         set(ptasm_labels "")
         if(ptasm_test MATCHES "^(test_[a-z_]+|cli-[a-z-]+|ident-[a-z0-9-]+|machine-file-includes|att-twins-match-intel)$")

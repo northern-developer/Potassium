@@ -2,7 +2,7 @@
   "$schema": "./machine_schema.json",
   "kind": "machine",
   "schemaVersion": 2,
-  "cpuName": "TESTCPU-0 (coverage fixture -- not a real CPU, see examples/TESTCPU-0.asm)",
+  "cpuName": "TESTCPU-0 (an invented CPU for tests and demos)",
   "description": {
     "regCount": 8,
     "addressBits": 16,

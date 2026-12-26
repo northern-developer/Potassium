@@ -225,7 +225,12 @@ void numberByMode(std::ostringstream& text, const QemuTarget& target, const ptas
 // address it saves.
 void exceptionCase(std::ostringstream& text, const QemuTarget& target, const ptasm::System& system,
                    const std::string& name, const ptasm::ExceptionKind& kind, Problems& problems) {
-    int const bytes = target.insnBits / kBitsPerByte;
+    // With two widths, the halfword at the PC gives the instruction's.
+    std::string const order = std::string(target.bigEndian ? "MO_BE" : "MO_LE");
+    std::string const half = "cpu_ldw_code_mmu(env, env->pc, make_memop_idx(" + order + " | MO_UW, 0), 0)";
+    std::string const isLong = "(" + half + " & " + hex(target.longMask) + ") == " + hex(target.longMask);
+    std::string const length = target.shortBits == 0 ? std::to_string(target.insnBits / kBitsPerByte)
+                                                     : "(" + isLong + " ? 4 : 2)";
     text << "    case " << exceptionMacro(target, name) << ":\n";
     if (kind.vectorFrom.empty()) {
         text << "        vector = " << hex(kind.vector) << ";\n";
@@ -247,9 +252,9 @@ void exceptionCase(std::ostringstream& text, const QemuTarget& target, const pta
     bool const byInterrupt = std::ranges::find(kind.raisedBy, "interrupt") != kind.raisedBy.end();
     if (kind.pc == "next" && byInterrupt) {
         // Taken between instructions, the next is the one not yet run.
-        text << "        if (!env->irq_taken) {\n            pc = env->pc + " << bytes << ";\n        }\n";
+        text << "        if (!env->irq_taken) {\n            pc = env->pc + " << length << ";\n        }\n";
     } else if (kind.pc == "next") {
-        text << "        pc = env->pc + " << bytes << ";\n";
+        text << "        pc = env->pc + " << length << ";\n";
     }
     if (kind.address == "fetch") {
         text << "        address = env->pc;\n        has_address = true;\n";
@@ -261,8 +266,14 @@ void exceptionCase(std::ostringstream& text, const QemuTarget& target, const pta
         if (target.insnBits != kWord) {
             problems.emplace_back(InFile::system, "exception '" + name + "': ptsim saves a 32-bit instruction's bits only");
         }
-        text << "        address = cpu_ldl_code_mmu(env, env->pc, make_memop_idx("
-             << (target.bigEndian ? "MO_BE" : "MO_LE") << " | MO_UL, 0), 0);\n        has_address = true;\n";
+        std::string const word = "cpu_ldl_code_mmu(env, env->pc, make_memop_idx(" + order + " | MO_UL, 0), 0)";
+        if (target.shortBits == 0) {
+            text << "        address = " << word << ";\n        has_address = true;\n";
+        } else { // only a 32-bit instruction's second halfword is read
+            text << "        address = " << half << ";\n        if ((address & " << hex(target.longMask) << ") == "
+                 << hex(target.longMask) << ") {\n            address = " << word
+                 << ";\n        }\n        has_address = true;\n";
+        }
     } else if (kind.address != "none") {
         problems.emplace_back(InFile::system, "exception '" + name + "': ptsim can't save the address '" + kind.address + "' yet");
     }

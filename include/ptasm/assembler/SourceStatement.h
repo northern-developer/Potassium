@@ -106,7 +106,11 @@ struct Pic { // .option pic / .option nopic: what isPic() tests from here on (pl
     size_t line{};
     bool on = false;
 };
-struct OptionStack { // .option push / .option pop: Pic's state saved or restored (plan 0.3:E7.A2)
+struct Compression { // .option rvc / .option norvc (plan 0.3:E20.T106)
+    size_t line{};
+    bool on = false;
+};
+struct OptionStack { // .option push / .option pop: Pic's and Compression's state saved or restored (plan 0.3:E7.A2)
     size_t line{};
     bool push = false;
 };
@@ -147,4 +151,5 @@ using SourceStatement = std::variant<Statement, directive::Label, directive::Org
                                      directive::Trace, directive::SymbolType, directive::SymbolSize,
                                      directive::Local, directive::Weak, directive::Common, directive::File, directive::Ident,
                                      directive::Cfi, directive::Attribute, directive::ElfFlag,
-                                     directive::Pic, directive::OptionStack>;
+                                     directive::Pic, directive::OptionStack,
+                                     directive::Compression>;

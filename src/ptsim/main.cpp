@@ -2,6 +2,7 @@
 // qemu` writes a QEMU target's files: the decoder, the translator and the
 // CPU state.
 
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -67,6 +68,9 @@ std::optional<Inputs> loadInputs(const Options& options, Diagnostics& diagnostic
         }
     }
     std::string const machinePath = ptasm::resolveMachinePath(options.machine);
+    if (board && options.model.empty() && sameFile(board->cpuPath, machinePath)) {
+        return Inputs{.machinePath = machinePath, .cpu = board->cpu, .board = std::move(board)}; // the board's model
+    }
     std::optional<LoadedCpu> cpu = loadCpuFile(
         machinePath, diagnostics, options.model.empty() ? std::nullopt : std::optional<std::string>(options.model));
     if (!cpu || diagnostics.errorCount() > 0) {
@@ -97,9 +101,18 @@ std::string inputPath(ptsim::InFile file, const std::string& machinePath,
     return machinePath;
 }
 
+// Whether `name` can begin the C names the target's files are made of.
+bool isTargetName(const std::string& name) {
+    auto const letter = [](char character) { return std::isalpha(static_cast<unsigned char>(character)) != 0; };
+    return !name.empty() && letter(name.front()) &&
+           std::ranges::all_of(name, [&](char character) {
+               return letter(character) || (character >= '0' && character <= '9') || character == '_';
+           });
+}
+
 // The inputs, checked; then the target's files, into the output folder:
 // none, when anything was an error (a warning, with --fatal-warnings).
-int runQemu(const Options& options, Diagnostics& diagnostics) {
+int runTarget(const Options& options, Diagnostics& diagnostics, bool renode) {
     std::optional<Inputs> inputs = loadInputs(options, diagnostics);
     if (!inputs) {
         diagnostics.printFailureSummary();
@@ -116,6 +129,11 @@ int runQemu(const Options& options, Diagnostics& diagnostics) {
         }
         name += 'a';
     }
+    if (!isTargetName(name)) {
+        diagnostics.systemError("the target's name '" + name + "' must be a letter, then letters, digits or '_'" +
+                                (options.name.empty() ? ": give --name" : ""));
+        return 1;
+    }
     std::optional<ptasm::System> system;
     if (std::filesystem::exists(ptasm::systemPathFor(machinePath))) {
         system = ptasm::loadSystemFile(machinePath, *cpu, diagnostics);
@@ -126,13 +144,17 @@ int runQemu(const Options& options, Diagnostics& diagnostics) {
     }
     ptsim::Problems problems;
     std::map<std::string, std::string> files;
-    files["insns.decode"] = ptsim::decodeTree(*cpu, source, problems);
+    files = ptsim::decodeTrees(*cpu, source, problems);
     ptsim::QemuTarget const target = ptsim::qemuTarget(*cpu, system, name, source, problems);
-    files["translate.c"] = ptsim::translateC(target, problems);
-    ptsim::mergeNew(files, ptsim::cpuFiles(target, problems), "file", problems);
-    ptsim::mergeNew(files, ptsim::configFiles(target), "file", problems);
-    if (board) {
-        ptsim::mergeNew(files, ptsim::boardFiles(target, *board, problems), "file", problems);
+    if (renode) {
+        ptsim::mergeNew(files, ptsim::renodeFiles(target, problems), "file", problems);
+    } else {
+        files["translate.c"] = ptsim::translateC(target, problems);
+        ptsim::mergeNew(files, ptsim::cpuFiles(target, problems), "file", problems);
+        ptsim::mergeNew(files, ptsim::configFiles(target), "file", problems);
+        if (board) {
+            ptsim::mergeNew(files, ptsim::boardFiles(target, *board, problems), "file", problems);
+        }
     }
     if (problems.empty()) { // a target refused leaves markers unfilled: no cascade
         ptsim::checkFilled(files, problems);
@@ -184,6 +206,17 @@ int main(int argc, char* argv[]) {
         qemu->add_option("--name", options.name,
                          "QEMU's name for the target (target/NAME, qemu-system-NAME); by default the CPU's name, "
                          "in lower case, with \"a\"");
+        CLI::App* renodeCommand = app.add_subcommand(
+            "renode", "Write a Renode CPU's tlib target: its decoder, translator and CPU state");
+        renodeCommand->add_option("-m,--machine", options.machine, "The machine file: a bare name, looked up as ptasm's -m names are, or a path")
+            ->required();
+        renodeCommand->add_option("--model", options.model, "The machine file's model to apply, as ptasm's --model");
+        ptasm::addDiagnosticsOptions(*renodeCommand, options.diagnostics);
+        renodeCommand->add_option("-o,--output", options.outputDir, "The target's folder, made if it isn't there")
+            ->required();
+        renodeCommand->add_option("--name", options.name,
+                                  "tlib's name for the target (its arch/NAME, translate-NAME-le.so); by default the "
+                                  "CPU's name, in lower case, with \"a\"");
         try {
             app.parse(argc, argv);
         } catch (const CLI::ParseError& problem) {
@@ -198,7 +231,7 @@ int main(int argc, char* argv[]) {
             diagnostics.systemError("qemu: --model applies to -m's machine file; a board gives its own \"model\"");
             return 1;
         }
-        return runQemu(options, diagnostics);
+        return runTarget(options, diagnostics, renodeCommand->parsed());
     } catch (const std::exception& problem) {
         diagnostics.systemError(problem.what());
         return 1;

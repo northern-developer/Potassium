@@ -10,8 +10,7 @@ authors:
   - given-names: "Mark H.E."
     family-names: "White"
     name-suffix: "II"
-version: "0.3.3"
-date-released: "2026-12-23"
+version: "0.3.4"
 license: MIT
 repository-code: "https://github.com/northern-developer/Potassium"
 keywords:

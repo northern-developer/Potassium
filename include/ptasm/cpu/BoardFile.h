@@ -30,6 +30,15 @@ struct DeviceRegister {
 	std::optional<int> exitShift; ///< a write of (status << exitShift) ends the run with that status
 };
 
+/// How Renode models a type of device (plan 0.3:E19.T86): the peripheral's
+/// class, how each interrupt output is connected, and the properties it is
+/// written with.
+struct RenodeDevice {
+	std::string type; ///< the peripheral's class, as `UART.NS16550`
+	std::map<std::string, std::string> outputs; ///< by the type's output names: Renode's GPIO name, or its index
+	std::map<std::string, std::string> props; ///< each property's value as written; `$size` and `$<property>` stand for the board's
+};
+
 /// A type of device in the catalogue.
 struct DeviceType {
 	std::string compatible; ///< its devicetree name, the one outside name it has
@@ -39,6 +48,7 @@ struct DeviceType {
 	std::vector<std::string> outputs; ///< its interrupt outputs, by name
 	int lines{}; ///< the interrupt lines it receives: 0 for none
 	std::map<std::string, int64_t> props; ///< each property's default
+	std::optional<RenodeDevice> renode; ///< how Renode models it, if the catalogue says
 };
 
 /// The device catalogue, checked.

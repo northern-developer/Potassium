@@ -42,7 +42,9 @@ not targeted.
    GAS writes it (RISC-V's `sw ra, 12(sp)`); GAS's directive names and
    behavior, as compilers write them; MASM-style listings. Where GNU as
    and llvm-mc agree, ptasm follows them; where ptasm differs, it says
-   so.
+   so. The aim is many CPUs, each with the best match among a few
+   syntaxes, not every CPU's syntax to the letter: `docs/cpus/README.md`
+   lists the differences.
 4. **Real outputs, checked by real tools.** ELF objects link with `ld`
    and `ld.lld` and read with `objdump` and `readelf`; for the real
    targets (AMD64, i386, MSP430, RV32I, OpenRISC 1000), GCC's and

@@ -76,6 +76,12 @@
       "bits": 4,
       "lsb": 12
     },
+    "rr_mode": {
+      "build": "con",
+      "value": "0x0",
+      "bits": 4,
+      "lsb": 4
+    },
     "rr_src": {
       "build": "reg",
       "bits": 4,
@@ -115,6 +121,7 @@
   },
   "instructions": {
     "MOV": {
+      "sem": "set(dst, $2)",
       "forms": {
         "reg, imm": {
           "size": 4,
@@ -145,10 +152,8 @@
           "fields": [
             "mov_rr_op",
             "rr_src",
+            "rr_mode",
             "dst"
-          ],
-          "zeros": [
-            "7-4"
           ],
           "from": {
             "dst": "op1.reg1",
@@ -158,6 +163,7 @@
       }
     },
     "CALL": {
+      "sem": "set(SP, sub(SP, 2)); store.16(sub(SP, 2), pc.next); set(PC, $1)",
       "forms": {
         "imm|local|reloc": {
           "size": 4,
@@ -172,6 +178,7 @@
       }
     },
     "RET": {
+      "sem": "set(PC, load.u16(SP)); set(SP, add(SP, 2))",
       "forms": {
         "": {
           "size": 2,
@@ -182,6 +189,7 @@
       }
     },
     "PUSH": {
+      "sem": "set(SP, sub(SP, 2)); store.16(sub(SP, 2), select(setcc(number(dst), 1, eq), sub(SP, 2), dst))",
       "forms": {
         "reg": {
           "size": 2,
@@ -196,6 +204,7 @@
       }
     },
     "POP": {
+      "sem": "set(SP, add(SP, 2)); set(dst, load.u16(SP))",
       "forms": {
         "reg": {
           "size": 2,
@@ -210,6 +219,7 @@
       }
     },
     "INC": {
+      "sem": "set(t0, $1); set(t1, add(t0, 1)); store.16(ea(1), t1); set(C, uaddo(t0, 1)); set(V, saddo(t0, 1)); set(Z, zero(t1)); set(N, sign(t1))",
       "forms": {
         "[imm]": {
           "size": 4,
@@ -234,6 +244,7 @@
       }
     },
     "AND": {
+      "sem": "set(t0, and(dst, $2)); set(dst, t0); set(Z, zero(t0)); set(N, sign(t0)); set(C, setcc(t0, 0, ne)); set(V, 0)",
       "forms": {
         "reg, imm": {
           "size": 4,
@@ -262,6 +273,7 @@
       }
     },
     "CMP": {
+      "sem": "set(t0, sub(dst, $2)); set(C, ncarry.sub(dst, $2)); set(V, ssubo(dst, $2)); set(Z, zero(t0)); set(N, sign(t0))",
       "forms": {
         "reg, imm": {
           "size": 4,
@@ -290,6 +302,7 @@
       }
     },
     "JNE": {
+      "sem": "if(setcc(Z, 0, eq), set(PC, jne_offset))",
       "forms": {
         "imm|local": {
           "size": 2,

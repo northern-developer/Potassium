@@ -882,11 +882,16 @@ void reportUnrelocatable(const Bom& bom, Diagnostics& diagnostics) {
     }
 }
 
+// A 16-bit instruction's split field with no relocation type (RISC-V's c.j).
+bool shortAndSplit(const Statement& line, const Relocation& reloc) {
+    return !reloc.type && !reloc.aligned && line.bytes.size() == 2;
+}
+
 void reportMissingTypes(const Bom& bom, Diagnostics& diagnostics) {
     for (const Section& block : bom.sections) {
         for (const Statement& line : block.lines) {
             for (const Relocation& reloc : line.relocations) {
-                if (!reloc.type) {
+                if (!reloc.type && !shortAndSplit(line, reloc)) { // reportUnaligned reports it
                     std::string message = "a '" + reloc.kind + "' field (source line " + std::to_string(line.lineNumber);
                     message += R"() needs a relocation, but "elf"."relocations" has no type for ')" + reloc.kind + "'";
                     diagnostics.configError(message);
@@ -949,7 +954,11 @@ void reportUnaligned(const Bom& bom, Diagnostics& diagnostics) {
     for (const Section& block : bom.sections) {
         for (const Statement& line : block.lines) {
             for (const Relocation& reloc : line.relocations) {
-                if (!reloc.aligned) {
+                if (shortAndSplit(line, reloc)) {
+                    diagnostics.error(line.lineNumber, describeTarget(reloc.symbol) +
+                                                           " is outside this section, and this 16-bit instruction can't be"
+                                                           " relocated yet: use a longer one");
+                } else if (!reloc.aligned) {
                     diagnostics.error(line.lineNumber, "the field referring to " + describeTarget(reloc.symbol) +
                                                            " is split or isn't byte-aligned, so -f elf can't relocate it");
                 }

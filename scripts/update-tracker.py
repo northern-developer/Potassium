@@ -41,9 +41,9 @@ def read(path, expected):
 
 
 def number(path, prefix):
-    match = re.match(rf"{prefix}(\d\d)-", path.name)
+    match = re.match(rf"{prefix}(\d{{2,}})-", path.name)
     if not match:
-        fail(path, f"name must start with {prefix}<two digits>-")
+        fail(path, f"name must start with {prefix}<two or more digits>-")
     return int(match.group(1))
 
 
@@ -55,7 +55,7 @@ def render(release):
         title, status = read(epic_path, f"{vr}:E{e}")
         rows.append(f"| **E{e}** | [{title}]({epic_path.name}) | {status} |")
         folder = release / f"E{e:02d}"
-        for ticket_path in sorted(folder.glob("T[0-9][0-9]-*.md")):
+        for ticket_path in sorted(folder.glob("T[0-9][0-9]*-*.md"), key=lambda path: number(path, "T")):
             t = number(ticket_path, "T")
             title, status = read(ticket_path, f"{vr}:E{e}.T{t}")
             rows.append(f"| E{e}.T{t} | [{title}]({ticket_path.relative_to(release)}) | {status} |")

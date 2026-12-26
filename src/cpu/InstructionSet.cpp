@@ -266,6 +266,36 @@ void readRelocation(const Json& json, FieldDef& field, const std::string& contex
     }
 }
 
+// "unsigned": true, on an "imm" field: it takes no negative number.
+void readUnsigned(const Json& json, FieldDef& field, const std::string& context, Problems& problems) {
+    if (!json.contains("unsigned")) {
+        return;
+    }
+    Json const& flag = json.at("unsigned");
+    if (field.build != Build::imm || !flag.is_boolean()) {
+        report(problems, {context, R"(: "unsigned" is, on an "imm" field, true or false)"});
+        return;
+    }
+    field.unsignedOnly = flag.get<bool>();
+    if (field.unsignedOnly && field.isSigned) {
+        report(problems, {context, R"(: "signed" and "unsigned" can't both be true)"});
+    }
+}
+
+// "signedFrom": 20, on a signed "imm" field.
+void readSignedFrom(const Json& json, FieldDef& field, const std::string& context, Problems& problems) {
+    if (!json.contains("signedFrom")) {
+        return;
+    }
+    Json const& width = json.at("signedFrom");
+    if (field.build != Build::imm || !field.isSigned || !width.is_number_integer() ||
+        width.get<int>() <= valueWidth(field) || width.get<int>() >= kMaxBits) {
+        report(problems, {context, R"(: "signedFrom" is, on a signed "imm" field, a width wider than the field's)"});
+        return;
+    }
+    field.signedFrom = width.get<int>();
+}
+
 // "parts": {"%pcrel_lo": {"relocation": 24, "pairedWith": "%pcrel_hi"}}
 // (plan 0.2:E3.T1): per address part, its own relocation type, and the
 // part (or parts) on the instruction its label names.
@@ -347,8 +377,8 @@ FieldDef readField(const std::string& name, const Json& json, Problems& problems
         return field;
     }
     checkKeys(json,
-              {"build", "bits", "lsb", "valueLsb", "value", "pieces", "target", "signed", "round", "relocation",
-               "optional", "parts", "marker", "distance"},
+              {"build", "bits", "lsb", "valueLsb", "value", "pieces", "target", "signed", "unsigned", "signedFrom",
+               "round", "relocation", "optional", "parts", "marker", "distance", "class"},
               context, problems);
     readOptional(json, field, context, problems);
     if (!json.contains("build") || !json.at("build").is_string() ||
@@ -380,6 +410,8 @@ FieldDef readField(const std::string& name, const Json& json, Problems& problems
             field.isSigned = json.at("signed").get<bool>();
         }
     }
+    readUnsigned(json, field, context, problems);
+    readSignedFrom(json, field, context, problems);
     readRound(json, field, context, problems);
     readDistance(json, field, context, problems);
     readRelocation(json, field, context, problems);
@@ -603,6 +635,17 @@ std::set<std::string> spacesOf(const SemanticsScope* names) {
     return spaces;
 }
 
+// One operand of a "same" step, for one form: its mode in the base
+// instruction, and what semantics write for its register and its number.
+struct SameOperand {
+    Mode mode;
+    std::string reg;
+    std::string number;
+};
+
+// Defined with the pseudo-instructions below.
+std::optional<Mode> stepMode(const Pseudo::StepOperand& operand, const Form& form);
+
 // Reads and resolves everything a family refers to; one instance per load.
 class Loader {
 public:
@@ -610,7 +653,9 @@ public:
     void run(const Json& json);
     void take(std::map<std::string, FieldDef>& fieldsOut,
               std::map<std::string, std::map<std::string, Encoding>>& encodingsOut,
-              std::map<std::string, Pseudo>& pseudosOut, Problems& problemsOut) {
+              std::map<std::string, Pseudo>& pseudosOut,
+              std::map<std::string, std::vector<Compression>>& compressionsOut, Problems& problemsOut) {
+        compressionsOut = std::move(compressions);
         fieldsOut = std::move(fields);
         encodingsOut = std::move(encodings);
         pseudosOut = std::move(pseudos);
@@ -624,6 +669,8 @@ private:
     std::map<std::string, std::map<std::string, Encoding>> encodings;
     Problems problems;
     std::map<std::string, std::string> semSets;
+    // "classes": each register class's registers, as written, with their numbers.
+    std::map<std::string, std::vector<std::pair<std::string, int>>> classes;
     // "operandSemantics": a mode's address and value, as expressions in
     // its parts (reg1, num1, ...), keyed by the mode with numbers as "imm".
     std::map<std::string, std::pair<std::string, std::string>> modeMeanings;
@@ -635,6 +682,9 @@ private:
     std::map<std::string, std::vector<std::string>> operandSets;
     std::map<std::string, Family> families;
 
+    void readClasses(const Json& json);
+    [[nodiscard]] std::optional<int> generalNumber(const std::string& name) const;
+    void readFieldClass(const std::string& name, const Json& json, FieldDef& field);
     void readFields(const Json& json);
     void readFormats(const Json& json);
     void readModes(const Json& json);
@@ -664,6 +714,18 @@ private:
     bool bindValue(const ExpansionValue& value, const Pseudo& pseudo, Pseudo::StepOperand& operand,
                    std::string& error) const;
     [[nodiscard]] std::optional<Pseudo::StepOperand> fixedRegister(const std::string& name) const;
+    // "same": a form with its own encoding that means what another instruction does.
+    std::map<std::string, std::vector<Pseudo::Step>> sames;
+    std::map<std::string, std::vector<Compression>> compressions;
+    std::optional<Compression> checkSame(const std::string& mnemonic, const Pseudo::Step& step);
+    void readSame(const std::string& mnemonic, const Json& value, const std::string& where);
+    void readNonzero(const Json& json, Encoding& encoding, const std::string& context);
+    void readHint(const Json& json, Encoding& encoding, const std::string& context);
+    void applySames();
+    [[nodiscard]] std::optional<SameOperand> sameOperand(const Pseudo::StepOperand& operand,
+                                                              const Form& form, const Encoding& own) const;
+    void applySame(const std::string& mnemonic, const Pseudo::Step& step,
+                   const std::map<std::string, Encoding>& base);
     void checkPseudos();
     void checkSteps(const std::string& mnemonic, Pseudo& pseudo);
     [[nodiscard]] std::optional<Form> chosenForm(const std::string& real, const Form& form) const;
@@ -720,12 +782,14 @@ private:
 void Loader::run(const Json& json) {
     readSemSets(json);
     readOperandSemantics(json);
+    readClasses(json);
     readFields(json);
     readFormats(json);
     readModes(json);
     readOperandSets(json);
     readFamilies(json);
     readInstructions(json);
+    applySames();
     checkPseudos();
 }
 
@@ -738,7 +802,87 @@ void Loader::readFields(const Json& json) {
     for (const auto& [name, value] : json.at("fields").items()) {
         ProblemsAt const scope(problems, pointerTo("fields", name));
         fields[name] = readField(name, value, problems);
+        readFieldClass(name, value, fields[name]);
     }
+}
+
+// The number of a general register by any of its names, or as R<n>.
+std::optional<int> Loader::generalNumber(const std::string& name) const {
+    if (names == nullptr || names->registers == nullptr) {
+        return std::nullopt;
+    }
+    for (const Register& entry : *names->registers) {
+        if (upper(entry.name) == upper(name)) {
+            return entry.space.empty() ? std::optional<int>(entry.number) : std::nullopt;
+        }
+    }
+    uint64_t number = 0;
+    if (name.size() > 1 && upper(name).front() == 'R' &&
+        parseDigits(std::string_view(name).substr(1), kDecimalRadix, number) &&
+        std::cmp_less(number, names->regCount)) {
+        return static_cast<int>(number);
+    }
+    return std::nullopt;
+}
+
+void Loader::readClasses(const Json& json) {
+    if (!json.contains("classes")) {
+        return;
+    }
+    ProblemsAt const scope(problems, "/classes");
+    if (!json.at("classes").is_object()) {
+        problems.emplace_back(R"("classes" must be an object: each register class by its name)");
+        return;
+    }
+    for (const auto& [name, value] : json.at("classes").items()) {
+        ProblemsAt const place(problems, pointerTo("classes", name));
+        std::string const context = "class '" + name + "'";
+        std::vector<std::pair<std::string, int>>& members = classes[name];
+        if (!value.is_array() || value.empty() ||
+            !std::ranges::all_of(value, [](const Json& item) { return item.is_string(); })) {
+            report(problems, {context, ": must be a list of register names"});
+            continue;
+        }
+        for (const Json& item : value) {
+            std::string const written = item.get<std::string>();
+            if (std::optional<int> const number = generalNumber(written)) {
+                members.emplace_back(written, *number);
+            } else {
+                report(problems, {context, ": '", written, "' isn't a general register"});
+            }
+        }
+    }
+}
+
+void Loader::readFieldClass(const std::string& name, const Json& json, FieldDef& field) {
+    if (!json.is_object() || !json.contains("class")) {
+        return;
+    }
+    std::string const context = "field '" + name + "'";
+    if (field.build != Build::reg) {
+        report(problems, {context, R"(: only a "reg" field has a "class")"});
+        return;
+    }
+    std::string const wanted =
+        json.at("class").is_string() ? json.at("class").get<std::string>() : json.at("class").dump();
+    auto const found = classes.find(wanted);
+    if (found == classes.end()) {
+        report(problems, {context, ": no register class '", wanted, "'"});
+        return;
+    }
+    int const width = valueWidth(field);
+    FieldDef::Class taken{.name = wanted, .members = {}, .numbers = {}};
+    for (const auto& [written, number] : found->second) {
+        taken.members += (taken.members.empty() ? "" : ", ") + written;
+        uint64_t const low = static_cast<uint64_t>(number) & lowMask(width);
+        auto const [other, added] = taken.numbers.emplace(low, number);
+        if (!added && other->second != number) {
+            report(problems, {context, ": class '", wanted, "' has two registers with the same low ",
+                              std::to_string(width), " bits"});
+            return;
+        }
+    }
+    field.registerClass = std::move(taken);
 }
 
 void Loader::readFormats(const Json& json) {
@@ -1268,7 +1412,8 @@ void Loader::readErrorForm(const std::string& mnemonic, const std::string& form,
 void Loader::readOverride(const std::string& mnemonic, const std::string& form, const Json& json,
                           const SetValues& instructionSet, const SemLevel& instructionSem, const std::string& where) {
     std::string const context = "instruction '" + mnemonic + "' override '" + form + "'";
-    checkKeys(json, {"format", "size", "fields", "zeros", "ignored", "unused", "set", "from", "bytes", "sem", "semArgs", "error"}, context,
+    checkKeys(json, {"format", "size", "fields", "zeros", "ignored", "unused", "set", "from", "bytes", "sem", "semArgs", "error",
+                     "nonzero", "hint"}, context,
               problems);
     Encoding encoding;
     std::vector<std::string> const modesOfForm = splitOperands(form);
@@ -1314,11 +1459,268 @@ void Loader::readOverride(const std::string& mnemonic, const std::string& form, 
         }
     }
     validate(encoding, modesOfForm, context);
+    readNonzero(json, encoding, context);
+    readHint(json, encoding, context);
     SemLevel const formSem = readSemLevel(json, context, {where});
     applySemantics(encoding, mnemonic, {nullptr, &instructionSem, &formSem}, modesOfForm,
                    formSem.sem ? cat({"instruction '", mnemonic, "' form '", form, "'"})
                                : cat({"instruction '", mnemonic, "'"}));
     encodings[mnemonic][form] = std::move(encoding);
+}
+
+// {"operands": "rd:reg, imm:imm", "same": "ADDI rd, rd, imm", "format": ...}:
+// an encoded form, meaning what the first "same" instruction does (plan
+// 0.3:E20.T29). "same" is read as "becomes" is, and may be a list.
+void Loader::readSame(const std::string& mnemonic, const Json& value, const std::string& where) {
+    std::string const context = "instruction '" + mnemonic + "'";
+    checkKeys(value, {"operands", "same", "format", "set", "from", "nonzero", "hint", "forms"}, context, problems);
+    Json const texts = value.at("same").is_array() ? value.at("same") : Json::array({value.at("same")});
+    std::set<Form> forms;
+    for (const Json& text : texts) {
+        pseudos.erase(mnemonic);
+        readBecomes(mnemonic, Json{{"operands", value.value("operands", Json())}, {"becomes", text}}, context);
+        auto const read = pseudos.find(mnemonic);
+        if (read == pseudos.end()) {
+            return; // reported
+        }
+        Pseudo const pseudo = read->second;
+        pseudos.erase(mnemonic);
+        if (pseudo.alternatives.size() != 1 || pseudo.alternatives.front().steps.size() != 1) {
+            report(problems, {context, R"(: each "same" is one instruction)"});
+            return;
+        }
+        forms = pseudo.forms;
+        sames[mnemonic].push_back(pseudo.alternatives.front().steps.front());
+    }
+    Json body = value;
+    body.erase("operands");
+    body.erase("same");
+    body.erase("forms");
+    for (const Form& form : forms) {
+        readOverride(mnemonic, formText(form), body, {}, {}, where);
+    }
+    // Further forms, each with its own "sem" (RISC-V's "c.nop 1").
+    Json const further = value.value("forms", Json::object());
+    std::string const formsAt = where + "/forms/";
+    for (const auto& [form, extra] : further.items()) {
+        readOverride(mnemonic, form, extra, {}, {}, formsAt + form);
+    }
+}
+
+void Loader::readNonzero(const Json& json, Encoding& encoding, const std::string& context) {
+    if (!json.contains("nonzero")) {
+        return;
+    }
+    for (const Json& field : json.at("nonzero").is_array() ? json.at("nonzero") : Json::array()) {
+        if (field.is_string() && encoding.operandFields.contains(field.get<std::string>())) {
+            std::string const name = field.get<std::string>();
+            // An address or a distance is final only once laid out or linked.
+            if (Build const build = fields.at(name).build; build != Build::reg && build != Build::imm) {
+                report(problems, {context, R"(: "nonzero" takes reg and imm fields, not ')", name, "'"});
+                continue;
+            }
+            encoding.nonzero.insert(name);
+            continue;
+        }
+        report(problems, {context, R"(: "nonzero" names operand fields, not )", field.dump()});
+    }
+    if (!json.at("nonzero").is_array()) {
+        report(problems, {context, R"(: "nonzero" must be a list of field names)"});
+    }
+}
+
+void Loader::readHint(const Json& json, Encoding& encoding, const std::string& context) {
+    if (!json.contains("hint")) {
+        return;
+    }
+    if (!json.at("hint").is_array()) {
+        report(problems, {context, R"(: "hint" must be a list of field names)"});
+        return;
+    }
+    for (const Json& field : json.at("hint")) {
+        if (field.is_string() && encoding.operandFields.contains(field.get<std::string>())) {
+            encoding.hint.insert(field.get<std::string>());
+        } else {
+            report(problems, {context, R"(: "hint" names operand fields, not )", field.dump()});
+        }
+    }
+}
+
+namespace {
+
+// This form's field that takes the `kind` ("reg" or "num") of the operand at `index`.
+std::string ownField(const Encoding& own, std::optional<size_t> index, std::string_view kind) {
+    auto const found = std::ranges::find_if(own.operandFields, [&](const auto& entry) {
+        return index && std::cmp_equal(entry.second.position, *index) && entry.second.part.starts_with(kind);
+    });
+    return found == own.operandFields.end() ? std::string() : found->first;
+}
+
+// Each of the base form's fields, as this form's field for that operand, or
+// as the constant.
+std::map<std::string, std::string> sameFields(const Encoding& meaning, const std::vector<SameOperand>& operands) {
+    std::map<std::string, std::string> renamed;
+    for (const auto& [field, part] : meaning.operandFields) {
+        if (auto const position = static_cast<size_t>(part.position); position < operands.size()) {
+            renamed[field] = part.part.starts_with("reg") ? operands[position].reg : operands[position].number;
+        }
+    }
+    return renamed;
+}
+
+// `text` with each whole word in `renamed` replaced, in one pass.
+std::string renameWords(const std::string& text, const std::map<std::string, std::string>& renamed) {
+    auto const inName = [](char letter) {
+        return std::isalnum(static_cast<unsigned char>(letter)) != 0 || letter == '_';
+    };
+    std::string result;
+    auto next = text.begin();
+    while (next != text.end()) {
+        auto const end = std::find_if_not(next, text.end(), inName);
+        if (end == next) {
+            result += *next++;
+            continue;
+        }
+        std::string const word(next, end);
+        auto const found = renamed.find(word);
+        result += found != renamed.end() ? found->second : word;
+        next = end;
+    }
+    return result;
+}
+
+} // namespace
+
+// The semantics of each "same" form: its first instruction's, through the
+// mapping.
+void Loader::applySames() {
+    // Every first "same" is listed before any other, for sameOf().
+    for (size_t index = 0;; ++index) {
+        bool any = false;
+        for (const auto& [mnemonic, steps] : sames) {
+            if (index >= steps.size()) {
+                continue;
+            }
+            any = true;
+            ProblemsAt const scope(problems, pointerTo("instructions", mnemonic));
+            Pseudo::Step const& step = steps[index];
+            auto const base = encodings.find(step.mnemonic);
+            if (base == encodings.end() || sames.contains(step.mnemonic)) {
+                report(problems, {"instruction '", mnemonic, "': \"same\" uses '", step.mnemonic,
+                                  "', which isn't a base instruction"});
+                continue;
+            }
+            if (index == 0) {
+                applySame(mnemonic, step, base->second);
+            }
+            if (std::optional<Compression> found = checkSame(mnemonic, step)) {
+                compressions[step.mnemonic].push_back(std::move(*found));
+            }
+        }
+        if (!any) {
+            return;
+        }
+    }
+}
+
+// Whether the instruction has a form for this "same" of the compressed
+// mnemonic's forms, and which of its operands may swap.
+std::optional<Compression> Loader::checkSame(const std::string& mnemonic, const Pseudo::Step& step) {
+    Compression result{.mnemonic = mnemonic, .same = step, .swap = {}};
+    std::map<std::string, Encoding> const& base = encodings.at(step.mnemonic);
+    for (const auto& [text, encoding] : encodings.at(mnemonic)) {
+        std::optional<Form> const form = parseForm(text, spaces);
+        Form wanted;
+        for (const Pseudo::StepOperand& operand : step.operands) {
+            std::optional<SameOperand> read = form ? sameOperand(operand, *form, encoding) : std::nullopt;
+            if (!read) {
+                break;
+            }
+            wanted.push_back(read->mode);
+        }
+        auto const meaning = wanted.size() == step.operands.size() ? base.find(formText(wanted)) : base.end();
+        if (meaning == base.end()) {
+            continue; // a further form, with its own "sem"
+        }
+        std::vector<std::string> const& fieldsOfSwap = meaning->second.facts.commutes;
+        if (fieldsOfSwap.size() == 2) {
+            auto const one = meaning->second.operandFields.find(fieldsOfSwap[0]);
+            auto const two = meaning->second.operandFields.find(fieldsOfSwap[1]);
+            if (one != meaning->second.operandFields.end() && two != meaning->second.operandFields.end()) {
+                result.swap = {static_cast<size_t>(one->second.position), static_cast<size_t>(two->second.position)};
+            }
+        }
+        return result;
+    }
+    report(problems, {"instruction '", mnemonic, "': '", step.mnemonic, "' has no form for its \"same\""});
+    return std::nullopt;
+}
+
+std::optional<SameOperand> Loader::sameOperand(const Pseudo::StepOperand& operand, const Form& form,
+                                               const Encoding& own) const {
+    std::optional<Mode> mode = stepMode(operand, form);
+    if (!mode || mode->words.empty() || operand.pc || !operand.part.empty()) {
+        return std::nullopt;
+    }
+    SameOperand result{.mode = *mode, .reg = {}, .number = {}};
+    std::optional<size_t> number = operand.whole;
+    if (!number && operand.terms.size() == 1 && !operand.terms.front().negated) {
+        number = operand.terms.front().operand;
+    }
+    result.reg = ownField(own, operand.whole ? operand.whole : operand.regOperand, "reg");
+    result.number = ownField(own, number, "num");
+    std::optional<int> fixed = operand.reg;
+    // A register the form names ("x2", "[x2 + imm]") is a constant there.
+    if (std::string const named = namedOf(*mode, 0); !named.empty()) {
+        fixed = generalNumber(named);
+    }
+    if (result.reg.empty() && fixed) {
+        result.reg = "R" + std::to_string(*fixed);
+    }
+    if (result.number.empty()) {
+        int64_t sum = 0;
+        for (const Pseudo::StepTerm& term : operand.terms) {
+            sum += term.negated ? -term.value : term.value;
+        }
+        result.number = std::to_string(sum);
+    }
+    result.mode.named.clear();
+    result.mode.bits.clear();
+    result.mode.width = 0;
+    return result;
+}
+
+void Loader::applySame(const std::string& mnemonic, const Pseudo::Step& step,
+                       const std::map<std::string, Encoding>& base) {
+    std::string const context = "instruction '" + mnemonic + "'";
+    for (auto& [text, encoding] : encodings[mnemonic]) {
+        if (encoding.semantics) {
+            continue; // a further form, with its own "sem"
+        }
+        std::optional<Form> const form = parseForm(text, spaces);
+        std::vector<SameOperand> operands;
+        Form wanted;
+        for (const Pseudo::StepOperand& operand : step.operands) {
+            std::optional<SameOperand> read = form ? sameOperand(operand, *form, encoding) : std::nullopt;
+            if (!read) {
+                break;
+            }
+            wanted.push_back(read->mode);
+            operands.push_back(std::move(*read));
+        }
+        auto const meaning =
+            operands.size() == step.operands.size() ? base.find(formText(wanted)) : base.end();
+        std::string const semantics =
+            meaning == base.end() ? std::string() : meaning->second.semantics.value_or(std::string());
+        if (semantics.empty()) {
+            report(problems, {context, ": '", step.mnemonic, "' has no form with semantics for its \"same\""});
+            return;
+        }
+        SemLevel level;
+        level.where = pointerTo("instructions", mnemonic) + "/same";
+        level.sem = renameWords(semantics, sameFields(meaning->second, operands));
+        applySemantics(encoding, mnemonic, {nullptr, &level, nullptr}, splitOperands(text), context);
+    }
 }
 
 void Loader::readInstructions(const Json& json) {
@@ -1396,6 +1798,10 @@ void Loader::readFormBecomes(const std::string& mnemonic, const std::string& for
 }
 
 void Loader::readEncodedInstruction(const std::string& mnemonic, const Json& value, const std::string& where) {
+    if (value.contains("same")) {
+        readSame(mnemonic, value, where);
+        return;
+    }
     std::string const context = "instruction '" + mnemonic + "'";
     checkKeys(value,
               {"modeSet", "set", "only", "remove", "forms", "sem", "semArgs", "delaySlot", "privileged", "target", "commutes",
@@ -1482,7 +1888,31 @@ bool fitsDistance(const FieldDef& field, int64_t value) {
     return fitsUnsigned(field, static_cast<uint64_t>(value) & lowMask(width));
 }
 
+std::optional<uint64_t> classValue(const FieldDef& field, int64_t number) {
+    if (!field.registerClass) {
+        return std::nullopt;
+    }
+    uint64_t const low = static_cast<uint64_t>(number) & lowMask(valueWidth(field));
+    auto const found = field.registerClass->numbers.find(low);
+    if (found == field.registerClass->numbers.end() || found->second != number) {
+        return std::nullopt;
+    }
+    return low;
+}
+
+std::optional<int64_t> signExtendedNumber(const FieldDef& field, int64_t value) {
+    int64_t const span = int64_t{1} << static_cast<unsigned>(field.signedFrom.value_or(0));
+    if (value < 0 || value >= span) {
+        return std::nullopt;
+    }
+    int64_t const extended = value >= span / 2 ? value - span : value;
+    return fitsDistance(field, extended) ? std::optional(extended) : std::nullopt;
+}
+
 bool fitsField(const FieldDef& field, int64_t value) {
+    if (field.unsignedOnly) {
+        return value >= 0 && fitsUnsigned(field, static_cast<uint64_t>(value));
+    }
     return fitsSigned(field, value);
 }
 
@@ -2719,6 +3149,7 @@ void InstructionSet::load(const nlohmann::json& json, Problems& problems, const 
     fields.clear();
     encodings.clear();
     pseudoMap.clear();
+    compressionMap.clear();
     anyWidths = false;
     if (!json.is_object()) {
         problems.emplace_back("the top level must be an object");
@@ -2737,7 +3168,7 @@ void InstructionSet::load(const nlohmann::json& json, Problems& problems, const 
     Loader loader(names);
     loader.run(json);
     std::map<std::string, std::map<std::string, Encoding>> byText;
-    loader.take(fields, byText, pseudoMap, problems);
+    loader.take(fields, byText, pseudoMap, compressionMap, problems);
     for (auto& [mnemonic, forms] : byText) {
         for (auto& [text, encoding] : forms) {
             addShortForm(encoding, cat({"instruction '", mnemonic, "' form '", text, "'"}), problems);
@@ -2829,6 +3260,22 @@ const std::map<Form, Encoding>* InstructionSet::formsMap(const std::string& mnem
     return instruction == encodings.end() ? nullptr : &instruction->second;
 }
 
+const std::vector<Compression>* InstructionSet::compressions(const std::string& mnemonic) const {
+    auto const found = compressionMap.find(mnemonic);
+    return found == compressionMap.end() ? nullptr : &found->second;
+}
+
+const Pseudo::Step* InstructionSet::sameOf(const std::string& mnemonic) const {
+    for (const auto& [base, list] : compressionMap) {
+        for (const Compression& entry : list) {
+            if (entry.mnemonic == mnemonic) {
+                return &entry.same; // the first "same" is listed first
+            }
+        }
+    }
+    return nullptr;
+}
+
 const Pseudo* InstructionSet::pseudo(const std::string& mnemonic) const {
     auto const found = pseudoMap.find(mnemonic);
     return found == pseudoMap.end() ? nullptr : &found->second;
@@ -2877,6 +3324,50 @@ std::vector<std::string> InstructionSet::formsOf(const std::string& mnemonic) co
     return forms;
 }
 
+namespace {
+
+// The bits `field` holds for an operand's `number`; false, with why, if it
+// can't hold it.
+bool fieldBits(const std::string& name, const FieldDef& field, int64_t number, bool nonzero, uint64_t& bits,
+               std::string& problem) {
+    if (field.build == Build::scl) {
+        if (number < 1 || number > kMaxScale || !std::has_single_bit(static_cast<uint64_t>(number))) {
+            problem = "scale " + std::to_string(number) + " must be 1, 2, 4 or 8";
+            return false;
+        }
+        number = std::countr_zero(static_cast<uint64_t>(number));
+    }
+    if (nonzero && number == 0) {
+        problem = "field '" + name + "': must not be 0";
+        return false;
+    }
+    if (field.registerClass) {
+        std::optional<uint64_t> const low = classValue(field, number);
+        if (!low) {
+            problem = "field '" + name + "': register " + std::to_string(number) + " isn't in register class '" +
+                      field.registerClass->name + "'";
+        }
+        bits = low.value_or(0);
+        return low.has_value();
+    }
+    if (field.signedFrom) {
+        std::optional<int64_t> const extended = signExtendedNumber(field, number);
+        bits = static_cast<uint64_t>(extended.value_or(0));
+        if (!extended) {
+            problem = "field '" + name + "': " + std::to_string(number) + " doesn't fit";
+        }
+        return extended.has_value();
+    }
+    if (!fitsField(field, number)) {
+        problem = "field '" + name + "': " + std::to_string(number) + " doesn't fit";
+        return false;
+    }
+    bits = static_cast<uint64_t>(number);
+    return true;
+}
+
+} // namespace
+
 bool InstructionSet::encode(const Encoding& encoding, const std::vector<OperandValues>& operands,
                             std::vector<uint8_t>& out, std::string& problem) const {
     if (!encoding.bytes.empty()) {
@@ -2896,18 +3387,9 @@ bool InstructionSet::encode(const Encoding& encoding, const std::vector<OperandV
                 problem = "field '" + name + "': the operand has no " + from->second.part;
                 return false;
             }
-            if (field.build == Build::scl) {
-                if (number < 1 || number > kMaxScale || !std::has_single_bit(static_cast<uint64_t>(number))) {
-                    problem = "scale " + std::to_string(number) + " must be 1, 2, 4 or 8";
-                    return false;
-                }
-                number = std::countr_zero(static_cast<uint64_t>(number));
-            }
-            if (!fitsSigned(field, number)) {
-                problem = "field '" + name + "': " + std::to_string(number) + " doesn't fit";
+            if (!fieldBits(name, field, number, encoding.nonzero.contains(name), value, problem)) {
                 return false;
             }
-            value = static_cast<uint64_t>(number);
         }
         placeBits(field, value, out);
     }

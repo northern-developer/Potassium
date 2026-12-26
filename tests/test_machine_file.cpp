@@ -11,6 +11,7 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <stdexcept>
@@ -21,10 +22,12 @@
 #include <utility>
 #include <vector>
 
+#include "ptasm/assembler/Bom.h"
 #include "ptasm/assembler/Diagnostics.h"
 #include "ptasm/cli/Cli.h"
 #include "ptasm/cpu/BoardFile.h"
 #include "ptasm/cpu/Cpu.h"
+#include "ptasm/cpu/InstructionSet.h"
 #include "ptasm/cpu/Problems.h"
 #include "ptasm/cpu/SystemFile.h"
 #include "ptasm/cpu/Machine.h"
@@ -904,7 +907,17 @@ std::vector<std::string> systemProblems(const nlohmann::json& json, const std::s
 
 // RV32I's machine file, loaded once.
 const LoadedCpu& rv32iCpu() {
-    static const LoadedCpu kCpu = loadQuietly(readJson(std::string(PTASM_SOURCE_DIR) + "/machines/RV32I.json"));
+    static const LoadedCpu kCpu = [] {
+        std::string const path = std::string(PTASM_SOURCE_DIR) + "/machines/RV32I.json";
+        LoadedCpu cpu = loadQuietly(readJson(path));
+        // readJson applies the models and drops them; the system file's "models" names them.
+        std::ifstream file(path);
+        nlohmann::json const raw = nlohmann::json::parse(file);
+        for (const auto& model : raw.at("models").items()) {
+            cpu.models.push_back(model.key());
+        }
+        return cpu;
+    }();
     return kCpu;
 }
 
@@ -1392,4 +1405,275 @@ TEST_CASE("fill: each marker in one pass, whatever the keys' order; leftoverMark
     CHECK(ptasm::fill("x@y@ a@b.c @ @@ @1A@ @C@", values) == "x@y@ a@b.c @ @@ @1A@ @C@");
     CHECK(ptasm::leftoverMarkers("x@y@ @C@ a@b.c @@ @1A@ @D_2@@E@") == std::vector<std::string>{"@C@", "@D_2@", "@E@"});
     CHECK(ptasm::leftoverMarkers(ptasm::fill("@A@", values)) == std::vector<std::string>{"@B@"});
+}
+
+// SPEC-MF-99 (plan 0.3:E20.T29): register classes.
+TEST_CASE("classes: a reg field takes a class's registers as their low bits; bad classes are reported") {
+    Folder const folder;
+    nlohmann::json file = elf32Cpu();
+    file["classes"] = {{"LOW", {"R4", "R5"}}};
+    file["fields"]["narrow"] = {{"build", "reg"}, {"bits", 1}, {"lsb", 0}, {"class", "LOW"}};
+    CHECK(load(folder.write("good.json", file)).text.empty());
+    constexpr int kInside = 5;
+    ptasm::FieldDef field;
+    field.pieces = {{.bits = 1, .lsb = 0, .valueLsb = 0}};
+    CHECK_FALSE(ptasm::classValue(field, kInside).has_value()); // no class
+    field.registerClass = ptasm::FieldDef::Class{.name = "LOW", .members = "R4, R5", .numbers = {{0, 4}, {1, kInside}}};
+    CHECK(ptasm::classValue(field, kInside) == std::optional<uint64_t>{1});
+    CHECK_FALSE(ptasm::classValue(field, 3).has_value());
+
+    file["fields"]["narrow"]["class"] = "HIGH";
+    CHECK(has(load(folder.write("lost.json", file)).text, "no register class 'HIGH'"));
+    file["fields"]["narrow"]["class"] = "LOW";
+    file["classes"]["LOW"] = {"R4", "R6"};
+    CHECK(has(load(folder.write("clash.json", file)).text, "same low 1 bits"));
+    file["classes"]["LOW"] = {"nothing"};
+    CHECK(has(load(folder.write("name.json", file)).text, "isn't a general register"));
+}
+
+namespace {
+
+// RV32I with a few compressed forms: C.ADDI and C.MV on any register, C.LOW
+// (ADDI again) on the class LOW, x8 to x15 in 3 bits.
+nlohmann::json compressedCpu() {
+    nlohmann::json file = readJson(std::string(PTASM_SOURCE_DIR) + "/machines/RV32I.json");
+    file["classes"] = {{"LOW", {"s0", "s1", "a0", "a1", "a2", "a3", "a4", "a5"}}};
+    nlohmann::json const added = {
+        {"fields",
+         {{"c_imm", {{"build", "imm"}, {"bits", 5}, {"lsb", 2}, {"signed", true}}},
+          {"c_funct4", {{"build", "set"}, {"bits", 4}, {"lsb", 12}}},
+          {"c_funct6", {{"build", "set"}, {"bits", 6}, {"lsb", 10}}},
+          {"c_low", {{"build", "reg"}, {"bits", 3}, {"lsb", 7}, {"class", "LOW"}}},
+          {"c_rs2", {{"build", "reg"}, {"bits", 5}, {"lsb", 2}}},
+          {"c_op", {{"build", "set"}, {"bits", 2}, {"lsb", 0}}}}},
+        {"formats",
+         {{"CI", {{"size", 2}, {"fields", {"c_funct4", "rd", "c_imm", "c_op"}}}},
+          {"CL", {{"size", 2}, {"fields", {"c_funct6", "c_low", "c_imm", "c_op"}}}},
+          {"CR", {{"size", 2}, {"fields", {"c_funct4", "rd", "c_rs2", "c_op"}}}}}},
+        {"instructions",
+         {{"C.ADDI",
+           {{"operands", "rd:reg, imm:imm"}, {"same", "ADDI rd, rd, imm"}, {"format", "CI"},
+            {"set", {{"c_funct4", 0}, {"c_op", 1}}}, {"from", {{"rd", "op1.reg1"}, {"c_imm", "op2.num1"}}},
+            {"nonzero", {"c_imm"}}}},
+          {"C.LOW",
+           {{"operands", "rd:reg, imm:imm"}, {"same", "ADDI rd, rd, imm"}, {"format", "CL"},
+            {"set", {{"c_funct6", 0x20}, {"c_op", 1}}}, {"from", {{"c_low", "op1.reg1"}, {"c_imm", "op2.num1"}}}}},
+          {"C.MV",
+           {{"operands", "rd:reg, rs2:reg"}, {"same", {"ADD rd, R0, rs2", "ADDI rd, rs2, 0"}}, {"format", "CR"},
+            {"set", {{"c_funct4", 8}, {"c_op", 2}}}, {"from", {{"rd", "op1.reg1"}, {"c_rs2", "op2.reg1"}}},
+            {"nonzero", {"c_rs2"}}}}}}};
+    for (const auto& [section, entries] : added.items()) {
+        file[section].update(entries);
+    }
+    return nlohmann::json::parse(file.dump()); // numbers as a file's are read: unsigned
+}
+
+} // namespace
+
+// SPEC-MF-100 (plan 0.3:E20.T29): "same" and "nonzero".
+TEST_CASE("same: a form's semantics are its base instruction's, its operands put in") {
+    Folder const folder;
+    nlohmann::json const file = compressedCpu();
+    Loaded const loaded = load(folder.write("c.json", file));
+    CHECK(loaded.text == "");
+    const ptasm::InstructionSet& isa = cpuOf(loaded).cpu.isa();
+    const ptasm::Encoding& addi = isa.formsMap("C.ADDI")->begin()->second;
+    CHECK(addi.semantics.value_or("") == "set(rd, add(rd, c_imm))");
+    CHECK(addi.nonzero.contains("c_imm"));
+    CHECK(isa.formsMap("C.LOW")->begin()->second.semantics.value_or("") == "set(c_low, add(c_low, c_imm))");
+    CHECK(isa.formsMap("C.MV")->begin()->second.semantics.value_or("") == "set(rd, add(R0, c_rs2))");
+
+    nlohmann::json bad = file;
+    bad["instructions"]["C.ADDI"]["same"] = "NOPE rd, rd, imm";
+    bad["instructions"]["C.ADDI"]["nonzero"] = {"c_rs2"};
+    std::string const text = load(folder.write("bad.json", bad)).text;
+    CHECK(has(text, "isn't a base instruction"));
+    CHECK(has(text, "names operand fields"));
+
+    // An address's value is final only once linked: it can't be "nonzero".
+    bad = file;
+    bad["instructions"]["JAL"]["forms"]["reg, imm|local|reloc"]["nonzero"] = {"j_off"};
+    CHECK(has(load(folder.write("address.json", bad)).text, "\"nonzero\" takes reg and imm fields, not 'j_off'"));
+}
+
+// SPEC-MF-99, SPEC-MF-100
+TEST_CASE("class and nonzero: the assembler writes the low bits, and rejects a register or number that can't fit") {
+    std::string text;
+    Bom const bom = assembleText("C.LOW a0, 5\nC.ADDI t3, -1\nC.MV a1, a2\n", compressedCpu(), text);
+    CHECK(text == "");
+    std::vector<uint8_t> bytes;
+    for (const Statement& line : bom.sections.front().lines) {
+        bytes.insert(bytes.end(), line.bytes.begin(), line.bytes.end());
+    }
+    CHECK(bytes == std::vector<uint8_t>{0x15, 0x81, 0x7D, 0x0E, 0xB2, 0x85});
+
+    assembleText("C.LOW t3, 5\n", compressedCpu(), text);
+    CHECK(text == "test.asm:1: error: 'C.LOW': t3 isn't in register class 'LOW' (s0, s1, a0, a1, a2, a3, a4, a5)\n");
+    assembleText("C.ADDI a0, 0\n", compressedCpu(), text);
+    CHECK(text == "test.asm:1: error: 'C.ADDI': the number in field 'c_imm' must not be 0\n");
+    assembleText(".equ NONE, 0\nC.ADDI a0, NONE\n", compressedCpu(), text);
+    CHECK(text == "test.asm:2: error: 'C.ADDI': the number in field 'c_imm' must not be 0\n");
+    assembleText("C.MV a0, zero\n", compressedCpu(), text);
+    CHECK(text == "test.asm:1: error: 'C.MV': the register in field 'c_rs2' must not be 0\n");
+}
+
+// SPEC-MF-99, SPEC-MF-100, SPEC-OUT-10
+TEST_CASE("class and nonzero: InstructionSet::encode rejects as the assembler does; --dump-forms names the class") {
+    LoadedCpu const loaded = loadQuietly(compressedCpu());
+    const ptasm::InstructionSet& isa = loaded.cpu.isa();
+    std::vector<uint8_t> bytes;
+    std::string problem;
+    const ptasm::Encoding& low = isa.formsMap("C.LOW")->begin()->second;
+    REQUIRE(isa.encode(low, {{.registers = {10}, .numbers = {}}, {.registers = {}, .numbers = {5}}}, bytes, problem));
+    CHECK(bytes == std::vector<uint8_t>{0x15, 0x81});
+    CHECK_FALSE(isa.encode(low, {{.registers = {28}, .numbers = {}}, {.registers = {}, .numbers = {5}}}, bytes, problem));
+    CHECK(problem == "field 'c_low': register 28 isn't in register class 'LOW'");
+    const ptasm::Encoding& addi = isa.formsMap("C.ADDI")->begin()->second;
+    CHECK_FALSE(isa.encode(addi, {{.registers = {10}, .numbers = {}}, {.registers = {}, .numbers = {0}}}, bytes, problem));
+    CHECK(problem == "field 'c_imm': must not be 0");
+
+    nlohmann::json const forms = formsJson(loaded);
+    auto const shown = std::ranges::find_if(forms.at("forms"), [](const nlohmann::json& form) {
+        return form.at("mnemonic") == "C.LOW";
+    });
+    REQUIRE(shown != forms.at("forms").end());
+    CHECK(shown->at("fields").at("c_low").value("class", "") == "LOW");
+    CHECK_FALSE(shown->at("fields").at("c_imm").contains("class"));
+    CHECK_FALSE(shown->at("fields").at("c_imm").contains("unsigned"));
+    CHECK_FALSE(shown->contains("nonzero"));
+    auto const refusing = std::ranges::find_if(forms.at("forms"), [](const nlohmann::json& form) {
+        return form.at("mnemonic") == "C.ADDI";
+    });
+    REQUIRE(refusing != forms.at("forms").end());
+    CHECK(refusing->value("nonzero", nlohmann::json()) == nlohmann::json::array({"c_imm"}));
+}
+
+// SPEC-MF-100 (plan 0.3:E20.T29): the "c" model. The bytes are GNU as's and
+// llvm-mc's (-march=rv32ic).
+TEST_CASE("RV32I's c model: each form written directly, at its limits; signedFrom, hint and EF_RISCV_RVC") {
+    std::string const path = std::string(PTASM_SOURCE_DIR) + "/machines/RV32I.json";
+    std::ostringstream ignored;
+    Diagnostics diagnostics(ignored);
+    std::optional<LoadedCpu> const plain = loadCpuFile(path, diagnostics);
+    std::optional<LoadedCpu> const loaded = loadCpuFile(path, diagnostics, "c");
+    REQUIRE((plain.has_value() && loaded.has_value()));
+    if (!plain || !loaded) {
+        return;
+    }
+    REQUIRE((plain->machine.elf.has_value() && loaded->machine.elf.has_value()));
+    if (!plain->machine.elf || !loaded->machine.elf) {
+        return;
+    }
+    CHECK(plain->machine.elf->eFlags == 0);
+    CHECK(loaded->machine.elf->eFlags == 1);
+    CHECK(loaded->cpu.isa().formsMap("C.LUI")->begin()->second.hint == std::set<std::string>{"c_rdnosp"});
+    nlohmann::json const forms = formsJson(*loaded);
+    auto const lwsp = std::ranges::find_if(forms.at("forms"), [](const nlohmann::json& form) {
+        return form.at("mnemonic") == "C.LWSP";
+    });
+    REQUIRE(lwsp != forms.at("forms").end());
+    CHECK(lwsp->at("fields").at("c_lwsp").value("unsigned", false));
+    CHECK_FALSE(lwsp->at("fields").at("c_rd").contains("unsigned"));
+
+    nlohmann::json file = loaded->json;
+    file["elf"].erase("flags");
+    struct Line {
+        const char* source;
+        std::vector<uint8_t> bytes;
+    };
+    std::vector<Line> const lines = {
+        {"c.addi4spn a5, sp, 0x2a8", {0x3C, 0x15}}, {"c.lw a0, (a1)", {0x88, 0x41}},
+        {"c.lw s0, 124(a5)", {0xE0, 0x5F}},         {"c.sw s1, 40(s0)", {0x04, 0xD4}},
+        {"c.nop", {0x01, 0x00}},                    {"c.nop 31", {0x7D, 0x00}},
+        {"c.nop -32", {0x01, 0x10}},                {"c.addi a0, -32", {0x01, 0x15}},
+        {"c.jal .+0x54a", {0xA9, 0x23}},            {"c.li a0, 31", {0x7D, 0x45}},
+        {"c.addi16sp sp, -512", {0x01, 0x71}},      {"c.lui a0, 0xfffe0", {0x01, 0x75}},
+        {"c.srli a0, 0", {0x01, 0x81}},             {"c.srai a0, 21", {0x55, 0x85}},
+        {"c.andi a0, -32", {0x01, 0x99}},           {"c.sub a0, a1", {0x0D, 0x8D}},
+        {"c.xor s0, a5", {0x3D, 0x8C}},             {"c.or a4, s1", {0x45, 0x8F}},
+        {"c.and a5, a5", {0xFD, 0x8F}},             {"c.j .-2048", {0x01, 0xB0}},
+        {"c.beqz s1, .-256", {0x81, 0xD0}},         {"c.bnez a5, .+0xaa", {0xCD, 0xE7}},
+        {"c.slli a0, 0", {0x02, 0x05}},             {"c.lwsp a0, 0xa4(sp)", {0x1A, 0x55}},
+        {"c.jr ra", {0x82, 0x80}},                  {"c.mv a0, t6", {0x7E, 0x85}},
+        {"c.ebreak", {0x02, 0x90}},                 {"c.jalr a5", {0x82, 0x97}},
+        {"c.add a0, t6", {0x7E, 0x95}},             {"c.swsp t6, 0xa4(sp)", {0x7E, 0xD3}}};
+    for (const Line& line : lines) {
+        CAPTURE(line.source);
+        std::string text;
+        Bom const bom = assembleText(std::string(line.source) + "\n", file, text);
+        CHECK(text == "");
+        std::vector<uint8_t> bytes;
+        for (const Statement& statement : bom.sections.front().lines) {
+            bytes.insert(bytes.end(), statement.bytes.begin(), statement.bytes.end());
+        }
+        CHECK(bytes == line.bytes);
+    }
+    for (const char* source :
+         {"c.addi4spn a0, sp, 0", "c.addi4spn a0, sp, -4", "c.addi4spn a0, a0, 4", "c.lw a0, 128(a1)",
+          "c.lw a0, -4(a1)", "c.lw a0, 2(a1)", "c.lw t0, 0(a1)", "c.addi a0, 32", "c.nop 0",
+          "c.nop 32", "c.nop -33", "c.li a0, -33", "c.jal .+2048",
+          "c.addi16sp sp, 0", "c.addi16sp sp, 8", "c.lui a0, 0", "c.lui a0, 32", "c.lui a0, -1",
+          "c.lui a0, 0x100000", "c.lui sp, 1", "c.srli a0, 32", "c.slli a0, -1", "c.andi a0, 32", "c.sub t0, a1",
+          "c.beqz a0, .+256", "c.lwsp zero, 0(sp)", "c.lwsp a0, 0(a1)", "c.jr zero", "c.jalr zero",
+          "c.mv a0, zero", "c.add a0, zero", "c.swsp a0, 256(sp)"}) {
+        CAPTURE(source);
+        std::string text;
+        assembleText(std::string(source) + "\n", file, text);
+        CHECK(has(text, "error"));
+    }
+
+    Folder const folder;
+    nlohmann::json bad = file;
+    bad["fields"]["c_shamt"]["signedFrom"] = file["fields"]["c_lui"]["signedFrom"];
+    bad["instructions"]["C.LI"]["hint"] = {"c_imm"};
+    std::string const text = load(folder.write("bad.json", bad)).text;
+    CHECK(has(text, "\"signedFrom\" is, on a signed \"imm\" field"));
+    CHECK(has(text, "\"hint\" names operand fields"));
+}
+
+TEST_CASE("\"unsigned\": true takes no negative number; \"signed\": false means what leaving it out does") {
+    std::string const path = std::string(PTASM_SOURCE_DIR) + "/machines/RV32I.json";
+    std::ostringstream ignored;
+    Diagnostics diagnostics(ignored);
+    std::optional<LoadedCpu> const loaded = loadCpuFile(path, diagnostics, "c");
+    REQUIRE(loaded.has_value());
+    if (!loaded) {
+        return;
+    }
+    nlohmann::json file = loaded->json;
+    file["elf"].erase("flags");
+    auto const assembles = [](const nlohmann::json& machine) {
+        std::string text;
+        assembleText("c.slli a0, -1\n", machine, text);
+        return !has(text, "error");
+    };
+    file["fields"]["c_shamt"] = {{"build", "imm"}, {"pieces", file["fields"]["c_shamt"]["pieces"]}};
+    CHECK(assembles(file));
+    file["fields"]["c_shamt"]["signed"] = false;
+    CHECK(assembles(file));
+    file["fields"]["c_shamt"]["unsigned"] = true;
+    CHECK_FALSE(assembles(file));
+
+    Folder const folder;
+    file["fields"]["c_shamt"]["signed"] = true;
+    CHECK(has(load(folder.write("both.json", file)).text, "\"signed\" and \"unsigned\" can't both be true"));
+}
+
+TEST_CASE("RV32I's c model: pseudo-instructions still take their register operands") {
+    std::string const path = std::string(PTASM_SOURCE_DIR) + "/machines/RV32I.json";
+    std::ostringstream ignored;
+    Diagnostics diagnostics(ignored);
+    std::optional<LoadedCpu> const loaded = loadCpuFile(path, diagnostics, "c");
+    REQUIRE(loaded.has_value());
+    if (!loaded) {
+        return;
+    }
+    nlohmann::json file = loaded->json;
+    file["elf"].erase("flags");
+    for (const char* source : {"mv a0, a1", "li sp, 5", "lla a0, d\nd:"}) {
+        CAPTURE(source);
+        std::string text;
+        assembleText(std::string(source) + "\n", file, text);
+        CHECK(text == "");
+    }
 }

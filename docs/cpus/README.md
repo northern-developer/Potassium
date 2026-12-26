@@ -16,3 +16,18 @@ one, Encoding, as its third).
 
 `TESTCPU-0` and `my-cpu` have no notes: `TESTCPU-0` is a coverage
 fixture (see `examples/TESTCPU-0.asm`), `my-cpu` a scratch file.
+
+## Where a CPU's syntax differs
+
+ptasm has a few syntaxes and gives each CPU the best match. These are the
+known differences from the CPU's own assembler, from a sample of lines
+assembled by both (0.3.4):
+
+| CPU | Differs |
+|---|---|
+| AMD64 | `.intel_syntax` needs `-s intel`; it doesn't switch a file read as AT&T. |
+| I386 | Registers are `R0`-`R7`, not `eax`; only a few instructions (it isn't an i386 assembler). |
+| MSP430 | **The destination comes first**: `MOV R6, R5` is TI's `mov r5, r6`. TI's own lines with `#`, `@` or `&` are errors, but `mov r6, r5` assembles, the other way round. |
+| OR1K | None found. |
+| RV32I | `FENCE` takes numbers (`FENCE 3, 3`), not `rw, rw`; `//` doesn't start a comment (`#` does). |
+| SAP-1, TESTCPU-0 | The syntax is ptasm's own; there is no other assembler. |

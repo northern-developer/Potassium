@@ -8,6 +8,13 @@ when it moves into an Epic.
   (`[R12]+` / `(%R12)+`), and the rest of the instruction set, compared
   with clang's objects.
 
+- **ARMv6-M, left out of 0.3:E5**:
+  - `BL`'s full 16 MiB range (0.3:E5 has 4 MiB): two offset bits are stored XORed with the
+    sign, which needs a new key on a field's pieces (G3). ARMv7-M's `B.W` needs it too;
+  - position-independent (`-fPIC`) and execute-only (`-mexecute-only`) code: their
+    relocations (G11);
+  - C++ unwind tables, `.ARM.exidx`, from `.fnstart` and `.save` (G15).
+
 - **Macros** (`.MACRO`/`.ENDM`): a whole Epic, and a grammar design.
 - **GCC's `-g` line directives** (the user, 2026-12-02, 0.2:E14.T6): `.file N "name"`
   and `.loc`, read into the DWARF line table as GNU as builds it from them, so a C
@@ -175,6 +182,29 @@ when it moves into an Epic.
   repository's name and location; installing OFRAK (Renode is installed now, 0.2:E11);
   buying the MISRA rule texts (optional); confirming C first. Each ptasm gap the demo
   finds becomes a ptasm Ticket (XS).
+
+- **A VHDL route for the RTL checks** (the user, 2026-12-24, 0.3:E20.T94; high priority,
+  before 1.0.1): GHDL, or GHDL's Yosys plugin to Verilog then Verilator, so VHDL cores can
+  be tested: LEON3 (SPARC V8, delay slots and windows, GPL-2.0), Microwatt (POWER,
+  CC-BY-4.0) and NEORV32 (RISC-V, BSD-3-Clause).
+- **LEON3 as a delay-slot RTL reference with every tool** (0.3:E20.T94, 2026-12-24): when
+  SPARC has a machine file and the VHDL route exists.
+- **VeeR EL2 as a third RISC-V RTL reference** (0.3:E20.T94, 2026-12-24): Apache-2.0,
+  `exec.log` traces each instruction with its register writes; needs Verilator 5.
+
+- **Bochs as a target** (the user, 2026-12-24, 0.3:E20.T94): a writer for the Bochs x86
+  emulator's CPU model, beside QEMU and Renode.
+
+- **New ISAs with strong open cores** (0.3:E20.T94, the user, 2026-12-24): SPARC V8
+  (LEON3), POWER (Microwatt), 68000 (fx68k), MIPS I (aoR3000), each needing a machine file
+  first; 0.3:E20.T101 selected SPARC V8. LoongArch32 Reduced
+  (openLA500, Verilog, MulanPSL-2.0) also, from that report.
+
+- **Renode's MSP430X faults, checked before telling Renode** (the user, 2026-12-24, from
+  0.3:E20.T98): a spike on Renode's newest release and its source's head confirms each
+  departure from TI's manual (SXT, RRC/RRA, the flags of XOR, BIT, DADD, SUB/SUBC/CMP, byte
+  adds) is still there and isn't ours (our program, our reading of the manual, our
+  harness); then an upstream report, the user's to send.
 
 ## Dropped
 

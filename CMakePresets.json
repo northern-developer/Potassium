@@ -90,6 +90,7 @@
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
         "BUILD_TESTING": "ON",
         "PTASM_RELEASE_TESTS": "ON",
+        "PTASM_SOURCE_TREE_LOOKUP": "OFF",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "CMAKE_CXX_EXTENSIONS": "OFF",
         "PTASM_INSTALL": "OFF",

@@ -26,6 +26,7 @@ namespace ptsim {
 namespace {
 
 constexpr int kWord = 32; // the only register width ptsim writes, so far
+constexpr int kHalf = 16;
 
 // Each name a statement uses ("mstatus.MPP" as "mstatus"), upper case.
 // NOLINTNEXTLINE(misc-no-recursion): statements nest.
@@ -205,6 +206,35 @@ void gdbLayout(QemuTarget& target, const Machine& machine, Problems& problems) {
     }
 }
 
+constexpr uint32_t kHalfMask = 0xffffU;
+
+// The two widths' length rule, from the forms' fixed bits: the bits of the
+// first halfword every 32-bit pattern fixes to 1, when each 16-bit pattern
+// fixes one of them to 0.
+void lengthRule(QemuTarget& target) {
+    for (const DecodedInstruction& instruction : target.instructions) {
+        if (instruction.width < target.insnBits) {
+            target.shortBits = instruction.width;
+        }
+    }
+    if (target.shortBits != kHalf || target.insnBits != kWord) {
+        return;
+    }
+    unsigned const first = target.bigEndian ? kHalf : 0U; // where the first halfword sits in a word
+    uint32_t ones = kHalfMask;
+    for (const DecodedInstruction& instruction : target.instructions) {
+        if (instruction.width == kWord) {
+            ones &= (instruction.fixedMask & instruction.fixedValue) >> first;
+        }
+    }
+    for (const DecodedInstruction& instruction : target.instructions) {
+        if (instruction.width == kHalf && (instruction.fixedMask & ~instruction.fixedValue & ones) == 0) {
+            return;
+        }
+    }
+    target.longMask = ones;
+}
+
 } // namespace
 
 const TargetRegister* registerNamed(const QemuTarget& target, const std::string& name) {
@@ -245,7 +275,7 @@ QemuTarget qemuTarget(const LoadedCpu& cpu, const std::optional<ptasm::System>& 
     std::vector<std::string> traps;
     std::set<std::string> names;
     for (const DecodedInstruction& instruction : target.instructions) {
-        target.insnBits = instruction.width;
+        target.insnBits = std::max(target.insnBits, instruction.width);
         target.maxDelay = std::max(target.maxDelay, instruction.encoding->delaySlot);
         target.privileged = target.privileged || instruction.encoding->privileged.has_value();
         const std::optional<std::string>& semantics = instruction.encoding->semantics;
@@ -259,7 +289,12 @@ QemuTarget qemuTarget(const LoadedCpu& cpu, const std::optional<ptasm::System>& 
             collectNames(statement, names);
         }
     }
+    lengthRule(target);
     for (TargetRegister& reg : target.registers) {
+        // RISC-V's misa says C when the model has 16-bit instructions.
+        if (reg.name == "misa" && target.shortBits != 0) {
+            reg.reset |= 1U << 2U;
+        }
         reg.named = names.contains(upper(reg.name));
     }
     gdbLayout(target, machine, problems);

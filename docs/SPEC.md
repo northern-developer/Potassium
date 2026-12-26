@@ -28,7 +28,7 @@ ptasm --list-machines
 | Option | Meaning | Default |
 |---|---|---|
 | [SPEC-CLI-1] `source` | Source file to assemble. | required (except `-I`) |
-| [SPEC-CLI-2] `-m`, `--machine` | machine file: a bare name is looked up as `<name>.json` (`.json` appended if missing) in `$PTASM_MACHINES`, then the installed `share/ptasm/machines` beside the binary's `bin/`, then the source tree's `machines/`; the first folder that has it wins. Anything containing `/`, or absolute, is used as a path. `ptasm-settings` names the settings file, never a machine. | required, unless the settings file gives a default (§1.1) |
+| [SPEC-CLI-2] `-m`, `--machine` | machine file: a bare name is looked up as `<name>.json` (`.json` appended if missing) in `$PTASM_MACHINES`, then the installed `share/ptasm/machines` beside the binary's `bin/`, then, in a development build only, the source tree's `machines/` (a release build, the `release` preset, leaves that folder out, so its binaries hold no path of the machine that built them); the first folder that has it wins. Anything containing `/`, or absolute, is used as a path. `ptasm-settings` names the settings file, never a machine. | required, unless the settings file gives a default (§1.1) |
 | [SPEC-CLI-3] `--model NAME` | Apply the machine file's model `NAME` in place of its `defaultModel` (§6.1); the file's `cpuName` applies its globals alone. An instruction from a model not applied is then unknown, as with GCC's and LLVM's `-mcpu`. A name that is neither a model nor the `cpuName` is an error; `--model default` is the `defaultModel` itself. | the file's `defaultModel` |
 | [SPEC-CLI-4] `-f`, `--format` | `bin`, `hex`, `srec` or `elf` (§8). | required to assemble, unless the settings file gives a default (§1.1) |
 | [SPEC-CLI-5] `-o`, `--output` | Output file; `-` for stdout. | the source path with its extension replaced: `.bin`, `.hex`, `.srec`, or `.o` for `elf` |
@@ -55,7 +55,7 @@ ptasm --list-machines
 | [SPEC-CLI-23] `--include-dir DIR` | Where `.include` (§4.3) looks for a file after the current directory, in the order given; GNU as's `-I`, which is `--isa` here. Repeatable. `--no-include-dir` undoes a default (§1.1). | -- |
 | [SPEC-CLI-24] `-MD` | Also write a make rule naming the files the run read: `output: source machine-file included-machine-files... included-sources...` (the machine file's `include`s, §6.1; then each file `.include` read, §4.3), spaces and `#` escaped with `\`, `$` as `$$`. Written only when the output is. `--no-MD` undoes a default (§1.1). | off |
 | [SPEC-CLI-25] `-MF path` | With `-MD`: the rule's file; `-` for stdout. Without `-MD` it is an error, and `-MD` with `-o -` needs it. | the output's path with its extension replaced by `.d` |
-| [SPEC-CLI-26] `--list-machines` | Print each folder a bare `-m` name is looked up in, in order (`$PTASM_MACHINES` if set, the installed folder, the source tree's), marked "(not found)" if missing, then the machine files in it (those with a `cpuName`, after their includes are merged, §6.1), each with its `cpuName`; a name an earlier folder already has is marked "(shadowed by ...)". Then exit; no source needed. | -- |
+| [SPEC-CLI-26] `--list-machines` | Print each folder a bare `-m` name is looked up in, in order (`$PTASM_MACHINES` if set, the installed folder, the source tree's in a development build), marked "(not found)" if missing, then the machine files in it (those with a `cpuName`, after their includes are merged, §6.1), each with its `cpuName`; a name an earlier folder already has is marked "(shadowed by ...)". Then exit; no source needed. | -- |
 | [SPEC-CLI-42] `--fatal-warnings` | Every warning is an error: nothing is written and the run exits 1 (§9.1). With `-w` it is an error. `--no-fatal-warnings` undoes a default (§1.1). | off |
 | `--no-settings` | Read no settings file, as when `-m` is given (§1.1). | off |
 | `--show-defaults` | Print the settings file a run without `-m` reads, its hash and each default, then exit (§1.1). | -- |
@@ -389,8 +389,9 @@ dotted directive is the error "unknown directive '.name'".
 | [SPEC-DIR-31] a machine file's flag directive (`.nodelay` on OR1K) | Sets that flag in the ELF header's `e_flags` (`elf.flags`, §6.2, plan 0.2:E4.A11); takes nothing. |
 | [SPEC-DIR-32] `.attribute tag, value` | A build attribute (plan 0.2:E2.T2): the tag by its name in the machine file's `elf.attributes` (§6.2) or its number, the value a number or a string. Written as GNU as writes them (§8.4). |
 | [SPEC-DIR-33] `.option pic`, `.option nopic` | Position-independent code from this line on, or not (plan 0.2:E2.A5): what a pseudo-instruction's `isPic()` tests (§6.11), as RISC-V's GNU as and llvm-mc read it; GCC's `-fPIC` output starts with `.option pic`. |
-| [SPEC-DIR-34] `.option norelax` | Accepted: ptasm asks for no linker relaxation anyway. Any other `.option` than these and `push` and `pop` is an error. |
-| [SPEC-DIR-47] `.option push`, `.option pop` | `push` saves the state of `.option pic`/`nopic` (`--pic`'s, if the source hasn't set one); `pop` restores the last state saved, from the next line (plan 0.3:E7.A2), as GNU as and llvm-mc read them. A `pop` with nothing saved is the error ".option pop with no .option push", their words; a `push` never popped is not an error. |
+| [SPEC-DIR-34] `.option norelax` | Accepted: ptasm asks for no linker relaxation anyway. Any other `.option` than these, `rvc`, `norvc`, `push` and `pop` is an error. |
+| [SPEC-DIR-47] `.option push`, `.option pop` | `push` saves the state of `.option pic`/`nopic` (`--pic`'s, if the source hasn't set one) and of `.option rvc`/`norvc`; `pop` restores the last state saved, from the next line (plan 0.3:E7.A2), as GNU as and llvm-mc read them. A `pop` with nothing saved is the error ".option pop with no .option push", their words; a `push` never popped is not an error. |
+| [SPEC-DIR-49] `.option norvc`, `.option rvc` | Where compressed forms are on (SPEC-MF-100, RV32I's model `c`), `norvc` writes each following instruction as its 32-bit form, and `rvc` compresses again, the default. A compressed instruction written as such stays compressed. `.option rvc` with no compressed forms is an error. |
 | [SPEC-DIR-35] `.set name, . + 0` | GCC's anchors: a label at this point, as GNU as makes it, so it may be used before. |
 | [SPEC-DIR-36] `.include "file"` | The file's lines, read in place after this one (plan 0.2:E2.A7), as GNU as and llvm-mc read them: the path as written, from the current directory, then in each `--include-dir` (§1) in order -- never from the including file's directory. An included file may include others; one that includes itself, or one not found, is an error at the `.include` line. Messages name the included file and its own line (§9.1), the listing shows its lines after the `.include`, and with `-g` the line table names it (§8.4). |
 | [SPEC-DIR-37] `.file "name"` | An ELF `STT_FILE` symbol. DWARF's numbered `.file 1 "name"` and `.loc`, which GCC's and clang's `-g` write, aren't read yet: a line holding either is the error "GCC's -g line directives (.file N, .loc) aren't read". |
@@ -647,6 +648,8 @@ them.
 | Key | Meaning |
 |---|---|
 | [SPEC-MF-48] `build` | `con`, `set`, or an operand kind: `reg`, `imm`, `addr`, `pcrel`, `scl`. |
+| [SPEC-MF-99] `class` | A `reg` field's register class (plan 0.3:E20.T29): a name in the top-level `classes`, an object of name to a list of general registers (by any of their names, or `R<n>`); a model may add `classes`. Only a register of the class fits, else an error names the class and its registers; the field holds the low bits of the register's number, so no two of the class may share them. `--dump-forms` gives the field's `class`. |
+| [SPEC-MF-100] `same`, `nonzero` | `same`, on an instruction with `operands` (as for `becomes`), `format`, `set` and `from`: an encoded form that means what another instruction does, written as `becomes` text (`"ADDI rd, rd, imm"`); a list's first entry gives the semantics. They are the base form's, each of its fields renamed to this form's field for that operand, or to the constant; `pc.next` uses this form's size. A memory operand is one of `operands` (`at:[reg + imm]`, or `at:[x2 + imm]` for one fixed register), used whole (`"LW rd, at"`); a register the form names is that constant. Brackets in `same` (`"JALR R0, [rs1 + 0]"`) match the base's memory form. `forms` adds further forms, each with its own `sem`, which `same` leaves alone (RISC-V's `c.nop 1`). An instruction matching one of a form's `same` entries is written as that form: the same mnemonic, a name used twice the same operand, a constant equal, each register in its class, each number fitting its field, no `nonzero` or `hint` field 0; an operation that commutes matches either way round, and of two forms the one with fewer fixed operands wins. A number is what is known on that line (a literal, an earlier `.equ`, a pseudo-instruction's `%hi` or `%lo` of one). As llvm-mc: GNU as compresses less, by spelling. A jump or branch is compressed only to a bare label of its section that it reaches; to anything else (a number, `label+2`, `.+4`, a global label, another file) it takes the 32-bit form. One written compressed takes the 32-bit form for a label it can't reach, and keeps a number. No instruction of a pseudo-instruction's sequence that one relocation covers (`call`, `tail`) is compressed. Code alignment then pads as llvm-mc does. This needs no linker relaxation. `hint`, on such a form or an override, lists the operand fields that, at 0, make it a HINT: it assembles when written and decodes; `--dump-forms` gives it. On an `imm` field, `"unsigned": true` takes no negative number (`"signed": false` means what leaving `signed` out does: either reading fits, §6.3; both `signed` and `unsigned` true is a load error), and `signedFrom`, on a signed one, is a width N: the operand is 0 to 2^N - 1 and must equal the field's value sign-extended to N bits (RISC-V's `c.lui`). `nonzero` lists `reg` and `imm` fields that must not be 0: a line giving 0 is an error; `--dump-forms` lists them, and `ptsim` refuses such a form for now. |
 | [SPEC-MF-49] `bits` | Width, 1-64. |
 | [SPEC-MF-50] `lsb` | The instruction bit holding the field's least significant bit (§7.1). |
 | [SPEC-MF-51] `valueLsb` | The first bit of the value taken into the field. Optional, default 0. |
@@ -1162,7 +1165,9 @@ step limit, then checks the program's `; expect: R10 = 5` and
 `; expect: mem32[0x100] = 5` comments. A shift by the width or more,
 an undefined value (a division by zero) written or tested, an
 instruction that doesn't decode, or two mnemonics with the same bits
-are failures. Forms of one instruction with the same bits (`LUI`'s
+are failures. A program that needs a model other than the machine
+file's default names it in a comment, `; model: virt`, and is assembled
+and decoded with `--model` (plan 0.3:E20.T28). Forms of one instruction with the same bits (`LUI`'s
 `imm` and `%hi`) are all run, and must agree. [SPEC-SEM-18] `tests/semantics/qemu_check.py`
 runs the same programs under QEMU's system emulator and compares every
 register, the flags and every byte stored with the tester's (ctest
@@ -1404,7 +1409,10 @@ jump's address then being the PC saved.
 "allow"}` (the default), or `{"trap": exception}` for a CPU that traps a
 misaligned access, or `{"load": ..., "store": ...}`, each of those, when
 a load and a store raise different exceptions. `models`, by the machine file's model names, may give
-each model its own `reset` values (by register) and `memory`.
+each model its own `reset` values (by register) and `memory`. Only the
+applied model's entry counts (`--model`, a board's `model`, else the
+file's `defaultModel`): its `reset` replaces the register's own value, and
+its `memory` the file's. A base model's entry isn't inherited.
 
 [SPEC-SYS-8] **RISC-V's forms**: an exception's `vector` may be a
 register or field, read in place (`"mtvec.BASE"`: mtvec with its low two
@@ -1578,7 +1586,7 @@ ptasm 0.2.5 (g6b626a0c1d2e); machine RV32I (model bare-metal) sha256:3f9a1c2e5b7
 ```
 
 ptasm's version; the commit its source was at when it was built
-(`g` and 12 hex digits; `unknown` when built outside git); the
+(`g` and 12 hex digits; outside git, the release its source tree's `RELEASE` file names, else `unknown`); the
 machine's `cpuName`; the model applied, when the file has models
 (§6.1); and the first 16 hex digits of the SHA-256 of the machine as
 loaded, its includes merged and its model applied: of `ptasm
@@ -1828,6 +1836,7 @@ number, where it has one (§6.1); for a part of another register,
 `delaySlot` (§6.10), `semantics` (§6.9, in ptasm's standard spelling;
 `null` without), `facts`, and either `fields`, `set` and `operands`,
 or, for a form the machine file gives as fixed `bytes` (§6.7), `bytes`.
+A form with `nonzero` fields (SPEC-MF-100) lists them as `nonzero`.
 
 [SPEC-OUT-11] **A form's fields:** `fields` maps each field of its
 format to its `build` (§6.3), `signed`, `pieces` (each `bits`, `lsb`,

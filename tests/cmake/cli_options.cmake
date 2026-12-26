@@ -176,6 +176,8 @@ set(settings "${WORK}/settings")
 file(REMOVE_RECURSE "${settings}")
 file(MAKE_DIRECTORY "${settings}")
 file(WRITE "${settings}/ptasm-settings.json" "{\"kind\": \"settings\", \"schemaVersion\": 2, \"defaults\": {\"machine\": \"SAP-1\", \"format\": \"bin\"}}\n")
+# The machine beside the settings: the source tree's folder may not be searched.
+file(COPY "${MACHINES}/SAP-1.json" DESTINATION "${settings}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E env "PTASM_MACHINES=${settings}" "${PTASM}" "${source}" -o "${WORK}/settings.bin"
                 RESULT_VARIABLE result ERROR_VARIABLE err)
 if(NOT result EQUAL 0)

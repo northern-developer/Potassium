@@ -67,6 +67,7 @@ public:
 		std::optional<int64_t> most;   // pad only if it takes at most this
 		std::optional<uint8_t> fill;   // the padding byte; none: zeros, or NOPs in code
 		bool nops = false;             // in code, with the machine file's NOPs
+		bool compressed = false;       // .option rvc is on here (plan 0.3:E20.T106)
 		size_t line{};
 		// A .SPACE whose size isn't known in pass 1 (plan 0.2:E2.A2): its
 		// size, evaluated at each reflow; `alignment` is unused then.

@@ -22,11 +22,15 @@ first release, 0.3.1: none of its defects has been published yet.
 - **Undefined behaviour**: a memory error while ptasm runs. It can crash
   ptasm or, in principle, change its output.
 - **Build**: building ptasm itself; its output is unaffected.
+- **Script**: a script installed with ptasm does harm outside ptasm's own
+  files; ptasm's output is unaffected.
 
 ## Summary
 
 | ID | Kind | Affects | Fixed in | Defect |
 |---|---|---|---|---|
+| KD-15 | Diagnostic | 0.3.3 | 0.3.4 | `ptsim qemu` took a target name C can't use |
+| KD-14 | Script | 0.3.3 | 0.3.4 | `register_qemu.py` replaced a QEMU target of the same name |
 | KD-13 | Build | 0.1.1 - 0.2.5 | 0.3.1 | Tests failed under CMake 3.x, though ptasm asks only for 3.24 |
 | KD-12 | Wrong output | 0.2.3 - 0.2.4 | 0.2.5 | `.ADDR` of a constant outside the address range, on a CPU with 1-byte address slots |
 | KD-11 | Wrong output | 0.1.1 - 0.2.3 | 0.2.4 | Code before any section directive, then `.text`, made two sections |
@@ -42,6 +46,26 @@ first release, 0.3.1: none of its defects has been published yet.
 | KD-1 | Diagnostic | 0.1.1 | 0.1.2 | Source that isn't valid UTF-8: no line or column |
 
 ## The defects
+
+### KD-15: `ptsim qemu` took a target name C can't use
+
+- **Kind**: diagnostic.
+- **Affects**: 0.3.3. **Fixed in**: 0.3.4.
+- **What happened**: `--name 9x` or `a-b`, or a default from a `cpuName` with
+  such a character, wrote files whose C names aren't names: QEMU's build failed.
+- **Workaround**: `--name` with a letter first, then letters, digits or `_`.
+
+### KD-14: `register_qemu.py` replaced a QEMU target of the same name
+
+- **Kind**: script.
+- **Affects**: 0.3.3. **Fixed in**: 0.3.4.
+- **What happened**: with a NAME that is a folder of QEMU's `target/` or `hw/`
+  (`riscv`, `arm`), the script wrote ptsim's files over it and removed the rest.
+  With one that only names other files of QEMU's (`riscv64`, `x86_64`), it
+  replaced their `configs/` files; with `power`, a file of `gdbstub/gdb-xml/`.
+- **How to tell**: `git status` in the QEMU tree shows changed or deleted files.
+- **Workaround**: a NAME QEMU doesn't use; restore the tree with
+  `git checkout target hw configs gdbstub`.
 
 ### KD-13: Tests failed under CMake 3.x, though ptasm asks only for 3.24
 

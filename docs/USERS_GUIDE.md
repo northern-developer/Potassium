@@ -436,6 +436,126 @@ RV32I's (`tests/ptsim/qemu_model.py`; QEMU 11.1).
 Your machine file's `debug.gdb` gives the target its GDB registers, so
 `-s -S` lets GDB or LLDB attach as they would to any QEMU target.
 
+## Running the target in Renode
+
+`ptsim renode` writes your CPU for Renode, the emulator whose CPUs are
+a small C# class over a translation library (tlib). The library is built
+inside a Renode source tree, as the project's own check does for RV32I
+(`tests/ptsim/renode_run.py`; Renode 1.17.0). It takes a 32-bit CPU with
+no delay slot and no `previousPc` register, and says so when yours has
+one.
+
+1. **Write the target.** `ptsim renode -m MACHINE -o DIR [--name NAME]
+   [--model M]` writes tlib's files, `insns.decode` and the CPU's class,
+   `<Name>.cs`. The name is your CPU's `cpuName` in lower case with `a`
+   after it, or `--name NAME`. Give it a name Renode doesn't have: for
+   RV32I the example is `--name riscva`: Renode's own is `riscv`, and with the
+   `a` the two run side by side.
+2. **Build its library.** `register_renode.py [--jobs N] [--decodetree
+   PATH] RENODE_SOURCE DIR NAME RENODE`, installed in `share/ptasm/`
+   beside `register_qemu.py` (in ptasm's source tree,
+   `scripts/register_renode.py`):
+   - `--jobs N` is the number of compile jobs (2 unless given);
+   - `--decodetree PATH` is QEMU's `scripts/decodetree.py`, which turns
+     `insns.decode` into C (else `$PTASM_QEMU_SOURCE`'s copy);
+   - `RENODE_SOURCE` is Renode's source tree at the version above, with
+     its submodules;
+   - `DIR` and `NAME` are step 1's folder and name;
+   - `RENODE` is Renode's launcher, whose `platform-lib/linux-x64/` gets
+     the library, `translate-NAME-le.so`.
+
+   It copies the files to `Cores/tlib/arch/NAME/` and adds NAME to
+   tlib's list. A second run changes nothing but a library whose sources
+   changed, and a Renode whose lists have moved on stops it, naming the
+   file. It needs Python 3, `cmake` and a C compiler.
+3. **Run a program.** In a Renode script, load the class, make the
+   machine from a platform with memory and your CPU, load the program and
+   run it:
+
+   ```
+   include @Riscva.cs
+   mach create "run"
+   machine LoadPlatformDescription @run.repl
+   sysbus LoadELF @prog.elf
+   emulation RunFor "0.001"
+   sysbus.cpu GetRegister 10
+   ```
+
+   with `run.repl` as
+
+   ```
+   mem: Memory.MappedMemory @ sysbus 0x80000000
+       size: 0x10000
+
+   cpu: CPU.Riscva @ sysbus
+       cpuType: "rv32i"
+   ```
+
+   The CPU class is the name `<Name>.cs` has, here `CPU.Riscva`. The ELF
+   comes from `ptasm` and your linker, as for QEMU.
+
+The class exposes the registers `R0` to `R31` and `PC` to `GetRegister`.
+Not there yet: interrupts and a full platform (UART, timers and the rest
+are yours to add as Renode's own models).
+
+**Debugging.** With `debug.gdb` in your machine file, the class gives
+Renode's GDB server that register list, as `ptsim qemu` does for QEMU's: the
+same names (the ABI names for RV32I), order, widths and types. Add
+`machine StartGdbServer 3333 true` to the script, after the program is
+loaded, and connect LLDB (`gdb-remote 3333`) or GDB (`target remote
+127.0.0.1:3333`): they break by line, step, backtrace and read each
+register by name. Renode's stop replies trouble LLDB (it sends some no one
+asked for); `tests/debug/debug_session.py`'s `AckProxy` shows a way
+around. A `debug.gdb` register other than the general ones and the PC is
+an error for now.
+
+## Running a board in Renode
+
+`ptbsp` also writes `board.repl`, the board as a Renode platform
+description, beside `link.ld` (for RV32I's boards; a processor Renode has
+no CPU for gets none). The program you build for the board with ptbsp's
+start-up code and linker script then runs in Renode as it does in QEMU:
+
+```
+ptbsp --board riscv-virt -o out
+ptasm out/start.asm -m RV32I --include-dir out -f elf -o out/start.o
+ptasm main.asm -m RV32I --include-dir out -f elf -o out/main.o
+riscv64-unknown-elf-ld -melf32lriscv -T out/link.ld out/start.o out/main.o -o out/program.elf
+```
+
+and, in a Renode script (Renode 1.17.0):
+
+```
+mach create "run"
+machine LoadPlatformDescription @out/board.repl
+sysbus LoadELF @out/program.elf
+sysbus.uart0 CreateFileBackend @out/uart.txt true
+emulation RunFor "0.5"
+```
+
+- The platform has the board's memory, its devices at their addresses and
+  its interrupts wired as the board file says (the UART to the PLIC's
+  line 10, the CLINT and PLIC to the CPU's inputs), and Renode's own
+  `RiscV32` as the CPU, with the extensions the machine file's model has.
+- **The end of a run.** Renode has no model of the board's stop device
+  (`sifive_test`), so `board.repl` has a small Python peripheral there. When
+  the program ends, Renode's log has one line, `test: ptbsp exit status N`,
+  with the status the program returned: `0` for a pass. Renode itself keeps
+  running until `RunFor` is over.
+- **`--renode-cpu NAME`** names another CPU class, such as one `ptsim
+  renode` generated (`Riscva`; see "Running the target in Renode"); the
+  script must `include` its `.cs` file first. The CPU then has a
+  `cpuType` alone, since the generated class has no other property; that
+  class has no interrupts yet, so the board's interrupt programs don't run
+  on it.
+- **A device of your own** needs a `renode` entry in its type in
+  `devices.json`: the Renode peripheral's `type`, how each interrupt
+  `outputs` connects (Renode's GPIO name or index) and the `props` it is
+  written with. A `props` value of `$size` or `$<property>` takes the
+  device's size or one of its properties. A device whose type has no entry
+  gets a warning that names it, and `board.repl` is left out; the other files
+  are written as before.
+
 ## Building on another machine file
 
 When a CPU extends another, its machine file can include the other's
@@ -484,6 +604,20 @@ MYCPU-M` lists every instruction with the file and model it came from,
 and `ptasm --dump-machine -m MYCPU-M` prints the file as ptasm sees it.
 
 The full rules are in `docs/SPEC.md` §6.1.
+
+## Short encodings: classes, `same`, `nonzero`, `hint`
+
+RV32I's `c` model is written with these.
+
+- **A register class** limits a `reg` field: `"classes": {"GPRC": ["x8", ..., "x15"]}`, then
+  `"class": "GPRC"` on the field. It holds the low bits of the register's number.
+- **`same`** gives a form with its own encoding another instruction's meaning:
+  `"C.ADDI": {"operands": "rd:reg, imm:imm", "same": "ADDI rd, rd, imm", "format": ..., "from": ...}`.
+  A memory operand is one operand, used whole: `"operands": "rd:reg, at:[reg + imm]", "same": "LW rd, at"`.
+- **`nonzero`** lists fields that must not be 0; **`hint`** lists those that, at 0, make the form a
+  HINT, which still assembles.
+- On an `imm` field, `"unsigned": true` takes no negative number (not with `"signed": true`), and `"signedFrom": 20` (on a signed
+  one) takes a 20-bit number equal to the field's sign-extended value.
 
 ## Addressing modes, for machine file authors
 
@@ -749,6 +883,11 @@ The block needs `elfClass` and `relocations`. AMD64's, for example:
   names, values and directives from what your CPU's GNU assembler (or
   llvm-mc) writes: OR1K's sets `EF_OR1K_NODELAY` for `.nodelay`.
   Without `flags`, `e_flags` is 0.
+
+With RV32I's model `c` (`--model c`), ptasm writes each instruction in
+its compressed form where one fits, as llvm-mc does, so the code is
+smaller. `.option norvc` turns that off from that line on, `.option rvc`
+turns it on again, and `.option push` and `pop` save and restore it.
 
 An operand can be one label plus or minus constants (`msg + 4`); the
 constants become the relocation's addend. A difference of two labels

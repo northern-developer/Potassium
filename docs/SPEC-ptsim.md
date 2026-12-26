@@ -19,6 +19,7 @@ GPL-2.0, so the files can be built into QEMU.)
 ```
 ptsim qemu -m MACHINE [--model NAME] [--board BOARD] -o DIR [options]
 ptsim qemu --board BOARD -o DIR [options]
+ptsim renode -m MACHINE -o DIR [--name NAME] [--model NAME] [options]
 ptsim --version
 ptsim --help
 ```
@@ -33,7 +34,8 @@ a path), and `--model NAME` applies one of its models, as `ptasm`'s does.
 `--board BOARD`, a board file found as `ptbsp`'s, is checked as `ptbsp`
 checks it; it names its machine file (and model), which is `MACHINE` when
 `-m` isn't given, and must be `MACHINE` when it is (plan 0.3:E18.T62's
-N7). One of the two is needed, and `--model` needs `-m`. The files are
+N7); the board's model is applied either way, unless `--model` gives
+another. One of the two is needed, and `--model` needs `-m`. The files are
 checked first; with any error (a warning too, with `--fatal-warnings`)
 nothing is written and the run exits 1. `--diagnostics-format` and
 `--fatal-warnings` are `ptasm`'s. Otherwise `DIR`, the target's
@@ -46,10 +48,34 @@ name, and the run exits 0.
 `--board`, `board/` (§5), which go elsewhere in QEMU's tree. `--name NAME` is the target's
 name, QEMU's `target/NAME` and `qemu-system-NAME`, from which the files'
 C names are made; by default it is the machine file's `cpuName` in lower
-case with `a` after it: OR1K's target is `or1ka`. The files are made
+case with `a` after it: OR1K's target is `or1ka`. A name is a letter, then
+letters, digits or `_`, since C names begin with it; any other, given or by
+default, is an error, and nothing is written. The files are made
 from templates, each `@KEY@` marker filled once, in one pass; a key two
 parts of ptsim both make, a file made twice, or a marker no part fills
 is an error, and nothing is written (plan 0.3:E18.T62's F7).
+
+[SPEC-SIM-25] `ptsim renode -m MACHINE -o DIR [--name NAME] [--model NAME]`
+writes a Renode target (plan 0.3:E19.T25) from the machine file, found and
+modelled as for `qemu`, with `ptasm`'s `--diagnostics-format` and
+`--fatal-warnings`. `--name NAME` is tlib's name for it, `arch/NAME` and
+`translate-NAME-le.so`; by default it is the machine file's `cpuName` in
+lower case with `a` after it, as for `qemu` (RV32I's is `rv32ia`; the tests pass `--name riscva`). `DIR`
+gets the files of tlib's `arch/<name>/` (Renode's translation library):
+`cpu.h`, `cpu_registers.c`, `cpu_registers.h`, `translate.c`, `helper.c`,
+`helper.h`, `op_helper.c`, `arch_callbacks.c`, `arch_callbacks.h`,
+`arch_exports.c` and `arch_exports.h`; `insns.decode`, the decoder's
+description, which QEMU's `decodetree.py` turns into C when the library is
+built; and `<Name>.cs`, the CPU's C# class (`Riscva.cs`), a
+`TranslationCPU` whose `Architecture` is the target's name. The class
+exposes the registers `R0` to `R31` and `PC`; others, and interrupts, come
+later. `ptsim` writes no board and no platform. A machine file `ptsim
+renode` can't write for is an error, and nothing is written: one with a
+delay slot or a `previousPc` register (not written yet), a big-endian CPU
+(its library is built little-endian only for now), or a CPU that isn't 32
+bits. The name is as SPEC-SIM-9 has it. `scripts/register_renode.py` puts the files into a Renode
+source tree and builds the library; an `arch/NAME` that `ptsim` didn't write,
+as Renode's own CPUs' are, stops it with nothing changed.
 
 [SPEC-SIM-2] `--version` prints `ptsim` and its version, the same as
 `ptasm`'s, and `-h`/`--help` the usage; each then exits 0. A subcommand
@@ -92,13 +118,22 @@ by `n`.
 
 [SPEC-SIM-6] **The header**: a comment naming the machine file and
 `ptsim`, the licence lines of SPEC-SIM-8, and the instruction width.
+A CPU with two widths has a file for each: the wider as `insns.decode`,
+the narrower as `insns16.decode`. Patterns of which one covers another
+are a group, the more specific first.
 
 [SPEC-SIM-7] **What can't be decoded is an error**, naming the
 instruction and form, and nothing is written: a form written as
 `bytes` (its reserved bits aren't known; write it with fields and
-reserved ranges), a form of another width than the first (decodetree's
-instructions are one width), an optional byte, or a field whose pieces
-leave a gap in its value.
+reserved ranges), an optional byte, a field whose pieces leave a gap in
+its value, or two widths whose length the first halfword doesn't give
+(it must hold bits that are all 1 in every 32-bit instruction, one of
+which each 16-bit instruction fixes to 0). A `nonzero` field's 0, and a
+register outside its field's class, are reserved: the instruction's
+translation refuses the word, and the decoder tries a wider pattern of
+its group, or calls it illegal. With two widths, only a 32-bit
+instruction's second halfword is fetched; an illegal instruction's saved
+bits are its own 16 or 32; and `misa`, if the system file has it, says C.
 
 ## 3. The translator
 
@@ -134,7 +169,8 @@ doesn't translate, or doesn't at the width used (`rotr.17`); `$n` and
 `ea(n)`; `halt()`; a `helper(...)` other than `wfi` (nothing: the CPU
 has no interrupt inputs to wait for) and `fence_i` (ends the block, so
 the next instruction is translated afresh); a target whose registers
-aren't 32 bits, or whose instructions aren't 16 or 32. A register's field
+aren't 32 bits, or whose instructions aren't 16 or 32; with two
+widths, a `previousPc` register. A register's field
 (`SR.SM`) is read and written in place, the write committed with the
 other register writes.
 
@@ -175,6 +211,19 @@ a flags register (its fields from the system file, else its flags), and
 with `debug.gdb`'s `architecture` as its architecture (`gdb_arch_name`).
 A `debug.gdb` register `ptsim` doesn't keep whole (a part of another) is
 an error.
+
+[SPEC-SIM-26] **Debugging in Renode** (plan 0.3:E19.T26): with the machine
+file's `debug.gdb` (SPEC-SIM-22), `<Name>.cs`'s `GDBFeatures` is that
+feature, which Renode's GDB server offers a debugger as its `target.xml`
+(`qXfer:features:read`): the same feature name, and each register's name,
+width and type, in the same order, as the QEMU model's `gdb-xml` file (one
+list, `QemuTarget::gdb`, writes both), each with the number the class gives
+it (`R0` to `R31` as 0 to 31, the PC as 32); `GDBArchitecture` is
+`debug.gdb`'s `architecture`. Without `debug.gdb` the class has no feature
+and its architecture is its name. A `debug.gdb` register that is neither a
+general register nor the PC is an error: the class has no other. LLDB and GDB
+break by line, step, backtrace and read every register by its name on the
+generated CPU.
 
 ## 5. QEMU's configuration and the board
 

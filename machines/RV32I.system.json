@@ -74,5 +74,9 @@
     "save": { "mepc": "pc", "mcause.Code": "number", "mcause.Interrupt": "interrupt", "mtval": "address", "mstatus.MPIE": "mstatus.MIE", "mstatus.MPP": "priv" },
     "set": { "mstatus.MIE": 0, "priv": 3 }
   },
-  "memory": { "misaligned": "allow" }
+  "memory": { "misaligned": "allow" },
+  "models": {
+    "ibex": { "reset": { "misa": "0x40101104", "mstatus": "0x80", "mtvec": "0x1", "marchid": "0x16", "tdata1": "0x28001000", "dcsr": "0x40000003" } },
+    "virt": { "reset": { "misa": "0x40141104" } }
+  }
 }

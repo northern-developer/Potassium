@@ -5,7 +5,7 @@
 # register "rN" into "<prefix>N" (RISC-V's GAS takes x10, not r10).
 #
 # -D PTASM, CONFIG, SOURCE, AS, AS_FLAGS (a ;-list), OBJCOPY, WORK; and
-# REGISTER_PREFIX, optional. With GENERATOR (tests/isa_random.py),
+# REGISTER_PREFIX and MODEL (ptasm's --model), optional. With GENERATOR (tests/isa_random.py),
 # PYTHON and SEED (a number, or "random"), SOURCE is generated first
 # (0.2:E9.T2), with the pseudo-instructions (0.2:E5.A9), and a failure
 # names the seed and the offset map.
@@ -45,7 +45,11 @@ file(WRITE "${WORK}/gas.s" "${text}")
 
 run_or_fail("GNU as" "${AS}" ${AS_FLAGS} "${WORK}/gas.s" -o "${WORK}/gas.o")
 run_or_fail("objcopy" "${OBJCOPY}" -O binary -j .text "${WORK}/gas.o" "${WORK}/gas.bin")
-execute_process(COMMAND "${PTASM}" "${SOURCE}" -m "${CONFIG}" -f bin -o "${WORK}/ptasm.bin"
+set(model "")
+if(MODEL)
+    set(model --model "${MODEL}")
+endif()
+execute_process(COMMAND "${PTASM}" "${SOURCE}" -m "${CONFIG}" ${model} -f bin -o "${WORK}/ptasm.bin"
                 RESULT_VARIABLE result ERROR_VARIABLE errors)
 if(NOT result EQUAL 0 OR NOT errors STREQUAL "")
     message(FATAL_ERROR "${context}ptasm failed or warned (${result}):\n${errors}")

@@ -98,6 +98,55 @@ foreach(name IN LISTS expected_files)
     endforeach()
 endforeach()
 
+# ptsim renode (plan 0.3:E19.T25): the usage, and tlib's target for RV32I
+# as recorded, file by file (regenerate with the real ptsim: `ptsim renode
+# -m RV32I --name riscva -o tests/ptsim/golden/renode`).
+ptsim(0 renode --help)
+has("--name" "${out}" "ptsim renode --help")
+ptsim(106 renode -o "${WORK}/none")
+ptsim(0 renode -m RV32I --name riscva -o "${WORK}/riscva-tlib")
+file(GLOB_RECURSE expected_files RELATIVE "${GOLDEN}/renode" "${GOLDEN}/renode/*")
+file(GLOB_RECURSE written_files RELATIVE "${WORK}/riscva-tlib" "${WORK}/riscva-tlib/*")
+list(SORT expected_files)
+list(SORT written_files)
+if(NOT written_files STREQUAL expected_files)
+    message(FATAL_ERROR "ptsim renode -m RV32I wrote ${written_files}; ${GOLDEN}/renode holds ${expected_files}")
+endif()
+foreach(name IN LISTS expected_files)
+    file(READ "${WORK}/riscva-tlib/${name}" written)
+    file(READ "${GOLDEN}/renode/${name}" expected)
+    if(NOT written STREQUAL expected)
+        message(FATAL_ERROR "ptsim renode -m RV32I --name riscva: ${name} differs from ${GOLDEN}/renode/${name}:\n${written}")
+    endif()
+endforeach()
+ptsim(0 renode -m RV32I -o "${WORK}/rv32ia-tlib")
+if(NOT EXISTS "${WORK}/rv32ia-tlib/translate.c")
+    message(FATAL_ERROR "ptsim renode -m RV32I: no translate.c")
+endif()
+# A delay slot isn't written for tlib yet: nothing is written.
+ptsim(1 renode -m OR1K -o "${WORK}/or1k-tlib")
+has("delay slot" "${err}" "ptsim renode -m OR1K")
+
+# SPEC-SYS-7: with -m naming the board's machine, the model is still the
+# board's (virt: M and C, two decoders), unless --model gives another.
+ptsim(0 qemu -m RV32I --board riscv-virt --name same -o "${WORK}/model-m")
+ptsim(0 qemu --board riscv-virt --name same -o "${WORK}/model-board")
+file(GLOB_RECURSE with_m RELATIVE "${WORK}/model-m" "${WORK}/model-m/*")
+file(GLOB_RECURSE board_only RELATIVE "${WORK}/model-board" "${WORK}/model-board/*")
+if(NOT with_m STREQUAL board_only OR NOT "insns16.decode" IN_LIST with_m)
+    message(FATAL_ERROR "ptsim qemu -m RV32I --board riscv-virt wrote ${with_m}; without -m, ${board_only}")
+endif()
+foreach(name IN LISTS with_m)
+    file(READ "${WORK}/model-m/${name}" one)
+    file(READ "${WORK}/model-board/${name}" other)
+    if(NOT one STREQUAL other)
+        message(FATAL_ERROR "ptsim qemu --board riscv-virt: ${name} differs from the run with -m RV32I")
+    endif()
+endforeach()
+ptsim(0 qemu -m RV32I --model bare-metal --board riscv-virt -o "${WORK}/model-given")
+if(EXISTS "${WORK}/model-given/insns16.decode")
+    message(FATAL_ERROR "ptsim qemu --model bare-metal --board riscv-virt: the board's model was applied")
+endif()
 # SPEC-SIM-19, SPEC-SIM-21: the board's reset address (plan 0.3:E18.T64), for
 # a CPU whose system file gives none: a property of the CPU the board sets.
 ptsim(0 qemu -m RV32I --board riscv-virt -o "${WORK}/riscv32a")
@@ -214,4 +263,85 @@ ptsim(1 qemu -m "${WORK}/bytes.json" -o "${WORK}/bytes")
 has("written as bytes" "${err}" "ptsim on a bytes form")
 if(EXISTS "${WORK}/bytes/insns.decode")
     message(FATAL_ERROR "ptsim wrote insns.decode for a machine file it can't decode")
+endif()
+
+# SPEC-SIM-7: a "nonzero" field's 0 is refused by the instruction's
+# translation, so the decoder calls the word illegal (plan 0.3:E20.T96).
+file(WRITE "${WORK}/nonzero.json" [=[{
+  "cpuName": "NONZERO",
+  "description": { "regCount": 2, "regBits": 32, "addressBits": 32, "byteOrder": "little" },
+  "fields": { "op": { "build": "set", "bits": 24, "lsb": 8 }, "n": { "build": "imm", "bits": 8, "lsb": 0 } },
+  "instructions": {
+    "STOP": { "forms": { "imm": { "size": 4, "fields": ["op", "n"], "set": { "op": "0x1" },
+                                  "from": { "n": "op1.num1" }, "nonzero": ["n"], "sem": "trap(stop)" } } }
+  }
+}]=])
+ptsim(0 qemu -m "${WORK}/nonzero.json" -o "${WORK}/nonzero")
+file(READ "${WORK}/nonzero/translate.c" refusing)
+has("if (a->n == 0) {\n        return false; /* reserved */" "${refusing}" "translate.c on nonzero")
+
+# SPEC-SIM-26: two instruction widths: a decoder for each, the length from
+# the first halfword, and misa's C (plan 0.3:E20.T96).
+ptsim(0 qemu -m "${MACHINES}/RV32I.json" --model virt --name riscv32a -o "${WORK}/rvc")
+file(READ "${WORK}/rvc/insns16.decode" short)
+has("# 16-bit instructions." "${short}" "insns16.decode's width")
+has("{\n  c_ebreak 1001 00000 00000 10\n  c_jalr 1001 c_rd:5 00000 10\n  c_add " "${short}" "insns16.decode's groups")
+file(READ "${WORK}/rvc/translate.c" mixed)
+has("if ((insn & 0x3) == 0x3) {" "${mixed}" "translate.c's length rule")
+has("if (!(ctx->len == 4 ? decode_insn32(ctx, insn) : decode_insn16(ctx, insn))) {" "${mixed}" "translate.c's decoders")
+has("base->pc_next += ctx->len;" "${mixed}" "translate.c's step")
+has("gpr(a->c_hi + 8)" "${mixed}" "translate.c's register class")
+file(READ "${WORK}/rvc/meson.build" meson)
+has("'--static-decode=decode_insn16', '--insnwidth=16'" "${meson}" "meson.build's 16-bit decoder")
+file(READ "${WORK}/rvc/cpu.c" rvc)
+has("env->reg_misa = 0x40141104u;" "${rvc}" "cpu.c's misa, the virt model's own")
+ptsim(0 qemu -m "${MACHINES}/RV32I.json" --model ibex --name riscv32i -o "${WORK}/ibex")
+file(READ "${WORK}/ibex/cpu.c" ibex)
+has("env->reg_misa = 0x40101104u;" "${ibex}" "cpu.c's misa, the ibex model's own")
+has("address = cpu_ldw_code_mmu(env, env->pc," "${rvc}" "cpu.c's illegal 16-bit instruction")
+
+# SPEC-SIM-7: two widths whose length the first halfword doesn't give;
+# nothing is written.
+file(WRITE "${WORK}/length.json" [=[{
+  "cpuName": "LENGTH",
+  "description": { "regCount": 2, "regBits": 32, "addressBits": 32, "byteOrder": "little" },
+  "fields": { "op": { "build": "set", "bits": 32, "lsb": 0 }, "short": { "build": "set", "bits": 16, "lsb": 0 } },
+  "instructions": {
+    "LONG": { "forms": { "": { "size": 4, "fields": ["op"], "set": { "op": "0x1" }, "sem": "trap(stop)" } } },
+    "SHRT": { "forms": { "": { "size": 2, "fields": ["short"], "set": { "short": "0x3" }, "sem": "trap(stop)" } } }
+  }
+}]=])
+ptsim(1 qemu -m "${WORK}/length.json" -o "${WORK}/length")
+has("can't tell an instruction's length from its first halfword" "${err}" "ptsim on two widths with no length rule")
+if(EXISTS "${WORK}/length")
+    message(FATAL_ERROR "ptsim wrote a target that can't tell its instructions' length")
+endif()
+
+# SPEC-SIM-25: tlib's library is built little-endian only; nothing is written
+# for a big-endian CPU (plan 0.3:E19.T109).
+file(READ "${WORK}/traps.json" big)
+string(REPLACE [["byteOrder": "little"]] [["byteOrder": "big"]] big "${big}")
+file(WRITE "${WORK}/big.json" "${big}")
+ptsim(1 renode -m "${WORK}/big.json" -o "${WORK}/big")
+has("ptsim renode writes little-endian CPUs only for now" "${err}" "ptsim renode on a big-endian CPU")
+if(EXISTS "${WORK}/big")
+    message(FATAL_ERROR "ptsim renode wrote a big-endian target")
+endif()
+
+# SPEC-SIM-9, SPEC-SIM-25: the name begins the C names, so it is one; a
+# default from a cpuName that isn't asks for --name (plan 0.3:E19.T109).
+foreach(name 9x a-b "a b")
+    foreach(command qemu renode)
+        ptsim(1 ${command} -m "${WORK}/traps.json" --name "${name}" -o "${WORK}/badname")
+        has("the target's name '${name}' must be a letter, then letters, digits or '_'" "${err}" "ptsim ${command} --name ${name}")
+    endforeach()
+endforeach()
+string(REPLACE [["TRAPS"]] [["TRAPS-1"]] dashed "${big}")
+string(REPLACE [["byteOrder": "big"]] [["byteOrder": "little"]] dashed "${dashed}")
+file(WRITE "${WORK}/dashed.json" "${dashed}")
+ptsim(1 qemu -m "${WORK}/dashed.json" -o "${WORK}/badname")
+has("give --name" "${err}" "ptsim qemu, a default name that isn't a C name")
+ptsim(0 qemu -m "${WORK}/dashed.json" --name traps1 -o "${WORK}/dashed")
+if(EXISTS "${WORK}/badname")
+    message(FATAL_ERROR "ptsim wrote a target by a name C can't use")
 endif()

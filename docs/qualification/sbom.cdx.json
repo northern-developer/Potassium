@@ -1,14 +1,14 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:c01f85bf-48b8-5f63-aff3-ffd1749a93a1",
+  "serialNumber": "urn:uuid:38eb3ed5-b646-51ca-aac1-3fcaac270a94",
   "version": 1,
   "metadata": {
     "component": {
       "type": "application",
-      "bom-ref": "ptasm@0.3.3",
+      "bom-ref": "ptasm@0.3.4",
       "name": "ptasm",
-      "version": "0.3.3",
+      "version": "0.3.4",
       "description": "A table-driven assembler for custom CPUs",
       "licenses": [
         {
@@ -163,7 +163,7 @@
   ],
   "dependencies": [
     {
-      "ref": "ptasm@0.3.3",
+      "ref": "ptasm@0.3.4",
       "dependsOn": [
         "antlr/antlr4@4.13.2",
         "CLIUtils/CLI11@2.7.2",

@@ -24,6 +24,7 @@
     },
     "gotRelocations": [20],
     "defaultSections": true,
+    "flags": { "EF_RISCV_RVC": { "value": 1, "model": "c" } },
     "mappingSymbols": { "code": "$x", "suffixAttribute": "arch" },
     "attributes": {
       "section": ".riscv.attributes", "type": 1879048195, "vendor": "riscv",
@@ -1075,6 +1076,14 @@
         { "do": "1: AUIPC rd, %pcrel_hi(sym); ADDI rd, rd, %pcrel_lo(1b)" }
       ]
     },
+    "BEQZ": {
+      "operands": "rs:reg, target:imm|local|reloc",
+      "becomes": "BEQ rs, R0, target"
+    },
+    "BNEZ": {
+      "operands": "rs:reg, target:imm|local|reloc",
+      "becomes": "BNE rs, R0, target"
+    },
     "J": {
       "operands": "target:imm|local|reloc",
       "becomes": "JAL R0, target"
@@ -1109,7 +1118,78 @@
     }
   },
   "models": {
+    "csr-instructions": {
+      "fields": {
+        "csr": { "build": "imm", "bits": 12, "lsb": 20 },
+        "zimm": { "build": "imm", "bits": 5, "lsb": 15 }
+      },
+      "formats": {
+        "CSR": { "size": 4, "fields": ["csr", "rs1", "funct3", "rd", "opcode"] },
+        "CSRI": { "size": 4, "fields": ["csr", "zimm", "funct3", "rd", "opcode"] }
+      },
+      "instructions": {
+      "CSRRW": {
+        "forms": {
+          "reg, imm|csr, reg": { "sem": "set(rd, select(setcc(number(rd), 0, ne), reg(csr, csr), rd)); set(reg(csr, csr), rs1)", "format": "CSR", "set": { "opcode": "0x73", "funct3": 1 },
+                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "rs1": "op3.reg1" } },
+          "reg, imm|csr, imm": { "sem": "set(rd, select(setcc(number(rd), 0, ne), reg(csr, csr), rd)); set(reg(csr, csr), zimm)", "format": "CSRI", "set": { "opcode": "0x73", "funct3": 5 },
+                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
+        }
+      },
+      "CSRRWI": {
+        "sem": "set(rd, select(setcc(number(rd), 0, ne), reg(csr, csr), rd)); set(reg(csr, csr), zimm)",
+        "forms": {
+          "reg, imm|csr, imm": { "format": "CSRI", "set": { "opcode": "0x73", "funct3": 5 },
+                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
+        }
+      },
+      "CSRRS": {
+        "forms": {
+          "reg, imm|csr, reg": { "sem": "set(rd, reg(csr, csr)); if(setcc(number(rs1), 0, ne), set(reg(csr, csr), or(reg(csr, csr), rs1)))", "format": "CSR", "set": { "opcode": "0x73", "funct3": 2 },
+                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "rs1": "op3.reg1" } },
+          "reg, imm|csr, imm": { "sem": "set(rd, reg(csr, csr)); if(setcc(zimm, 0, ne), set(reg(csr, csr), or(reg(csr, csr), zimm)))", "format": "CSRI", "set": { "opcode": "0x73", "funct3": 6 },
+                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
+        }
+      },
+      "CSRRSI": {
+        "sem": "set(rd, reg(csr, csr)); if(setcc(zimm, 0, ne), set(reg(csr, csr), or(reg(csr, csr), zimm)))",
+        "forms": {
+          "reg, imm|csr, imm": { "format": "CSRI", "set": { "opcode": "0x73", "funct3": 6 },
+                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
+        }
+      },
+      "CSRRC": {
+        "forms": {
+          "reg, imm|csr, reg": { "sem": "set(rd, reg(csr, csr)); if(setcc(number(rs1), 0, ne), set(reg(csr, csr), andn(reg(csr, csr), rs1)))", "format": "CSR", "set": { "opcode": "0x73", "funct3": 3 },
+                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "rs1": "op3.reg1" } },
+          "reg, imm|csr, imm": { "sem": "set(rd, reg(csr, csr)); if(setcc(zimm, 0, ne), set(reg(csr, csr), andn(reg(csr, csr), zimm)))", "format": "CSRI", "set": { "opcode": "0x73", "funct3": 7 },
+                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
+        }
+      },
+      "CSRRCI": {
+        "sem": "set(rd, reg(csr, csr)); if(setcc(zimm, 0, ne), set(reg(csr, csr), andn(reg(csr, csr), zimm)))",
+        "forms": {
+          "reg, imm|csr, imm": { "format": "CSRI", "set": { "opcode": "0x73", "funct3": 7 },
+                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
+        }
+      },
+      "CSRR": { "operands": "rd:reg, csr:imm|csr", "becomes": "CSRRS rd, csr, R0" },
+      "CSRW": { "operands": "csr:imm|csr, rs:reg|imm", "becomes": "CSRRW R0, csr, rs" },
+      "CSRS": { "operands": "csr:imm|csr, rs:reg|imm", "becomes": "CSRRS R0, csr, rs" },
+      "CSRC": { "operands": "csr:imm|csr, rs:reg|imm", "becomes": "CSRRC R0, csr, rs" },
+      "CSRWI": { "operands": "csr:imm|csr, value:imm", "becomes": "CSRRWI R0, csr, value" },
+      "CSRSI": { "operands": "csr:imm|csr, value:imm", "becomes": "CSRRSI R0, csr, value" },
+      "CSRCI": { "operands": "csr:imm|csr, value:imm", "becomes": "CSRRCI R0, csr, value" },
+      "RDCYCLE": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc00, R0" },
+      "RDTIME": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc01, R0" },
+      "RDINSTRET": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc02, R0" },
+      "RDCYCLEH": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc80, R0" },
+      "RDTIMEH": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc81, R0" },
+      "RDINSTRETH": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc82, R0" }
+      }
+    },
     "zicsr": {
+      "base": ["csr-instructions"],
       "registers": {
         "fflags": { "space": "csr", "index": 1 }, "frm": { "space": "csr", "index": 2 }, "fcsr": { "space": "csr", "index": 3 },
         "vstart": { "space": "csr", "index": 8 }, "vxsat": { "space": "csr", "index": 9 }, "vxrm": { "space": "csr", "index": 10 },
@@ -1259,78 +1339,10 @@
         "vstopi": { "space": "csr", "index": 3760 }, "mvendorid": { "space": "csr", "index": 3857 }, "marchid": { "space": "csr", "index": 3858 },
         "mimpid": { "space": "csr", "index": 3859 }, "mhartid": { "space": "csr", "index": 3860 }, "mconfigptr": { "space": "csr", "index": 3861 },
         "mtopi": { "space": "csr", "index": 4016 }
-      },
-      "fields": {
-        "csr": { "build": "imm", "bits": 12, "lsb": 20 },
-        "zimm": { "build": "imm", "bits": 5, "lsb": 15 }
-      },
-      "formats": {
-        "CSR": { "size": 4, "fields": ["csr", "rs1", "funct3", "rd", "opcode"] },
-        "CSRI": { "size": 4, "fields": ["csr", "zimm", "funct3", "rd", "opcode"] }
-      },
-      "instructions": {
-      "CSRRW": {
-        "forms": {
-          "reg, imm|csr, reg": { "sem": "set(rd, select(setcc(number(rd), 0, ne), reg(csr, csr), rd)); set(reg(csr, csr), rs1)", "format": "CSR", "set": { "opcode": "0x73", "funct3": 1 },
-                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "rs1": "op3.reg1" } },
-          "reg, imm|csr, imm": { "sem": "set(rd, select(setcc(number(rd), 0, ne), reg(csr, csr), rd)); set(reg(csr, csr), zimm)", "format": "CSRI", "set": { "opcode": "0x73", "funct3": 5 },
-                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
-        }
-      },
-      "CSRRWI": {
-        "sem": "set(rd, select(setcc(number(rd), 0, ne), reg(csr, csr), rd)); set(reg(csr, csr), zimm)",
-        "forms": {
-          "reg, imm|csr, imm": { "format": "CSRI", "set": { "opcode": "0x73", "funct3": 5 },
-                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
-        }
-      },
-      "CSRRS": {
-        "forms": {
-          "reg, imm|csr, reg": { "sem": "set(rd, reg(csr, csr)); if(setcc(number(rs1), 0, ne), set(reg(csr, csr), or(reg(csr, csr), rs1)))", "format": "CSR", "set": { "opcode": "0x73", "funct3": 2 },
-                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "rs1": "op3.reg1" } },
-          "reg, imm|csr, imm": { "sem": "set(rd, reg(csr, csr)); if(setcc(zimm, 0, ne), set(reg(csr, csr), or(reg(csr, csr), zimm)))", "format": "CSRI", "set": { "opcode": "0x73", "funct3": 6 },
-                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
-        }
-      },
-      "CSRRSI": {
-        "sem": "set(rd, reg(csr, csr)); if(setcc(zimm, 0, ne), set(reg(csr, csr), or(reg(csr, csr), zimm)))",
-        "forms": {
-          "reg, imm|csr, imm": { "format": "CSRI", "set": { "opcode": "0x73", "funct3": 6 },
-                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
-        }
-      },
-      "CSRRC": {
-        "forms": {
-          "reg, imm|csr, reg": { "sem": "set(rd, reg(csr, csr)); if(setcc(number(rs1), 0, ne), set(reg(csr, csr), andn(reg(csr, csr), rs1)))", "format": "CSR", "set": { "opcode": "0x73", "funct3": 3 },
-                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "rs1": "op3.reg1" } },
-          "reg, imm|csr, imm": { "sem": "set(rd, reg(csr, csr)); if(setcc(zimm, 0, ne), set(reg(csr, csr), andn(reg(csr, csr), zimm)))", "format": "CSRI", "set": { "opcode": "0x73", "funct3": 7 },
-                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
-        }
-      },
-      "CSRRCI": {
-        "sem": "set(rd, reg(csr, csr)); if(setcc(zimm, 0, ne), set(reg(csr, csr), andn(reg(csr, csr), zimm)))",
-        "forms": {
-          "reg, imm|csr, imm": { "format": "CSRI", "set": { "opcode": "0x73", "funct3": 7 },
-                                 "from": { "rd": "op1.reg1", "csr": "op2.num1", "zimm": "op3.num1" } }
-        }
-      },
-      "CSRR": { "operands": "rd:reg, csr:imm|csr", "becomes": "CSRRS rd, csr, R0" },
-      "CSRW": { "operands": "csr:imm|csr, rs:reg|imm", "becomes": "CSRRW R0, csr, rs" },
-      "CSRS": { "operands": "csr:imm|csr, rs:reg|imm", "becomes": "CSRRS R0, csr, rs" },
-      "CSRC": { "operands": "csr:imm|csr, rs:reg|imm", "becomes": "CSRRC R0, csr, rs" },
-      "CSRWI": { "operands": "csr:imm|csr, value:imm", "becomes": "CSRRWI R0, csr, value" },
-      "CSRSI": { "operands": "csr:imm|csr, value:imm", "becomes": "CSRRSI R0, csr, value" },
-      "CSRCI": { "operands": "csr:imm|csr, value:imm", "becomes": "CSRRCI R0, csr, value" },
-      "RDCYCLE": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc00, R0" },
-      "RDTIME": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc01, R0" },
-      "RDINSTRET": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc02, R0" },
-      "RDCYCLEH": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc80, R0" },
-      "RDTIMEH": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc81, R0" },
-      "RDINSTRETH": { "operands": "rd:reg", "becomes": "CSRRS rd, 0xc82, R0" }
       }
     },
-    "priv": {
-      "base": ["zicsr"],
+    "priv-instructions": {
+      "base": ["csr-instructions"],
       "registers": {
         "priv": { "hidden": true, "bits": 2 }
       },
@@ -1353,6 +1365,7 @@
         "WFI": { "sem": "helper(wfi)", "forms": { "": { "size": 4, "fields": ["funct12", "rs1_zero", "funct3", "rd_zero", "opcode"], "set": { "funct12": "0x105", "funct3": 0, "opcode": "0x73" } } } }
       }
     },
+    "priv": { "base": ["zicsr", "priv-instructions"] },
     "zifencei": {
       "helpers": {
         "fence_i": { "uses": [], "defs": [], "sideEffects": true }
@@ -1361,7 +1374,218 @@
         "FENCE.I": { "sem": "helper(fence_i)", "forms": { "": { "size": 4, "fields": ["funct3", "opcode"], "ignored": ["31-15", "11-7"], "set": { "funct3": 1, "opcode": "0x0f" } } } }
       }
     },
-    "bare-metal": { "base": ["zicsr", "zifencei", "priv"] }
+    "m": {
+      "semSets": {
+        "div": "set(rd, select(setcc(rs2, 0, eq), -1, select({overflow}, rs1, {op}(rs1, rs2))))",
+        "rem": "set(rd, select(setcc(rs2, 0, eq), rs1, select({overflow}, 0, {op}(rs1, rs2))))"
+      },
+      "instructions": {
+        "MUL": {
+          "semArgs": { "op": "mul" },
+          "modeSet": "r",
+          "set": { "opcode": "0x33", "funct3": 0, "funct7": 1 }
+        },
+        "MULH": {
+          "semArgs": { "op": "mulhs" },
+          "modeSet": "r",
+          "set": { "opcode": "0x33", "funct3": 1, "funct7": 1 }
+        },
+        "MULHSU": {
+          "semArgs": { "op": "mulhsu" },
+          "modeSet": "r",
+          "set": { "opcode": "0x33", "funct3": 2, "funct7": 1 }
+        },
+        "MULHU": {
+          "semArgs": { "op": "mulhu" },
+          "modeSet": "r",
+          "set": { "opcode": "0x33", "funct3": 3, "funct7": 1 }
+        },
+        "DIV": {
+          "sem": "div",
+          "semArgs": { "op": "sdiv", "overflow": "and(setcc(rs1, 0x80000000, eq), setcc(rs2, -1, eq))" },
+          "modeSet": "r",
+          "set": { "opcode": "0x33", "funct3": 4, "funct7": 1 }
+        },
+        "DIVU": {
+          "sem": "div",
+          "semArgs": { "op": "udiv", "overflow": "0" },
+          "modeSet": "r",
+          "set": { "opcode": "0x33", "funct3": 5, "funct7": 1 }
+        },
+        "REM": {
+          "sem": "rem",
+          "semArgs": { "op": "srem", "overflow": "and(setcc(rs1, 0x80000000, eq), setcc(rs2, -1, eq))" },
+          "modeSet": "r",
+          "set": { "opcode": "0x33", "funct3": 6, "funct7": 1 }
+        },
+        "REMU": {
+          "sem": "rem",
+          "semArgs": { "op": "urem", "overflow": "0" },
+          "modeSet": "r",
+          "set": { "opcode": "0x33", "funct3": 7, "funct7": 1 }
+        }
+      }
+    },
+    "bare-metal": { "base": ["zicsr", "zifencei", "priv"] },
+    "c": {
+      "nops": ["0x00", "0x01 0x00", "0x00 0x01 0x00", "0x13 0x00 0x00 0x00"],
+      "classes": {
+        "GPRC": ["x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15"],
+        "NOSP": ["x0", "x1", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30", "x31"]
+      },
+      "fields": {
+        "c_op": {"build": "set", "bits": 2, "lsb": 0},
+        "c_funct3": {"build": "set", "bits": 3, "lsb": 13},
+        "c_funct4": {"build": "set", "bits": 4, "lsb": 12},
+        "c_funct6": {"build": "set", "bits": 6, "lsb": 10},
+        "c_funct2": {"build": "set", "bits": 2, "lsb": 10},
+        "c_funct2lo": {"build": "set", "bits": 2, "lsb": 5},
+        "c_bit12": {"build": "set", "bits": 1, "lsb": 12},
+        "c_zero7": {"build": "set", "bits": 5, "lsb": 7},
+        "c_zero2": {"build": "set", "bits": 5, "lsb": 2},
+        "c_rd": {"build": "reg", "bits": 5, "lsb": 7},
+        "c_rdnosp": {"build": "reg", "bits": 5, "lsb": 7, "class": "NOSP"},
+        "c_rs2": {"build": "reg", "bits": 5, "lsb": 2},
+        "c_hi": {"build": "reg", "bits": 3, "lsb": 7, "class": "GPRC"},
+        "c_lo": {"build": "reg", "bits": 3, "lsb": 2, "class": "GPRC"},
+        "c_imm6": {"build": "imm", "signed": true, "pieces": [{"bits": 5, "lsb": 2, "valueLsb": 0}, {"bits": 1, "lsb": 12, "valueLsb": 5}]},
+        "c_lui": {"build": "imm", "signed": true, "pieces": [{"bits": 5, "lsb": 2, "valueLsb": 0}, {"bits": 1, "lsb": 12, "valueLsb": 5}], "signedFrom": 20},
+        "c_shamt": {"build": "imm", "unsigned": true, "pieces": [{"bits": 5, "lsb": 2, "valueLsb": 0}]},
+        "c_4spn": {"build": "imm", "unsigned": true, "pieces": [{"bits": 2, "lsb": 11, "valueLsb": 4}, {"bits": 4, "lsb": 7, "valueLsb": 6}, {"bits": 1, "lsb": 6, "valueLsb": 2}, {"bits": 1, "lsb": 5, "valueLsb": 3}]},
+        "c_16sp": {"build": "imm", "signed": true, "pieces": [{"bits": 1, "lsb": 6, "valueLsb": 4}, {"bits": 1, "lsb": 5, "valueLsb": 6}, {"bits": 2, "lsb": 3, "valueLsb": 7}, {"bits": 1, "lsb": 2, "valueLsb": 5}, {"bits": 1, "lsb": 12, "valueLsb": 9}]},
+        "c_memw": {"build": "imm", "unsigned": true, "pieces": [{"bits": 3, "lsb": 10, "valueLsb": 3}, {"bits": 1, "lsb": 6, "valueLsb": 2}, {"bits": 1, "lsb": 5, "valueLsb": 6}]},
+        "c_lwsp": {"build": "imm", "unsigned": true, "pieces": [{"bits": 3, "lsb": 4, "valueLsb": 2}, {"bits": 1, "lsb": 12, "valueLsb": 5}, {"bits": 2, "lsb": 2, "valueLsb": 6}]},
+        "c_swsp": {"build": "imm", "unsigned": true, "pieces": [{"bits": 4, "lsb": 9, "valueLsb": 2}, {"bits": 2, "lsb": 7, "valueLsb": 6}]},
+        "c_j": {"build": "pcrel", "pieces": [{"bits": 3, "lsb": 3, "valueLsb": 1}, {"bits": 1, "lsb": 11, "valueLsb": 4}, {"bits": 1, "lsb": 2, "valueLsb": 5}, {"bits": 1, "lsb": 7, "valueLsb": 6}, {"bits": 1, "lsb": 6, "valueLsb": 7}, {"bits": 2, "lsb": 9, "valueLsb": 8}, {"bits": 1, "lsb": 8, "valueLsb": 10}, {"bits": 1, "lsb": 12, "valueLsb": 11}]},
+        "c_b": {"build": "pcrel", "pieces": [{"bits": 2, "lsb": 3, "valueLsb": 1}, {"bits": 2, "lsb": 10, "valueLsb": 3}, {"bits": 1, "lsb": 2, "valueLsb": 5}, {"bits": 2, "lsb": 5, "valueLsb": 6}, {"bits": 1, "lsb": 12, "valueLsb": 8}]}
+      },
+      "formats": {
+        "CIW": {"size": 2, "fields": ["c_funct3", "c_4spn", "c_lo", "c_op"]},
+        "CLW": {"size": 2, "fields": ["c_funct3", "c_memw", "c_hi", "c_lo", "c_op"]},
+        "CNOP": {"size": 2, "fields": ["c_funct3", "c_bit12", "c_zero7", "c_zero2", "c_op"]},
+        "CNOPI": {"size": 2, "fields": ["c_funct3", "c_zero7", "c_imm6", "c_op"]},
+        "CI": {"size": 2, "fields": ["c_funct3", "c_rd", "c_imm6", "c_op"]},
+        "CLUI": {"size": 2, "fields": ["c_funct3", "c_rdnosp", "c_lui", "c_op"]},
+        "C16SP": {"size": 2, "fields": ["c_funct3", "c_zero7", "c_16sp", "c_op"]},
+        "CSHIFT": {"size": 2, "fields": ["c_funct3", "c_bit12", "c_rd", "c_shamt", "c_op"]},
+        "CBSHIFT": {"size": 2, "fields": ["c_funct3", "c_bit12", "c_funct2", "c_hi", "c_shamt", "c_op"]},
+        "CANDI": {"size": 2, "fields": ["c_funct3", "c_funct2", "c_hi", "c_imm6", "c_op"]},
+        "CA": {"size": 2, "fields": ["c_funct6", "c_hi", "c_funct2lo", "c_lo", "c_op"]},
+        "CJ": {"size": 2, "fields": ["c_funct3", "c_j", "c_op"]},
+        "CB": {"size": 2, "fields": ["c_funct3", "c_hi", "c_b", "c_op"]},
+        "CLWSP": {"size": 2, "fields": ["c_funct3", "c_rd", "c_lwsp", "c_op"]},
+        "CSWSP": {"size": 2, "fields": ["c_funct3", "c_swsp", "c_rs2", "c_op"]},
+        "CR": {"size": 2, "fields": ["c_funct4", "c_rd", "c_rs2", "c_op"]},
+        "CRJ": {"size": 2, "fields": ["c_funct4", "c_rd", "c_zero2", "c_op"]},
+        "CEB": {"size": 2, "fields": ["c_funct4", "c_zero7", "c_zero2", "c_op"]}
+      },
+      "instructions": {
+        "C.ADDI4SPN": {"operands": "rd:reg, sp:x2, imm:imm", "same": ["ADDI rd, sp, imm"], "format": "CIW", "set": {"c_op": 0, "c_funct3": 0}, "from": {"c_lo": "op1.reg1", "c_4spn": "op3.num1"}, "nonzero": ["c_4spn"]},
+        "C.LW": {"operands": "rd:reg, at:[reg + imm]", "same": "LW rd, at", "format": "CLW", "set": {"c_op": 0, "c_funct3": 2}, "from": {"c_lo": "op1.reg1", "c_hi": "op2.reg1", "c_memw": "op2.num1"}},
+        "C.SW": {"operands": "rs2:reg, at:[reg + imm]", "same": "SW rs2, at", "format": "CLW", "set": {"c_op": 0, "c_funct3": 6}, "from": {"c_lo": "op1.reg1", "c_hi": "op2.reg1", "c_memw": "op2.num1"}},
+        "C.NOP": {"operands": "", "same": "ADDI R0, R0, 0", "format": "CNOP", "set": {"c_op": 1, "c_funct3": 0, "c_bit12": 0, "c_zero7": 0, "c_zero2": 0}, "forms": {"imm": {"format": "CNOPI", "set": {"c_op": 1, "c_funct3": 0, "c_zero7": 0}, "from": {"c_imm6": "op1.num1"}, "nonzero": ["c_imm6"], "sem": "set(R0, add(R0, c_imm6))"}}},
+        "C.ADDI": {"operands": "rd:reg, imm:imm", "same": "ADDI rd, rd, imm", "format": "CI", "set": {"c_op": 1, "c_funct3": 0}, "from": {"c_rd": "op1.reg1", "c_imm6": "op2.num1"}, "hint": ["c_rd", "c_imm6"]},
+        "C.JAL": {"operands": "off:imm|local|reloc", "same": "JAL R1, off", "format": "CJ", "set": {"c_op": 1, "c_funct3": 1}, "from": {"c_j": "op1.num1"}},
+        "C.LI": {"operands": "rd:reg, imm:imm", "same": ["ADDI rd, R0, imm"], "format": "CI", "set": {"c_op": 1, "c_funct3": 2}, "from": {"c_rd": "op1.reg1", "c_imm6": "op2.num1"}, "hint": ["c_rd"]},
+        "C.ADDI16SP": {"operands": "sp:x2, imm:imm", "same": "ADDI sp, sp, imm", "format": "C16SP", "set": {"c_op": 1, "c_funct3": 3, "c_zero7": 2}, "from": {"c_16sp": "op2.num1"}, "nonzero": ["c_16sp"]},
+        "C.LUI": {"operands": "rd:reg, imm:imm", "same": "LUI rd, imm", "format": "CLUI", "set": {"c_op": 1, "c_funct3": 3}, "from": {"c_rdnosp": "op1.reg1", "c_lui": "op2.num1"}, "nonzero": ["c_lui"], "hint": ["c_rdnosp"]},
+        "C.SRLI": {"operands": "rd:reg, shamt:imm", "same": "SRLI rd, rd, shamt", "format": "CBSHIFT", "set": {"c_op": 1, "c_funct3": 4, "c_bit12": 0, "c_funct2": 0}, "from": {"c_hi": "op1.reg1", "c_shamt": "op2.num1"}, "hint": ["c_shamt"]},
+        "C.SRAI": {"operands": "rd:reg, shamt:imm", "same": "SRAI rd, rd, shamt", "format": "CBSHIFT", "set": {"c_op": 1, "c_funct3": 4, "c_bit12": 0, "c_funct2": 1}, "from": {"c_hi": "op1.reg1", "c_shamt": "op2.num1"}, "hint": ["c_shamt"]},
+        "C.ANDI": {"operands": "rd:reg, imm:imm", "same": "ANDI rd, rd, imm", "format": "CANDI", "set": {"c_op": 1, "c_funct3": 4, "c_funct2": 2}, "from": {"c_hi": "op1.reg1", "c_imm6": "op2.num1"}},
+        "C.SUB": {"operands": "rd:reg, rs2:reg", "same": "SUB rd, rd, rs2", "format": "CA", "set": {"c_op": 1, "c_funct6": 35, "c_funct2lo": 0}, "from": {"c_hi": "op1.reg1", "c_lo": "op2.reg1"}},
+        "C.XOR": {"operands": "rd:reg, rs2:reg", "same": "XOR rd, rd, rs2", "format": "CA", "set": {"c_op": 1, "c_funct6": 35, "c_funct2lo": 1}, "from": {"c_hi": "op1.reg1", "c_lo": "op2.reg1"}},
+        "C.OR": {"operands": "rd:reg, rs2:reg", "same": "OR rd, rd, rs2", "format": "CA", "set": {"c_op": 1, "c_funct6": 35, "c_funct2lo": 2}, "from": {"c_hi": "op1.reg1", "c_lo": "op2.reg1"}},
+        "C.AND": {"operands": "rd:reg, rs2:reg", "same": "AND rd, rd, rs2", "format": "CA", "set": {"c_op": 1, "c_funct6": 35, "c_funct2lo": 3}, "from": {"c_hi": "op1.reg1", "c_lo": "op2.reg1"}},
+        "C.J": {"operands": "off:imm|local|reloc", "same": "JAL R0, off", "format": "CJ", "set": {"c_op": 1, "c_funct3": 5}, "from": {"c_j": "op1.num1"}},
+        "C.BEQZ": {"operands": "rs1:reg, off:imm|local|reloc", "same": ["BEQ rs1, R0, off", "BEQ R0, rs1, off"], "format": "CB", "set": {"c_op": 1, "c_funct3": 6}, "from": {"c_hi": "op1.reg1", "c_b": "op2.num1"}},
+        "C.BNEZ": {"operands": "rs1:reg, off:imm|local|reloc", "same": ["BNE rs1, R0, off", "BNE R0, rs1, off"], "format": "CB", "set": {"c_op": 1, "c_funct3": 7}, "from": {"c_hi": "op1.reg1", "c_b": "op2.num1"}},
+        "C.SLLI": {"operands": "rd:reg, shamt:imm", "same": "SLLI rd, rd, shamt", "format": "CSHIFT", "set": {"c_op": 2, "c_funct3": 0, "c_bit12": 0}, "from": {"c_rd": "op1.reg1", "c_shamt": "op2.num1"}, "hint": ["c_rd", "c_shamt"]},
+        "C.LWSP": {"operands": "rd:reg, at:[x2 + imm]", "same": "LW rd, at", "format": "CLWSP", "set": {"c_op": 2, "c_funct3": 2}, "from": {"c_rd": "op1.reg1", "c_lwsp": "op2.num1"}, "nonzero": ["c_rd"]},
+        "C.JR": {"operands": "rs1:reg", "same": ["JALR R0, [rs1 + 0]", "JALR R0, rs1, 0"], "format": "CRJ", "set": {"c_op": 2, "c_funct4": 8, "c_zero2": 0}, "from": {"c_rd": "op1.reg1"}, "nonzero": ["c_rd"]},
+        "C.MV": {"operands": "rd:reg, rs2:reg", "same": ["ADD rd, R0, rs2", "ADDI rd, rs2, 0"], "format": "CR", "set": {"c_op": 2, "c_funct4": 8}, "from": {"c_rd": "op1.reg1", "c_rs2": "op2.reg1"}, "nonzero": ["c_rs2"], "hint": ["c_rd"]},
+        "C.EBREAK": {"operands": "", "same": "EBREAK", "format": "CEB", "set": {"c_op": 2, "c_funct4": 9, "c_zero7": 0, "c_zero2": 0}},
+        "C.JALR": {"operands": "rs1:reg", "same": ["JALR R1, [rs1 + 0]", "JALR R1, rs1, 0"], "format": "CRJ", "set": {"c_op": 2, "c_funct4": 9, "c_zero2": 0}, "from": {"c_rd": "op1.reg1"}, "nonzero": ["c_rd"]},
+        "C.ADD": {"operands": "rd:reg, rs2:reg", "same": "ADD rd, rd, rs2", "format": "CR", "set": {"c_op": 2, "c_funct4": 9}, "from": {"c_rd": "op1.reg1", "c_rs2": "op2.reg1"}, "nonzero": ["c_rs2"], "hint": ["c_rd"]},
+        "C.SWSP": {"operands": "rs2:reg, at:[x2 + imm]", "same": "SW rs2, at", "format": "CSWSP", "set": {"c_op": 2, "c_funct3": 6}, "from": {"c_rs2": "op1.reg1", "c_swsp": "op2.num1"}}
+      }
+    },
+    "ibex": {
+      "base": ["csr-instructions", "zifencei", "priv-instructions", "m", "c"],
+      "replace": { "instructions": { "SRET": null } },
+      "registers": {
+        "mstatus": { "space": "csr", "index": 768 }, "misa": { "space": "csr", "index": 769 }, "mie": { "space": "csr", "index": 772 },
+        "mtvec": { "space": "csr", "index": 773 }, "mcounteren": { "space": "csr", "index": 774 }, "mcountinhibit": { "space": "csr", "index": 800 },
+        "mhpmevent3": { "space": "csr", "index": 803 }, "mhpmevent4": { "space": "csr", "index": 804 }, "mhpmevent5": { "space": "csr", "index": 805 },
+        "mhpmevent6": { "space": "csr", "index": 806 }, "mhpmevent7": { "space": "csr", "index": 807 }, "mhpmevent8": { "space": "csr", "index": 808 },
+        "mhpmevent9": { "space": "csr", "index": 809 }, "mhpmevent10": { "space": "csr", "index": 810 }, "mhpmevent11": { "space": "csr", "index": 811 },
+        "mhpmevent12": { "space": "csr", "index": 812 }, "mhpmevent13": { "space": "csr", "index": 813 }, "mhpmevent14": { "space": "csr", "index": 814 },
+        "mhpmevent15": { "space": "csr", "index": 815 }, "mhpmevent16": { "space": "csr", "index": 816 }, "mhpmevent17": { "space": "csr", "index": 817 },
+        "mhpmevent18": { "space": "csr", "index": 818 }, "mhpmevent19": { "space": "csr", "index": 819 }, "mhpmevent20": { "space": "csr", "index": 820 },
+        "mhpmevent21": { "space": "csr", "index": 821 }, "mhpmevent22": { "space": "csr", "index": 822 }, "mhpmevent23": { "space": "csr", "index": 823 },
+        "mhpmevent24": { "space": "csr", "index": 824 }, "mhpmevent25": { "space": "csr", "index": 825 }, "mhpmevent26": { "space": "csr", "index": 826 },
+        "mhpmevent27": { "space": "csr", "index": 827 }, "mhpmevent28": { "space": "csr", "index": 828 }, "mhpmevent29": { "space": "csr", "index": 829 },
+        "mhpmevent30": { "space": "csr", "index": 830 }, "mhpmevent31": { "space": "csr", "index": 831 }, "mscratch": { "space": "csr", "index": 832 },
+        "mepc": { "space": "csr", "index": 833 }, "mcause": { "space": "csr", "index": 834 }, "mtval": { "space": "csr", "index": 835 },
+        "mip": { "space": "csr", "index": 836 }, "pmpcfg0": { "space": "csr", "index": 928 }, "pmpcfg1": { "space": "csr", "index": 929 },
+        "pmpcfg2": { "space": "csr", "index": 930 }, "pmpcfg3": { "space": "csr", "index": 931 }, "pmpaddr0": { "space": "csr", "index": 944 },
+        "pmpaddr1": { "space": "csr", "index": 945 }, "pmpaddr2": { "space": "csr", "index": 946 }, "pmpaddr3": { "space": "csr", "index": 947 },
+        "pmpaddr4": { "space": "csr", "index": 948 }, "pmpaddr5": { "space": "csr", "index": 949 }, "pmpaddr6": { "space": "csr", "index": 950 },
+        "pmpaddr7": { "space": "csr", "index": 951 }, "pmpaddr8": { "space": "csr", "index": 952 }, "pmpaddr9": { "space": "csr", "index": 953 },
+        "pmpaddr10": { "space": "csr", "index": 954 }, "pmpaddr11": { "space": "csr", "index": 955 }, "pmpaddr12": { "space": "csr", "index": 956 },
+        "pmpaddr13": { "space": "csr", "index": 957 }, "pmpaddr14": { "space": "csr", "index": 958 }, "pmpaddr15": { "space": "csr", "index": 959 },
+        "scontext": { "space": "csr", "index": 1448 }, "mnscratch": { "space": "csr", "index": 1856 }, "mnepc": { "space": "csr", "index": 1857 },
+        "mncause": { "space": "csr", "index": 1858 }, "mnstatus": { "space": "csr", "index": 1860 }, "mseccfg": { "space": "csr", "index": 1863 },
+        "mseccfgh": { "space": "csr", "index": 1879 }, "tselect": { "space": "csr", "index": 1952 }, "tdata1": { "space": "csr", "index": 1953 },
+        "tdata2": { "space": "csr", "index": 1954 }, "tdata3": { "space": "csr", "index": 1955 }, "mcontext": { "space": "csr", "index": 1960 },
+        "mscontext": { "space": "csr", "index": 1962 }, "dcsr": { "space": "csr", "index": 1968 }, "dpc": { "space": "csr", "index": 1969 },
+        "dscratch0": { "space": "csr", "index": 1970 }, "dscratch1": { "space": "csr", "index": 1971 }, "cpuctrlsts": { "space": "csr", "index": 1984 },
+        "secureseed": { "space": "csr", "index": 1985 }, "mcycle": { "space": "csr", "index": 2816 }, "minstret": { "space": "csr", "index": 2818 },
+        "mhpmcounter3": { "space": "csr", "index": 2819 }, "mhpmcounter4": { "space": "csr", "index": 2820 }, "mhpmcounter5": { "space": "csr", "index": 2821 },
+        "mhpmcounter6": { "space": "csr", "index": 2822 }, "mhpmcounter7": { "space": "csr", "index": 2823 }, "mhpmcounter8": { "space": "csr", "index": 2824 },
+        "mhpmcounter9": { "space": "csr", "index": 2825 }, "mhpmcounter10": { "space": "csr", "index": 2826 }, "mhpmcounter11": { "space": "csr", "index": 2827 },
+        "mhpmcounter12": { "space": "csr", "index": 2828 }, "mhpmcounter13": { "space": "csr", "index": 2829 }, "mhpmcounter14": { "space": "csr", "index": 2830 },
+        "mhpmcounter15": { "space": "csr", "index": 2831 }, "mhpmcounter16": { "space": "csr", "index": 2832 }, "mhpmcounter17": { "space": "csr", "index": 2833 },
+        "mhpmcounter18": { "space": "csr", "index": 2834 }, "mhpmcounter19": { "space": "csr", "index": 2835 }, "mhpmcounter20": { "space": "csr", "index": 2836 },
+        "mhpmcounter21": { "space": "csr", "index": 2837 }, "mhpmcounter22": { "space": "csr", "index": 2838 }, "mhpmcounter23": { "space": "csr", "index": 2839 },
+        "mhpmcounter24": { "space": "csr", "index": 2840 }, "mhpmcounter25": { "space": "csr", "index": 2841 }, "mhpmcounter26": { "space": "csr", "index": 2842 },
+        "mhpmcounter27": { "space": "csr", "index": 2843 }, "mhpmcounter28": { "space": "csr", "index": 2844 }, "mhpmcounter29": { "space": "csr", "index": 2845 },
+        "mhpmcounter30": { "space": "csr", "index": 2846 }, "mhpmcounter31": { "space": "csr", "index": 2847 }, "mcycleh": { "space": "csr", "index": 2944 },
+        "minstreth": { "space": "csr", "index": 2946 }, "mhpmcounter3h": { "space": "csr", "index": 2947 }, "mhpmcounter4h": { "space": "csr", "index": 2948 },
+        "mhpmcounter5h": { "space": "csr", "index": 2949 }, "mhpmcounter6h": { "space": "csr", "index": 2950 }, "mhpmcounter7h": { "space": "csr", "index": 2951 },
+        "mhpmcounter8h": { "space": "csr", "index": 2952 }, "mhpmcounter9h": { "space": "csr", "index": 2953 }, "mhpmcounter10h": { "space": "csr", "index": 2954 },
+        "mhpmcounter11h": { "space": "csr", "index": 2955 }, "mhpmcounter12h": { "space": "csr", "index": 2956 }, "mhpmcounter13h": { "space": "csr", "index": 2957 },
+        "mhpmcounter14h": { "space": "csr", "index": 2958 }, "mhpmcounter15h": { "space": "csr", "index": 2959 }, "mhpmcounter16h": { "space": "csr", "index": 2960 },
+        "mhpmcounter17h": { "space": "csr", "index": 2961 }, "mhpmcounter18h": { "space": "csr", "index": 2962 }, "mhpmcounter19h": { "space": "csr", "index": 2963 },
+        "mhpmcounter20h": { "space": "csr", "index": 2964 }, "mhpmcounter21h": { "space": "csr", "index": 2965 }, "mhpmcounter22h": { "space": "csr", "index": 2966 },
+        "mhpmcounter23h": { "space": "csr", "index": 2967 }, "mhpmcounter24h": { "space": "csr", "index": 2968 }, "mhpmcounter25h": { "space": "csr", "index": 2969 },
+        "mhpmcounter26h": { "space": "csr", "index": 2970 }, "mhpmcounter27h": { "space": "csr", "index": 2971 }, "mhpmcounter28h": { "space": "csr", "index": 2972 },
+        "mhpmcounter29h": { "space": "csr", "index": 2973 }, "mhpmcounter30h": { "space": "csr", "index": 2974 }, "mhpmcounter31h": { "space": "csr", "index": 2975 },
+        "cycle": { "space": "csr", "index": 3072 }, "instret": { "space": "csr", "index": 3074 }, "hpmcounter3": { "space": "csr", "index": 3075 },
+        "hpmcounter4": { "space": "csr", "index": 3076 }, "hpmcounter5": { "space": "csr", "index": 3077 }, "hpmcounter6": { "space": "csr", "index": 3078 },
+        "hpmcounter7": { "space": "csr", "index": 3079 }, "hpmcounter8": { "space": "csr", "index": 3080 }, "hpmcounter9": { "space": "csr", "index": 3081 },
+        "hpmcounter10": { "space": "csr", "index": 3082 }, "hpmcounter11": { "space": "csr", "index": 3083 }, "hpmcounter12": { "space": "csr", "index": 3084 },
+        "hpmcounter13": { "space": "csr", "index": 3085 }, "hpmcounter14": { "space": "csr", "index": 3086 }, "hpmcounter15": { "space": "csr", "index": 3087 },
+        "hpmcounter16": { "space": "csr", "index": 3088 }, "hpmcounter17": { "space": "csr", "index": 3089 }, "hpmcounter18": { "space": "csr", "index": 3090 },
+        "hpmcounter19": { "space": "csr", "index": 3091 }, "hpmcounter20": { "space": "csr", "index": 3092 }, "hpmcounter21": { "space": "csr", "index": 3093 },
+        "hpmcounter22": { "space": "csr", "index": 3094 }, "hpmcounter23": { "space": "csr", "index": 3095 }, "hpmcounter24": { "space": "csr", "index": 3096 },
+        "hpmcounter25": { "space": "csr", "index": 3097 }, "hpmcounter26": { "space": "csr", "index": 3098 }, "hpmcounter27": { "space": "csr", "index": 3099 },
+        "hpmcounter28": { "space": "csr", "index": 3100 }, "hpmcounter29": { "space": "csr", "index": 3101 }, "hpmcounter30": { "space": "csr", "index": 3102 },
+        "hpmcounter31": { "space": "csr", "index": 3103 }, "cycleh": { "space": "csr", "index": 3200 }, "instreth": { "space": "csr", "index": 3202 },
+        "hpmcounter3h": { "space": "csr", "index": 3203 }, "hpmcounter4h": { "space": "csr", "index": 3204 }, "hpmcounter5h": { "space": "csr", "index": 3205 },
+        "hpmcounter6h": { "space": "csr", "index": 3206 }, "hpmcounter7h": { "space": "csr", "index": 3207 }, "hpmcounter8h": { "space": "csr", "index": 3208 },
+        "hpmcounter9h": { "space": "csr", "index": 3209 }, "hpmcounter10h": { "space": "csr", "index": 3210 }, "hpmcounter11h": { "space": "csr", "index": 3211 },
+        "hpmcounter12h": { "space": "csr", "index": 3212 }, "hpmcounter13h": { "space": "csr", "index": 3213 }, "hpmcounter14h": { "space": "csr", "index": 3214 },
+        "hpmcounter15h": { "space": "csr", "index": 3215 }, "hpmcounter16h": { "space": "csr", "index": 3216 }, "hpmcounter17h": { "space": "csr", "index": 3217 },
+        "hpmcounter18h": { "space": "csr", "index": 3218 }, "hpmcounter19h": { "space": "csr", "index": 3219 }, "hpmcounter20h": { "space": "csr", "index": 3220 },
+        "hpmcounter21h": { "space": "csr", "index": 3221 }, "hpmcounter22h": { "space": "csr", "index": 3222 }, "hpmcounter23h": { "space": "csr", "index": 3223 },
+        "hpmcounter24h": { "space": "csr", "index": 3224 }, "hpmcounter25h": { "space": "csr", "index": 3225 }, "hpmcounter26h": { "space": "csr", "index": 3226 },
+        "hpmcounter27h": { "space": "csr", "index": 3227 }, "hpmcounter28h": { "space": "csr", "index": 3228 }, "hpmcounter29h": { "space": "csr", "index": 3229 },
+        "hpmcounter30h": { "space": "csr", "index": 3230 }, "hpmcounter31h": { "space": "csr", "index": 3231 }, "mvendorid": { "space": "csr", "index": 3857 },
+        "marchid": { "space": "csr", "index": 3858 }, "mimpid": { "space": "csr", "index": 3859 }, "mhartid": { "space": "csr", "index": 3860 },
+        "mnval": { "space": "csr", "index": 4032 }
+      }
+    },
+    "virt": { "base": ["bare-metal", "m", "c"] }
   },
   "defaultModel": "bare-metal"
 }

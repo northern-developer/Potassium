@@ -1,0 +1,33 @@
+// The Renode platform for riscv-virt.board.json, written by ptbsp; don't edit it.
+
+ram: Memory.MappedMemory @ sysbus 0x80000000
+    size: 0x8000000
+
+clint: IRQControllers.CoreLevelInterruptor @ sysbus 0x2000000
+    0 -> cpu@3
+    1 -> cpu@7
+    frequency: 10000000
+
+plic: IRQControllers.PlatformLevelInterruptController @ sysbus 0xc000000
+    0 -> cpu@11
+    1 -> cpu@9
+    numberOfContexts: 2
+    numberOfSources: 96
+
+test: Python.PythonPeripheral @ sysbus 0x100000
+    initable: true
+    size: 0x1000
+    script: '''
+if request.IsWrite:
+    code = request.Value & 0xffff
+    if code == 0x5555:
+        self.Log(LogLevel.Info, 'ptbsp exit status 0')
+    elif code == 0x3333:
+        self.Log(LogLevel.Info, 'ptbsp exit status %d' % (request.Value >> 16))
+'''
+
+uart0: UART.NS16550 @ sysbus 0x10000000
+    IRQ -> plic@10
+
+cpu: CPU.Riscva @ sysbus
+    cpuType: "rv32imc_zicsr_zifencei"

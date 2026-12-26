@@ -19,13 +19,18 @@
         "SCR": { "offset": 7, "bits": 8, "access": "rw" }
       },
       "outputs": ["irq"],
-      "properties": { "clockHz": 3686400 }
+      "properties": { "clockHz": 3686400 },
+      "renode": { "type": "UART.NS16550", "outputs": { "irq": "IRQ" } }
     },
     "sifive_test": {
       "compatible": "sifive,test0",
       "size": 8,
       "registers": {
         "finisher": { "offset": 0, "bits": 32, "access": "w", "values": { "fail": "0x3333", "pass": "0x5555", "reset": "0x7777" }, "exitCode": { "shift": 16 } }
+      },
+      "renode": {
+        "type": "Python.PythonPeripheral",
+        "props": { "size": "$size", "initable": true, "script": "\nif request.IsWrite:\n    code = request.Value & 0xffff\n    if code == 0x5555:\n        self.Log(LogLevel.Info, 'ptbsp exit status 0')\n    elif code == 0x3333:\n        self.Log(LogLevel.Info, 'ptbsp exit status %d' % (request.Value >> 16))\n" }
       }
     },
     "clint": {
@@ -37,7 +42,8 @@
         "mtime": { "offset": "0xBFF8", "bits": 64, "access": "rw" }
       },
       "outputs": ["software", "timer"],
-      "properties": { "timebaseHz": 10000000 }
+      "properties": { "timebaseHz": 10000000 },
+      "renode": { "type": "IRQControllers.CoreLevelInterruptor", "outputs": { "software": 0, "timer": 1 }, "props": { "frequency": "$timebaseHz" } }
     },
     "plic": {
       "compatible": "sifive,plic-1.0.0",
@@ -53,7 +59,8 @@
         "claim_supervisor": { "offset": "0x201004", "bits": 32, "access": "rw" }
       },
       "outputs": ["machine", "supervisor"],
-      "lines": 96
+      "lines": 96,
+      "renode": { "type": "IRQControllers.PlatformLevelInterruptController", "outputs": { "machine": 0, "supervisor": 1 }, "props": { "numberOfSources": "$lines", "numberOfContexts": 2 } }
     }
   }
 }
