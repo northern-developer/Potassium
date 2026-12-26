@@ -1,6 +1,6 @@
 # ptasm 0.3
 
-**Status:** Assigned -- planned after 0.2; `main` is at 0.3.1, the base, while 0.2.5 is finished on its branch (2026-12-02); 0.2.5 published 2026-12-03; 0.3.1 published 2026-12-07; 0.3.2, the plan and its checks, published 2026-12-11; the later releases moved one number on; 0.3.3, the generated QEMU model, published 2026-12-23; `main` is at 0.3.4, the base.
+**Status:** Assigned -- planned after 0.2; `main` is at 0.3.1, the base, while 0.2.5 is finished on its branch (2026-12-02); 0.2.5 published 2026-12-03; 0.3.1 published 2026-12-07; 0.3.2, the plan and its checks, published 2026-12-11; the later releases moved one number on; 0.3.3, the generated QEMU model, published 2026-12-23; 0.3.4, Renode and Ibex, published 2026-12-26.
 
 **Process:** full
 
@@ -60,7 +60,7 @@ each publish.
 | 0.3.1 | The layers | E8.T1, the design pass; E7 (T1's settings conversation first, then A1-A3); E1.T1 (with the conversation on SPR access), T2, T3; E6.T1-T4, `ptbsp`'s first version; the C-library conversation, written up as a 0.5 Ticket; E9.T1, public CI and the release page | 8-12 days || 5 days (2026-12-03 to 2026-12-07) |
 | 0.3.2 | The plan and its checks | the plan's IDs unique per project, with tracks and process levels; E25.T48, every C++ target linted; E25.T49, `**Waits on:**` and work IDs in test names; the change record reading old IDs; the plan's write-ups cleaned of private names | -- | 2 days (2026-12-10 to 2026-12-11), published 2026-12-11 |
 | 0.3.3 | QEMU | E18.T17's design round (2026-12-13): T20, then T57 (`ptsim` and the decoder), T58 (the translator and CPU state) beside T60 (`or1ka` in QEMU's build, its board, the three-way check), T59 (exceptions, SPRs), T18 (the debugger), T19, T24 (RV32I as `riscv32a`); then T62, the interface, software and testing design review, before the release | 9-13 days | 13 days (2026-12-11 to 2026-12-23), published 2026-12-23 |
-| 0.3.4 | Renode and Ibex | E19; E20.T28-T30 (Ibex's instruction sets), E20.T88 (the CPUs with RTL) and the three-way check; E21.T76-T84, the Linux build as a user gets it, Scorecard published and the user trial | 4-6 days | |
+| 0.3.4 | Renode and Ibex | E19; E20.T28-T30 (Ibex's instruction sets), E20.T88 (the CPUs with RTL) and the three-way check; E21.T76-T84, the Linux build as a user gets it, Scorecard published and the user trial | 4-6 days | 4 days (2026-12-23 to 2026-12-26), published 2026-12-26 |
 | 0.3.5 | Ghidra, ARMv6-M and Ibex's RTL | E5, its register-list conversation first; E4; E20.T31 (riscv-opcodes as a check); E20.T94 (the CPU test set, a research session), then E19.T27 and E20.T89, T90, T93, Ibex's RTL | 7-9 days | |
 
 Each Ticket's detail is settled when its release opens: design is mini research,

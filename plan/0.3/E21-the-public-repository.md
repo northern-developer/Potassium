@@ -18,7 +18,7 @@ The open items of 0.3:E9, under a number unique in the project; its goal and his
 - E21.T79: An exported build names its release -- Completed (2026-12-23) -- a tree without git names its release from RELEASE, which the export writes
 - E21.T80: The Linux build's oldest system, chosen and stated -- Completed (2026-12-23) -- glibc 2.28 or later: built in manylinux_2_28 by packaging/build-linux.sh
 - E21.T81: The Linux build tested unpacked on a clean system at release -- Completed (2026-12-24) -- scripts/test-archive.py tests the unpacked archive at release
-- E21.T82: Scorecard's results published, with its badge -- In progress (2026-12-23) -- the workflow and badge done; public with 0.3.4's first public commit
+- E21.T82: Scorecard's results published, with its badge -- Completed (2026-12-25) -- the first publishing run passed on main; the badge shows 7.3
 - E21.T83: Someone new follows the written directions, as a user would -- Completed (2026-12-23) -- the first trial run on 0.3.3, every finding a Ticket (T76, T77, T84); the trial is a release step
 - E21.T84: Checking a download needs only the Release -- Completed (2026-12-23) -- the documents changed; T83's next trial checks them
 - E21.T95: The exported tree built with the CI's compiler before each snapshot and release -- Completed (2026-12-24) -- the export built with the CI's compiler before each snapshot and release

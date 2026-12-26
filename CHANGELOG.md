@@ -14,7 +14,7 @@ entry in `docs/KNOWN_DEFECTS.md`. Changes to the listing alone are
 marked as such; new features that only accept what was an error aren't
 listed.
 
-## [0.3.4] -- unreleased
+## [0.3.4] -- 2026-12-26
 
 ### Output changes
 - **Code for a CPU with `c` on gets smaller** (RV32I's `--model c`): a base instruction is written as its compressed form wherever llvm-mc writes one, and code alignment pads as llvm-mc does (`0.3:E20.T106`). `.option norvc` gives the 32-bit forms.

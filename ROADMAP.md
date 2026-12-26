@@ -57,7 +57,7 @@ What is released when; each release's README has the detail.
 | 0.3.1 | The layers: 0.3's design pass, the command line's settings, the machine file's system and board layers, and board support (`ptbsp`'s start-up code, linker scripts, vectors) | published 2026-12-07 |
 | 0.3.2 | The plan and its checks: work IDs unique per project, every C++ target linted | published 2026-12-11 |
 | 0.3.3 | The generated QEMU model | published 2026-12-23 |
-| 0.3.4 | Renode; RISC-V's Ibex as the first CPU checked three ways | planned |
+| 0.3.4 | Renode; RISC-V's Ibex as the first CPU checked three ways | published 2026-12-26 |
 | 0.3.5 | The Ghidra processor module; ARMv6-M | planned |
 | 0.4 | The LLVM backend (`ptllvm`) | planned |
 | 0.5 | The runtimes: a C library's port layer, a Rust runtime crate (`ptbsp`) | planned |
